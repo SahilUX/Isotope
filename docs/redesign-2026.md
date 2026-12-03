@@ -18,11 +18,11 @@ The format follows the Meterkat and Makeable redesign proposals on their `docs-r
 
 Use pure white `#FFFFFF` for light content, black `#111111` for dark content, and uncontained rows and tiles. No cream or off-white page ground. Separate ordinary content with spacing and type hierarchy. Use `#282828` only where a functional surface needs it, such as a sheet footer or native control in dark mode. Neutral grey window chrome in the prototype represents macOS-owned material, not a new app ground.
 
-Lime `#C6E33A` is the sole product accent. The approved Isotope icon already has a lime centre on black, so lime connects the controls to an existing identity. Black text on lime stays readable in both appearances. Amber warning fills and red destructive actions keep their semantic jobs. Cobalt and pink do not become extra accents. Light keyboard focus may use cobalt, while dark focus uses lime.
+Lime `#C6E33A` is the sole product accent. The approved Isotope icon already has a lime centre on black, so lime connects the controls to an existing identity. Use `#111111` ink on lime and amber in both appearances. Primary buttons use `#111111` with white text. In dark mode a 2px white control boundary keeps the black button visible. Pink is reserved for small marks and highlights, not a fill behind text. Amber warning fills and red destructive actions keep their semantic jobs. Cobalt and pink do not become extra accents. Light keyboard focus may use cobalt, while dark focus uses lime.
 
 Archivo headings use width 62 and weight 900, through the font's width axis. Regular-width Archivo carries app-owned labels and values. Keep system type in menus, title bars, system pickers and permission prompts. Starting sizes are 32 to 48 pt for main headings, 18 pt for group headings, 14 pt for body text and 12 pt for metadata. The specimen deliberately uses the larger end so Sahil can judge the condensed face. Do not scale the native application to fit a small window. Only this review page scales its Mac frame to fit a phone.
 
-Gochi Hand appears only in small optional notes and the About credit. It never carries a warning, device identity, checksum or action. The prototype uses Google Fonts as requested, with system fallbacks. A later native implementation would bundle licensed fonts, not fetch them at launch.
+No eyebrow labels sit above headings or sections. Delete decorative labels and move useful information into headings or body copy. No words use a handwritten face. Notes use regular Archivo. Hand-drawn circles, underlines, arrows and scribbles may use SVG strokes, but none is required here. The approved icon artwork, including its small signature, stays unchanged. The prototype uses Google Fonts as requested, with system fallbacks. A later native implementation would bundle licensed fonts, not fetch them at launch.
 
 Rows and tiles have no container. Drives, ISOs, catalog entries, file selections and other icon-led or image-led content sit directly on the ground. Use spacing and type hierarchy, without padded panels, fills, outlines or shadows. Reserve filled colour blocks for groups that need a surface, such as alerts, failures and sheets. No coloured strips down the left edge, and no thin outlines on rounded boxes. The early comparison shows the same ISO three ways: no container, the default; a filled block; and a white card with a 2px `#111111` outline and `8px 8px 0 #111111` shadow. Filled and outlined card treatments appear only in that comparison. Rounded Mac windows and sheets remain platform-shaped. Buttons are compact native-style controls, not oversized website pills.
 
@@ -119,7 +119,8 @@ Every entry below has both light and dark PNGs. The filename prefix is the tour 
 | [61. Windows download test](prototype/index.html#windows-test) | Keep the current Test Now result explicit. Browser fallback remains the normal recovery. |
 | [62. Clear update history?](prototype/index.html#clear-history) | Retain the existing confirmation. Clearing history never clears a drive or cache. |
 | [63. No activity yet](prototype/index.html#activity-empty) | Preserve the existing empty Activity state and guidance. |
-| [64. About Isotope](prototype/index.html#about) | D6 proposes the family About shell through Settings and the standard app menu. The approved icon is embedded unchanged. |
+| [64. About Isotope](prototype/index.html#about) | D6 keeps About in Settings and the app menu. The shared contents follow the standard order. D7 covers the unpublished privacy policy. |
+| [65. Privacy policy](prototype/index.html#privacy) | D7. Isotope has no published policy in the audited source. Keep this review placeholder explicit rather than inventing a live URL. |
 
 ## Decisions for Sahil
 
@@ -128,13 +129,14 @@ Every entry below has both light and dark PNGs. The filename prefix is the tour 
 3. **D3. Keep the sidebar and use short Archivo headings, with assignment details in a sheet.** Recommended. See ISO out of date and SystemRescue details. Keep existing drive selection in the main detail column. The new sheet replaces drilling into assignment information, not drive navigation.
 4. **D4. Keep macOS pickers and permission prompts native.** Recommended. See Choose a Ventoy volume and Erase and flash Rescue stick. Brand the app-owned explanation and confirmation only. Keep device identity and erase wording fully readable, with a red destructive action.
 5. **D5. Use separate transfer-stage labels with a restrained lime progress bar.** Recommended. See Downloading, SHA-256 verifying, SHA-256 verified and Copying to drive. Hashing stays indeterminate. Publisher verification and device read-back remain different checks. No extra approval is inserted between them.
-6. **D6. Keep immediate Settings and add the small About sheet.** Recommended. See Settings and About Isotope. Retain the standard app-menu About entry and expose the same sheet from Settings. No account, paywall, donation or payment link.
+6. **D6. Keep immediate Settings and reach About from Settings and the app menu.** Recommended. The standard order is icon and name, version and build, one plain description, Made by Sahil Saleem linking to `https://sahilsaleem.com`, Privacy policy, Send feedback by email, Open-source licences, and the GitHub mark with an external arrow. The version and build shown are source-based samples. Feedback uses `hello@sahilsaleem.com`, the public contact address in the brand site source. Licences link to the public GPL-3.0 file and GitHub links to this public repository. No account, paywall or support payment link.
+7. **D7. Approve the privacy policy before implementation.** No Isotope policy is present in the audited repo or brand-site routes. The prototype opens an explicit pending-policy sheet instead of inventing a published URL. Approve the policy and its final destination before shipping the standard About screen.
 
 The approved icon is not a pending decision. No question needs an answer before reviewing this prototype. Implementation remains a separate instruction after these decisions are recorded.
 
 ## Prototype limits and future acceptance
 
-The prototype is one self-contained HTML file with inline CSS, JavaScript and SVG. Its icon is embedded. Google Fonts is the only remote asset request. Browser buttons, index navigation, theme switching, checkboxes and form fields work locally. Browser and disk handoffs use labelled fixtures. They never open a real permission prompt or write a drive. The schematic Isotope menu opens About directly rather than reproducing every standard menu item.
+The prototype is one self-contained HTML file with inline CSS, JavaScript and SVG. Its icon is embedded. Google Fonts is the only remote asset request. Browser buttons, index navigation, theme switching, checkboxes and form fields work locally. Browser and disk handoffs use labelled fixtures. About has real creator, email, licence and public repository links, while Privacy policy opens the labelled review placeholder. They never open a real permission prompt or write a drive. The schematic Isotope menu opens About directly rather than reproducing every standard menu item.
 
 The Mac frame is 1000 by 690 CSS pixels, scaled down to the available phone width. A full-size caption and duplicate action buttons below it make the flow tappable at 390 px. Next and Previous are review controls, not new app navigation. Progress advances only through labelled preview controls, so each state stays still for review. There is no automatic animation.
 
@@ -148,7 +150,7 @@ Any later drive-touching implementation still requires the repository's independ
 
 ## Validation and reproduction
 
-The capture script renders every screen in both themes, checks every navigation target and sheet footer, asserts that ordinary content has no fill, border, shadow or padding container, checks all screens at 390 px, and exercises the update, pause/resume, verification, flash and custom-source test paths. It exports the Mac window rather than a screenshot of an installed app.
+The capture script renders every screen in both themes and checks every screen at 390 px. It checks navigation targets, sheet footers and the absence of unwanted content containers, eyebrow labels and handwritten text. It verifies primary button colours, ink on lime and amber, the standard About order and the privacy handoff. It exercises update, pause/resume, verification, flash and custom-source test paths. PNGs show the prototype Mac window, not an installed app.
 
 With Node and Playwright installed, run from the repository root:
 
@@ -158,4 +160,4 @@ node docs/prototype/capture.cjs
 
 If Playwright is installed outside this project, set `PLAYWRIGHT_MODULE` to its module path. Set `PLAYWRIGHT_CHROMIUM` to an existing Chromium executable when using a cached browser. No dependency or package manifest is added to Isotope. On a machine with a build queue, run through that queue. Remove stale exported PNGs before regenerating if screen names or ordering change.
 
-This proposal contains 64 screens and 128 Mac-window PNGs. Automated browser checks passed with no script errors, broken targets, unwanted row or tile containers, clipped footers, phone overflow, or undersized phone action buttons. Representative light, dark, comparison, confirmation and phone renders were inspected. Native app tests and builds were not run because no app source changed and the task is design only.
+This proposal contains 65 screens and 130 Mac-window PNGs. Automated browser checks passed with no script errors, broken targets, unwanted row or tile containers, clipped footers, phone overflow, or undersized phone action buttons. Representative light, dark, comparison, confirmation and phone renders were inspected. Native app tests and builds were not run because no app source changed and the task is design only.

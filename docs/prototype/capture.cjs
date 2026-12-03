@@ -29,6 +29,17 @@ const { pathToFileURL } = require('node:url');
           for (const button of document.querySelectorAll('[data-go]')) {
             if (!window.prototypeScreens.some(s => s.id === button.dataset.go)) return 'Broken target';
           }
+          if (document.querySelector('.eyebrow,.hand')) return 'Eyebrow or handwritten label';
+          for (const element of document.querySelectorAll('body *')) {
+            const style = getComputedStyle(element);
+            if (style.fontFamily.includes('Gochi')) return 'Handwritten text';
+            if (['rgb(198, 227, 58)', 'rgb(255, 176, 0)'].includes(style.backgroundColor)
+              && style.color !== 'rgb(17, 17, 17)') return 'Wrong ink on lime or amber';
+          }
+          for (const button of document.querySelectorAll('button.primary')) {
+            const style = getComputedStyle(button);
+            if (style.backgroundColor !== 'rgb(17, 17, 17)' || style.color !== 'rgb(255, 255, 255)') return 'Wrong primary button colours';
+          }
           for (const group of document.querySelectorAll('.group')) {
             if (group.matches('.warning,.error,.sample-filled,.comparison')) continue;
             const style = getComputedStyle(group);
@@ -73,6 +84,19 @@ const { pathToFileURL } = require('node:url');
     if (await page.getByLabel('Repository', { exact: true }).count() !== 1) errors.push('Mechanism fields did not change');
     await page.locator('#phone-actions [data-go="source-tested"]').click();
     await page.locator('#phone-actions [data-go="catalog"]').click();
+    await page.evaluate(() => window.go('about'));
+    const about = await page.locator('.sheet-body').innerText();
+    const expected = ['Isotope', 'Version 0.2.19-alpha · Build 30', 'Keep the ISOs', 'Made by Sahil Saleem', 'Privacy policy', 'Send feedback', 'Open-source licences', 'GitHub'];
+    let lastIndex = -1;
+    for (const item of expected) {
+      const index = about.indexOf(item, lastIndex + 1);
+      if (index < 0) errors.push(`About content missing or out of order: ${item}`);
+      lastIndex = index;
+    }
+    if (await page.locator('.sheet a[href^="mailto:hello@sahilsaleem.com"]').count() !== 1) errors.push('Missing feedback email');
+    await page.locator('.sheet [data-go="privacy"]').click();
+    if (await page.locator('.sheet-body').innerText().then(text => !text.includes('pending approval'))) errors.push('Missing policy placeholder');
+    await page.locator('#phone-actions [data-go="about"]').click();
     console.log(JSON.stringify({ screens: screens.length, pngs: screens.length * 2, errors }, null, 2));
     if (errors.length) process.exitCode = 1;
   } finally {
