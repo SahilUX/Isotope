@@ -50,6 +50,18 @@ const { pathToFileURL } = require('node:url');
           for (const row of document.querySelectorAll('.row')) {
             if (row.closest('.sample-filled,.comparison,.warning,.error')) return 'Icon-led row has a container';
           }
+          const active = document.querySelector('.sheet') || document.querySelector('.content');
+          if (active.querySelectorAll('button.primary').length > 1) return 'Multiple primary actions';
+          for (const button of document.querySelectorAll('.sheet-footer button,.content-footer button,#phone-actions button')) {
+            if (/^(Back|‹ Back)/.test(button.textContent.trim())) return 'Back in bottom actions';
+          }
+          for (const button of active.querySelectorAll('button')) {
+            const style = getComputedStyle(button);
+            if (style.whiteSpace !== 'nowrap' || button.scrollWidth > button.clientWidth + 1) return 'Wrapping or clipped action label';
+            if (/^(Cancel|Skip)/.test(button.textContent.trim()) && style.backgroundColor !== 'rgba(0, 0, 0, 0)') return 'Filled secondary action';
+          }
+          const primary = active.querySelector('button.primary');
+          if (primary && !primary.closest('.sheet-footer,.content-footer')) return 'Primary is not bottom-pinned';
           const footer = document.querySelector('.sheet-footer');
           const frame = document.querySelector('.mac').getBoundingClientRect();
           if (footer && footer.getBoundingClientRect().bottom > frame.bottom + 1) return 'Clipped footer';
@@ -96,7 +108,7 @@ const { pathToFileURL } = require('node:url');
     if (await page.locator('.sheet a[href^="mailto:hello@sahilsaleem.com"]').count() !== 1) errors.push('Missing feedback email');
     await page.locator('.sheet [data-go="privacy"]').click();
     if (await page.locator('.sheet-body').innerText().then(text => !text.includes('pending approval'))) errors.push('Missing policy placeholder');
-    await page.locator('#phone-actions [data-go="about"]').click();
+    await page.locator('#phone-back [data-go="about"]').click();
     console.log(JSON.stringify({ screens: screens.length, pngs: screens.length * 2, errors }, null, 2));
     if (errors.length) process.exitCode = 1;
   } finally {
