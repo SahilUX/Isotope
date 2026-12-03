@@ -16,7 +16,7 @@ The format follows the Meterkat and Makeable redesign proposals on their `docs-r
 
 ## Use the brand where it helps
 
-Use pure white `#FFFFFF` for light content, black `#111111` for dark content, and neutral filled groups. No cream or off-white page ground. White remains visible between groups. Dark groups use `#282828` on black. Neutral grey window chrome in the prototype represents macOS-owned material, not a new app ground.
+Use pure white `#FFFFFF` for light content, black `#111111` for dark content, and uncontained rows and tiles. No cream or off-white page ground. Separate ordinary content with spacing and type hierarchy. Use `#282828` only where a functional surface needs it, such as a sheet footer or native control in dark mode. Neutral grey window chrome in the prototype represents macOS-owned material, not a new app ground.
 
 Lime `#C6E33A` is the sole product accent. The approved Isotope icon already has a lime centre on black, so lime connects the controls to an existing identity. Black text on lime stays readable in both appearances. Amber warning fills and red destructive actions keep their semantic jobs. Cobalt and pink do not become extra accents. Light keyboard focus may use cobalt, while dark focus uses lime.
 
@@ -24,7 +24,7 @@ Archivo headings use width 62 and weight 900, through the font's width axis. Reg
 
 Gochi Hand appears only in small optional notes and the About credit. It never carries a warning, device identity, checksum or action. The prototype uses Google Fonts as requested, with system fallbacks. A later native implementation would bundle licensed fonts, not fetch them at launch.
 
-Filled blocks are the default. No coloured strips down the left edge, and no thin outlines on rounded boxes. The early comparison screen shows exactly the same update card as a filled block and as a white card with a 2px `#111111` outline and `8px 8px 0 #111111` shadow. That second treatment appears only in the comparison. Rounded Mac windows and sheets remain platform-shaped. Buttons are compact native-style controls, not oversized website pills.
+Rows and tiles have no container. Drives, ISOs, catalog entries, file selections and other icon-led or image-led content sit directly on the ground. Use spacing and type hierarchy, without padded panels, fills, outlines or shadows. Reserve filled colour blocks for groups that need a surface, such as alerts, failures and sheets. No coloured strips down the left edge, and no thin outlines on rounded boxes. The early comparison shows the same ISO three ways: no container, the default; a filled block; and a white card with a 2px `#111111` outline and `8px 8px 0 #111111` shadow. Filled and outlined card treatments appear only in that comparison. Rounded Mac windows and sheets remain platform-shaped. Buttons are compact native-style controls, not oversized website pills.
 
 Use an 8 pt rhythm, 24 to 32 pt content margins and 12 to 16 pt gaps within groups. Keep status words alongside symbols. Connected but still checking must not read as disconnected or current. Eject must stay unavailable while the drive is in use. Error messages say what failed and whether anything reached the drive.
 
@@ -39,7 +39,7 @@ The prototype embeds the exact bytes of `public/icons/apps/isotope.svg` from sah
 | [RootView](../Isotope/Views/RootView.swift), [DrivesView](../Isotope/Views/DrivesView.swift) | All Drives, individual drives, Catalog, Activity, Settings, per-drive status and eject | Keep sidebar order. Use lime selection and short condensed content headings so the drive list remains familiar. A selected drive still occupies the existing detail column. |
 | [RegisterDriveSheet](../Isotope/Views/RegisterDriveSheet.swift) | Ventoy versus flashed, volume picker, eligible USB device choice, detected-image suggestion, local file | Keep a sheet over Drives and a stable footer. Do not turn registration into a new multi-page wizard. |
 | [DriveDetailView](../Isotope/Views/DriveDetailView.swift) | Assign ISO, Update All, per-item Update, Track Latest, Pin, remove, recognized-file adoption, untracked files, folder, keep-old policy and unregister | Keep drive-level actions in place. Propose a sheet for assignment details and a sheet for less-used drive settings. These expose existing controls without creating a new navigation destination. |
-| [FlashedDriveDetailView](../Isotope/Views/FlashedDriveDetailView.swift) | One image, Change image, local file, pin, read-back setting, device metadata and unregister | Separate the image and physical device into filled groups. Whole-device operations always keep their destructive wording. |
+| [FlashedDriveDetailView](../Isotope/Views/FlashedDriveDetailView.swift) | One image, Change image, local file, pin, read-back setting, device metadata and unregister | Separate the image and physical device with headings and space, without containers. Whole-device operations always keep their destructive wording. |
 | [UpdateConfirmationSheet](../Isotope/Views/UpdateConfirmationSheet.swift) | Per-item replaced-file information, pin old copy, manual exclusion, unverified warning, actual automatable count | Preserve the explicit confirmation. The footer stays in place while the plan scrolls. |
 | [FlashConfirmationSheet](../Isotope/Views/FlashConfirmationSheet.swift) | Exact device, size, node, volumes, image, erase warning, read-back choice and safety-gate failure | Keep the warning ahead of the action. Erase and Flash is red, and disabled when the safety gate fails. macOS owns subsequent administrator authorisation. |
 | [ActivityView](../Isotope/Views/ActivityView.swift) | Transfer phases, speed, ETA, pause where supported, cancel, interrupted downloads, Clear finished and history | Give the current phase a readable title and keep history secondary. A checksum match is a stage, not another approval step. Failure never uses a success tile. |
@@ -57,7 +57,7 @@ Every entry below has both light and dark PNGs. The filename prefix is the tour 
 | Screen | What changes and why |
 | --- | --- |
 | [01. Drives found](prototype/index.html#drives) | The existing sidebar and per-drive status stay. Lime identifies the product, while words explain each status. |
-| [02. Choose the card treatment](prototype/index.html#cards) | D2. The same update card, filled or outlined. Filled blocks are the recommendation. All other screens use filled blocks. |
+| [02. Choose the card treatment](prototype/index.html#cards) | D2. The same ISO in three treatments. No container is the default. Filled and outlined blocks appear here only for comparison. |
 | [03. No drives yet](prototype/index.html#empty) | Keep the current three-step first run. No separate onboarding carousel. |
 | [04. ISO out of date](prototype/index.html#ventoy) | Keep the drive page and inline Update actions. Assignment details open over it. D3 covers the compact heading and overlay treatment. |
 | [05. Drive not connected](prototype/index.html#disconnected) | Disconnected remains distinct from checking, failure and up to date. Actions that need the drive are unavailable. |
@@ -124,7 +124,7 @@ Every entry below has both light and dark PNGs. The filename prefix is the tour 
 ## Decisions for Sahil
 
 1. **D1. Use lime as Isotope's accent.** Recommended. It follows the approved icon and gives the app a clear family colour. See Drives found. Keep black text on lime and retain native semantic warning and destructive colours.
-2. **D2. Use filled blocks as the default card.** Recommended. Compare both treatments on screen 02. Reserve the outlined hard-shadow card for an occasional future brand moment, or choose it as the general treatment if the comparison warrants that change.
+2. **D2. Use no container for rows and tiles.** This follows Sahil's review direction. Compare all three treatments on screen 02. Spacing and type hierarchy separate drives, ISOs and icon-led content. Filled and outlined cards are comparison options, not the default. Keep functional surfaces for alerts, failures and sheets.
 3. **D3. Keep the sidebar and use short Archivo headings, with assignment details in a sheet.** Recommended. See ISO out of date and SystemRescue details. Keep existing drive selection in the main detail column. The new sheet replaces drilling into assignment information, not drive navigation.
 4. **D4. Keep macOS pickers and permission prompts native.** Recommended. See Choose a Ventoy volume and Erase and flash Rescue stick. Brand the app-owned explanation and confirmation only. Keep device identity and erase wording fully readable, with a red destructive action.
 5. **D5. Use separate transfer-stage labels with a restrained lime progress bar.** Recommended. See Downloading, SHA-256 verifying, SHA-256 verified and Copying to drive. Hashing stays indeterminate. Publisher verification and device read-back remain different checks. No extra approval is inserted between them.
@@ -148,7 +148,7 @@ Any later drive-touching implementation still requires the repository's independ
 
 ## Validation and reproduction
 
-The capture script renders every screen in both themes, checks every navigation target and sheet footer, checks all screens at 390 px, and exercises the update, pause/resume, verification, flash and custom-source test paths. It exports the Mac window rather than a screenshot of an installed app.
+The capture script renders every screen in both themes, checks every navigation target and sheet footer, asserts that ordinary content has no fill, border, shadow or padding container, checks all screens at 390 px, and exercises the update, pause/resume, verification, flash and custom-source test paths. It exports the Mac window rather than a screenshot of an installed app.
 
 With Node and Playwright installed, run from the repository root:
 
@@ -158,4 +158,4 @@ node docs/prototype/capture.cjs
 
 If Playwright is installed outside this project, set `PLAYWRIGHT_MODULE` to its module path. Set `PLAYWRIGHT_CHROMIUM` to an existing Chromium executable when using a cached browser. No dependency or package manifest is added to Isotope. On a machine with a build queue, run through that queue. Remove stale exported PNGs before regenerating if screen names or ordering change.
 
-This proposal contains 64 screens and 128 Mac-window PNGs. Automated browser checks passed with no script errors, broken targets, clipped footers, phone overflow, or undersized phone action buttons. Representative light, dark, comparison, confirmation and phone renders were inspected. Native app tests and builds were not run because no app source changed and the task is design only.
+This proposal contains 64 screens and 128 Mac-window PNGs. Automated browser checks passed with no script errors, broken targets, unwanted row or tile containers, clipped footers, phone overflow, or undersized phone action buttons. Representative light, dark, comparison, confirmation and phone renders were inspected. Native app tests and builds were not run because no app source changed and the task is design only.

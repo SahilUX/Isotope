@@ -29,6 +29,16 @@ const { pathToFileURL } = require('node:url');
           for (const button of document.querySelectorAll('[data-go]')) {
             if (!window.prototypeScreens.some(s => s.id === button.dataset.go)) return 'Broken target';
           }
+          for (const group of document.querySelectorAll('.group')) {
+            if (group.matches('.warning,.error,.sample-filled,.comparison')) continue;
+            const style = getComputedStyle(group);
+            if (style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.boxShadow !== 'none'
+              || ['Top', 'Right', 'Bottom', 'Left'].some(side => parseFloat(style[`padding${side}`]) !== 0
+                || parseFloat(style[`border${side}Width`]) !== 0)) return 'Ordinary content has a container';
+          }
+          for (const row of document.querySelectorAll('.row')) {
+            if (row.closest('.sample-filled,.comparison,.warning,.error')) return 'Icon-led row has a container';
+          }
           const footer = document.querySelector('.sheet-footer');
           const frame = document.querySelector('.mac').getBoundingClientRect();
           if (footer && footer.getBoundingClientRect().bottom > frame.bottom + 1) return 'Clipped footer';
