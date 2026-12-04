@@ -43,7 +43,8 @@ struct FlashDevice: Identifiable, Hashable, Sendable {
         FlashDeviceDescription(bsdName: bsdName, displayName: displayName, sizeBytes: sizeBytes,
                                isAttached: isAttached, isWholeDisk: isWholeDisk,
                                isExternal: isExternal, isRemovableOrEjectable: isRemovableOrEjectable,
-                               isUSB: isUSB, isBootDisk: isBootDisk)
+                               isUSB: isUSB, isBootDisk: isBootDisk,
+                               volumeLabels: volumeNames)
     }
 
     var isEligibleForRegistration: Bool {

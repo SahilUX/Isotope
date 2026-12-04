@@ -234,6 +234,23 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
     }
 
+    /// PRD F74: the engine's own re-check at write time refuses a Ventoy layout,
+    /// whatever the store believed when the confirmation was built.
+    func testAVentoyLayoutIsRefusedBeforeAnythingIsWritten() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: device { $0.volumeLabels = ["Ventoy", "VTOYEFI"] })
+        let engine = makeEngine(store: store, io: io)
+
+        await run(engine, request(drive: drive))
+
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertEqual(io.unmountCount, 0)
+        XCTAssertEqual(io.writeOpenCount, 0)
+        XCTAssertEqual(store.history.first?.outcome, .failed)
+        XCTAssertTrue(store.operations.first?.errorMessage?.contains("Ventoy") == true)
+        XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
+    }
+
     func testADetachedDeviceFailsWithoutWriting() async throws {
         let (store, drive) = await makeStore()
         let io = FakeFlashDeviceIO(description: nil)

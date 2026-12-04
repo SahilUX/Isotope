@@ -100,6 +100,8 @@ Flashing runs a safety gate every time. The device must be external, removable, 
 
 To identify what's already on a flashed stick, Isotope reads its volume label and, where available, a small marker file such as `/.disk/info`. No admin rights, no raw reads.
 
+If a registered stick later holds something else (it was re-imaged elsewhere, or erased and set up as a Ventoy drive), the drive page says **Contents changed** and offers no flash. A stick laid out as a Ventoy drive is never offered one at all. To flash it anyway after changing what it holds, choose **Change Image** (the same image again is fine), or unregister it.
+
 ---
 
 ## Pinning: choosing what updates
@@ -218,7 +220,7 @@ No telemetry. The app talks only to the ISO sources in the catalog, their checks
 
 ## Status
 
-The shape is settled and the guts are tested. 292 unit tests in `IsotopeCore`, 253 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 300 unit tests in `IsotopeCore`, 275 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

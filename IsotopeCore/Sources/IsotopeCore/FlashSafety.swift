@@ -18,10 +18,14 @@ public struct FlashDeviceDescription: Hashable, Sendable {
     /// Determined by resolving the boot volume to its device, never inferred
     /// from "internal" alone.
     public var isBootDisk: Bool
+    /// Labels of the volumes currently mounted from this device (PRD F74). Empty
+    /// when nothing is mounted — silence says nothing about the contents.
+    public var volumeLabels: [String]
 
     public init(bsdName: String, displayName: String, sizeBytes: Int64,
                 isAttached: Bool = true, isWholeDisk: Bool = true, isExternal: Bool = true,
-                isRemovableOrEjectable: Bool = true, isUSB: Bool = true, isBootDisk: Bool = false) {
+                isRemovableOrEjectable: Bool = true, isUSB: Bool = true, isBootDisk: Bool = false,
+                volumeLabels: [String] = []) {
         self.bsdName = bsdName
         self.displayName = displayName
         self.sizeBytes = sizeBytes
@@ -31,6 +35,7 @@ public struct FlashDeviceDescription: Hashable, Sendable {
         self.isRemovableOrEjectable = isRemovableOrEjectable
         self.isUSB = isUSB
         self.isBootDisk = isBootDisk
+        self.volumeLabels = volumeLabels
     }
 }
 
@@ -42,6 +47,9 @@ public enum FlashGateFailure: Hashable, Sendable {
     case notExternal(deviceName: String)
     case notRemovable(deviceName: String)
     case notUSB(deviceName: String)
+    /// PRD F74: the device carries a Ventoy layout. Flashing a whole image
+    /// would erase the Ventoy install and every ISO and file on its data volume.
+    case ventoyLayout(deviceName: String)
     case tooSmall(deviceName: String, deviceBytes: Int64, requiredBytes: Int64)
 
     public var reason: String {
@@ -58,6 +66,8 @@ public enum FlashGateFailure: Hashable, Sendable {
             return "“\(name)” is not removable or ejectable, so Isotope will not flash it."
         case .notUSB(let name):
             return "“\(name)” is not attached over USB. Isotope only flashes USB devices."
+        case .ventoyLayout(let name):
+            return "“\(name)” is set up as a Ventoy drive. Flashing an image would erase Ventoy and everything on it, so Isotope will not offer it. Register it as a Ventoy drive instead, or erase it in Disk Utility first if you really mean to reuse it."
         case .tooSmall(let name, let deviceBytes, let requiredBytes):
             let have = ByteCountFormatter.string(fromByteCount: deviceBytes, countStyle: .file)
             let need = ByteCountFormatter.string(fromByteCount: requiredBytes, countStyle: .file)
@@ -80,6 +90,9 @@ public enum FlashSafetyGate {
         if !device.isExternal { return .notExternal(deviceName: device.displayName) }
         if !device.isRemovableOrEjectable { return .notRemovable(deviceName: device.displayName) }
         if !device.isUSB { return .notUSB(deviceName: device.displayName) }
+        if VentoyLayout.looksLikeVentoy(volumeLabels: device.volumeLabels) {
+            return .ventoyLayout(deviceName: device.displayName)
+        }
         if let isoSizeBytes, isoSizeBytes > 0, device.sizeBytes < isoSizeBytes {
             return .tooSmall(deviceName: device.displayName,
                              deviceBytes: device.sizeBytes, requiredBytes: isoSizeBytes)
@@ -88,8 +101,13 @@ public enum FlashSafetyGate {
     }
 
     /// Eligibility for the registration list: identical gates minus the size
-    /// one, which depends on an image that has not been chosen yet.
+    /// one, which depends on an image that has not been chosen yet, and minus
+    /// the Ventoy-layout one. A Ventoy stick stays *visible* (an already
+    /// registered flashed drive that turned into one must still be found, so
+    /// the app can say what happened); `evaluate` is what refuses to write to it.
     public static func isEligibleForRegistration(_ device: FlashDeviceDescription) -> Bool {
-        evaluate(device: device, isoSizeBytes: nil) == nil
+        var visible = device
+        visible.volumeLabels = []
+        return evaluate(device: visible, isoSizeBytes: nil) == nil
     }
 }

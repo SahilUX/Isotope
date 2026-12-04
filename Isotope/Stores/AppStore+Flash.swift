@@ -36,6 +36,40 @@ enum FlashedContentsOutcome: Equatable {
     case contentsChanged
 }
 
+// MARK: - Withheld flash offer (PRD F74)
+
+/// Why a registered flashed drive is not offered a flash even though a newer
+/// release exists: what is on the device no longer fits what it is recorded as
+/// holding, so "Flash Update" would erase something Isotope has not seen.
+enum FlashOfferHold: Equatable, Sendable {
+    /// The device carries a Ventoy layout. Never cleared by the user; the stick
+    /// has to stop being a Ventoy drive first.
+    case ventoyLayout(deviceName: String)
+    /// A label that fits neither the recorded entry nor Ventoy. Cleared by the
+    /// user choosing what the device should hold (`setFlashedAssignment`), or
+    /// by the label fitting again.
+    case contentsChanged(label: String, expected: String)
+
+    var reason: String {
+        switch self {
+        case .ventoyLayout(let name):
+            return "“\(name)” is set up as a Ventoy drive now. Isotope will not offer to flash it, because that would erase Ventoy and everything on it."
+        case .contentsChanged(let label, let expected):
+            return "This device reports “\(label)”, which does not look like \(expected) any more, so Isotope offers no update until you confirm what it should hold."
+        }
+    }
+
+    /// What the user can do about it.
+    var guidance: String {
+        switch self {
+        case .ventoyLayout:
+            return "Register it as a Ventoy drive instead (unregister this entry first), or erase it in Disk Utility if you want to reuse it for a flashed image."
+        case .contentsChanged:
+            return "Choose an image with Change Image (choosing the same one again is fine) to confirm what this device should hold, or unregister it. Nothing on it has been touched."
+        }
+    }
+}
+
 // MARK: - Confirmation plan (PRD F29/F30)
 
 /// What the flash confirmation dialog spells out before a single byte is
@@ -61,9 +95,12 @@ struct FlashPlan: Identifiable, Sendable {
     /// reason and offers no Flash button.
     var gateFailure: FlashGateFailure?
     var localFile: URL? = nil
+    /// PRD F74: set when the device's contents no longer fit its registration.
+    /// Like `gateFailure`, it leaves the dialog with no Flash button.
+    var hold: FlashOfferHold? = nil
 
     var deviceSizeBytes: Int64 { device.sizeBytes }
-    var canFlash: Bool { gateFailure == nil }
+    var canFlash: Bool { gateFailure == nil && hold == nil }
 }
 
 // MARK: - Store surface
@@ -137,6 +174,15 @@ extension AppStore {
               let entry = entry(id: assignment.entryID)
         else { return .noEvidence }
 
+        // PRD F74: a Ventoy layout is positive evidence on its own, whatever
+        // the entry's label pattern says (or whether it has one), and nothing a
+        // probe could read off such a stick would make a flash safe.
+        if VentoyLayout.looksLikeVentoy(volumeLabels: labels) {
+            setIssue(.contentsChanged(label: labels.joined(separator: ", "),
+                                      expected: entry.name), for: driveID)
+            return .contentsChanged
+        }
+
         let hasLabelEvidence = entry.volumeLabelPattern(forChannel: assignment.channelID) != nil
             && !labels.isEmpty
         guard hasLabelEvidence || probedVersion != nil else { return .noEvidence }
@@ -183,6 +229,35 @@ extension AppStore {
         return VolumeContentProbe.version(probes: probes, volumes: device.volumeMountPoints)
     }
 
+    /// Re-runs the attach-time check against the device as it is attached right
+    /// now, for when the record changed rather than the stick.
+    func recheckFlashedContents(driveID: UUID) {
+        guard let drive = drive(id: driveID), let device = attachedDevice(for: drive) else { return }
+        reconcileFlashedContents(driveID: driveID, labels: device.volumeNames,
+                                 probedVersion: probedVersion(for: drive, device: device))
+    }
+
+    /// PRD F74: whether a registered flashed drive may be offered a flash right
+    /// now. Nil means "yes, as before". Derived from the attached device's
+    /// labels and the F40 issue, never stored, so nothing is persisted and a
+    /// stale answer cannot outlive the stick.
+    ///
+    /// The "contents changed" hold applies only when something is recorded as
+    /// installed — that is what a flash *update* would overwrite. A registration
+    /// that has never been flashed has no record to contradict, so its first
+    /// flash is still offered (the confirmation names the device either way).
+    func flashOfferHold(for drive: ManagedDrive) -> FlashOfferHold? {
+        guard drive.isFlashed, let device = attachedDevice(for: drive) else { return nil }
+        if VentoyLayout.looksLikeVentoy(volumeLabels: device.volumeNames) {
+            return .ventoyLayout(deviceName: device.displayName)
+        }
+        // `visibleIssue`, not `driveIssues`: while Isotope's own flash is
+        // replacing those contents the warning is moot, and so is the hold.
+        guard case .contentsChanged(let label, let expected)? = visibleIssue(for: drive),
+              drive.singleAssignment?.installed != nil else { return nil }
+        return .contentsChanged(label: label, expected: expected)
+    }
+
     // MARK: Registration (PRD F28)
 
     @discardableResult
@@ -223,13 +298,28 @@ extension AppStore {
 
     /// PRD F26: a flashed drive holds one image, so changing it replaces the
     /// assignment rather than adding a second one.
+    ///
+    /// PRD F74: this is also how the user answers a "contents changed" warning.
+    /// Choosing the image the drive is already recorded as holding, while its
+    /// flash offer is held back for changed contents, drops the stale record
+    /// ("Never flashed") instead of being a no-op; choosing a different image
+    /// replaces the record as always, and the device is re-checked against it.
+    /// A Ventoy layout is not something the user can answer away.
     func setFlashedAssignment(entryID: String, channelID: String, on driveID: UUID) {
         guard var drive = drive(id: driveID), drive.isFlashed else { return }
-        guard drive.assignments.first?.entryID != entryID
-                || drive.assignments.first?.channelID != channelID else { return }
+        let same = drive.assignments.first?.entryID == entryID
+            && drive.assignments.first?.channelID == channelID
+        if same {
+            guard case .contentsChanged? = flashOfferHold(for: drive),
+                  !drive.assignments.isEmpty else { return }
+            drive.assignments[0].installed = nil
+            updateDrive(drive)
+            return
+        }
         drive.assignments = [Assignment(entryID: entryID, channelID: channelID)]
         drive.enforceAssignmentInvariant()
         updateDrive(drive)
+        recheckFlashedContents(driveID: driveID)
     }
 
     /// Entries a flashed drive may be assigned (PRD F32).
@@ -263,13 +353,20 @@ extension AppStore {
                          isoSizeBytes: sizeBytes,
                          isVerifiable: release.isVerifiable,
                          gateFailure: FlashSafetyGate.evaluate(device: device.gateDescription(),
-                                                               isoSizeBytes: sizeBytes))
+                                                               isoSizeBytes: sizeBytes),
+                         hold: flashOfferHold(for: drive))
     }
 
     /// PRD F30: this is only ever called from the confirmation dialog's own
     /// button. There is no code path that flashes without it.
     func startFlash(_ plan: FlashPlan, verify: Bool) {
         guard plan.canFlash, let engine = flashEngine else { return }
+        // PRD F74: the plan is a display object that may be minutes old, and the
+        // stick may have been swapped or re-labelled since it was built. A
+        // local-file flash is the user naming both the file and the device, so
+        // only the engine's own gates (which include the Ventoy layout) apply.
+        if plan.localFile == nil, let drive = drive(id: plan.driveID),
+           flashOfferHold(for: drive) != nil { return }
         let request = FlashRequest(driveID: plan.driveID, driveName: plan.driveName,
                                    assignmentID: plan.assignmentID, entryID: plan.entryID,
                                    channelID: plan.channelID, title: plan.title,

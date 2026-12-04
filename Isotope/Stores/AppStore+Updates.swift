@@ -586,7 +586,8 @@ extension AppStore {
     /// summary reflects post-check staleness rather than a stale cache.
     func announceUpdates(for driveID: UUID) {
         guard let drive = drive(id: driveID) else { return }
-        let stale = staleAssignments(on: drive)
+        // PRD F74: an update that is not offered is not announced either.
+        let stale = flashOfferHold(for: drive) == nil ? staleAssignments(on: drive) : []
         guard !stale.isEmpty else {
             lastAnnouncedUpdates[driveID] = nil
             return

@@ -92,6 +92,22 @@ final class DeviceEnumeratorTests: XCTestCase {
         XCTAssertTrue(device.isEligibleForRegistration)
     }
 
+    /// PRD F74: the mounted labels travel into the gate description, so the
+    /// flash-time re-check sees the Ventoy layout a fresh enumeration finds.
+    func testAVentoyStickIsListedButItsGateDescriptionRefusesAWrite() {
+        let device = DeviceEnumerator.makeDevice(
+            bsdName: "disk4", description: description(),
+            hardwareID: HardwareID(vendorID: 0x0781, productID: 0x5583, serialNumber: "S1"),
+            bootDiskNames: ["disk3"],
+            volumes: [DeviceEnumerator.MountedVolume(name: "Ventoy", uuid: "VOL-1", deviceNode: "/dev/disk4s1"),
+                      DeviceEnumerator.MountedVolume(name: "VTOYEFI", uuid: "VOL-2", deviceNode: "/dev/disk4s2")])
+
+        XCTAssertTrue(device.isEligibleForRegistration)
+        XCTAssertEqual(device.gateDescription().volumeLabels, ["Ventoy", "VTOYEFI"])
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: device.gateDescription(), isoSizeBytes: nil),
+                       .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+    }
+
     func testTheBootDiskAndInternalDisksAreNeverEligible() {
         let boot = DeviceEnumerator.makeDevice(bsdName: "disk3", description: description(),
                                                hardwareID: nil, bootDiskNames: ["disk3"], volumes: [])

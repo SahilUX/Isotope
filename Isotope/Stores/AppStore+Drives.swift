@@ -20,7 +20,11 @@ enum DriveIssue: Equatable, Sendable {
         case .unreadable(let detail):
             return detail
         case .contentsChanged(let label, let expected):
-            return "This device now reports the volume “\(label)”, which does not look like \(expected). It was probably written with something else. Change the image below to match, or flash it again — nothing on it has been touched."
+            // PRD F74: the stick turned into a Ventoy drive.
+            if VentoyLayout.looksLikeVentoy(volumeLabels: label.components(separatedBy: ", ")) {
+                return "This device is now set up as a Ventoy drive (“\(label)”), not \(expected). Isotope will not offer to flash it, because that would erase Ventoy and everything on it. Unregister it and register it as a Ventoy drive instead — nothing on it has been touched."
+            }
+            return "This device now reports the volume “\(label)”, which does not look like \(expected). It was probably written with something else, so Isotope offers no update for it. Choose the image it should hold with Change Image (the same one is fine) or unregister it — nothing on it has been touched."
         }
     }
 }

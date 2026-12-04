@@ -96,6 +96,11 @@ final class DriveMonitor {
     }
 
     private func volumeDidMount(at url: URL) {
+        // PRD F74: DiskArbitration announces a device before macOS has mounted
+        // its volumes, so the attach sweep can read no labels at all and see
+        // nothing to contradict. The mount arriving is the moment the labels
+        // exist; sweep again so a re-purposed stick is caught.
+        refreshFlashedDevicesIfAny()
         guard let info = try? DriveAccess.volumeInfo(at: url) else { return }
         if let uuid = info.volumeUUID,
            let drive = store.drives.first(where: { !$0.isFlashed && $0.volumeUUID == uuid }) {
@@ -207,6 +212,11 @@ final class DriveMonitor {
         // PRD F16, unchanged semantics: check this drive's entries if the cache
         // has gone stale, then announce whatever is stale afterwards.
         for driveID in newlyAttached { announceFlashedDrive(driveID: driveID) }
+    }
+
+    private func refreshFlashedDevicesIfAny() {
+        guard store.drives.contains(where: \.isFlashed) else { return }
+        refreshDevices()
     }
 
     private func markFlashedDriveSeen(_ drive: ManagedDrive, device: FlashDevice) {

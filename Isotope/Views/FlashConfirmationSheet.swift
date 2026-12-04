@@ -73,6 +73,11 @@ struct FlashConfirmationSheet: View {
                     .font(.callout)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if let hold = plan.hold {
+                Label(hold.reason, systemImage: "hand.raised.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Toggle("Verify the device after writing", isOn: $verify)

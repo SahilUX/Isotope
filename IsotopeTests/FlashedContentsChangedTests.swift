@@ -1,0 +1,390 @@
+import IsotopeCore
+import XCTest
+@testable import Isotope
+
+/// PRD F40/F74 — a registered flashed drive whose volume label no longer fits
+/// its record must not keep offering "Flash Update…". Everything is offline:
+/// the "sticks" are `FlashDevice` values carrying the labels DiskArbitration
+/// would report, matched to the registration by USB serial.
+@MainActor
+final class FlashedContentsChangedTests: XCTestCase {
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("IsotopeContentsChangedTests-\(UUID().uuidString)")
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    // MARK: - Fixtures
+
+    private let clonezilla = ReleaseKey(entryID: "clonezilla-live", channelID: "default")
+
+    /// Clonezilla's real label pattern: a dd-flashed image is labelled
+    /// "3.3.3-37-amd64".
+    private func makeStore(labelPattern: String? = "^(\\d+\\.\\d+\\.\\d+-\\d+)-amd64$") async -> AppStore {
+        let store = AppStore(locations: StoreLocations(root: root), catalogResourceURL: nil)
+        await store.loadAtLaunch()
+        store.notifications = RecordingNotificationService()
+        store.addCustomEntry(CatalogEntry(
+            id: "clonezilla-live", name: "Clonezilla Live", kind: .tool,
+            organization: "Tools & rescue",
+            channels: [Channel(id: "default", name: "Stable",
+                               provider: .staticURL(url: URL(string: "https://example.invalid/clonezilla.iso")!,
+                                                    checksumURL: nil))],
+            isBuiltIn: false, volumeLabelPattern: labelPattern))
+        store.setRelease(Release(version: VersionToken.parse("3.3.5-3")!,
+                                 isoURL: URL(string: "https://example.invalid/clonezilla-live-3.3.5-3-amd64.iso")!,
+                                 fileName: "clonezilla-live-3.3.5-3-amd64.iso",
+                                 sha256: String(repeating: "a", count: 64), sizeBytes: 1 << 30),
+                         for: clonezilla)
+        return store
+    }
+
+    private func device(labels: [String], bsdName: String = "disk4",
+                        serial: String? = "SERIAL-1") -> FlashDevice {
+        FlashDevice(bsdName: bsdName, displayName: "SanDisk Cruzer Blade", sizeBytes: 32 << 30,
+                    isWholeDisk: true, isExternal: true, isRemovableOrEjectable: true, isUSB: true,
+                    isBootDisk: false,
+                    hardwareID: HardwareID(vendorID: 0x0781, productID: 0x5583, serialNumber: serial),
+                    volumeNames: labels, volumeUUIDs: ["VOL-1"])
+    }
+
+    /// A stick registered while it held Clonezilla 3.3.3-37, as the user did.
+    private func registeredClonezilla(in store: AppStore) throws -> ManagedDrive {
+        let stick = device(labels: ["3.3.3-37-amd64"])
+        let detected = try XCTUnwrap(store.detectedContents(for: stick))
+        let drive = try store.registerFlashedDrive(device: stick, entryID: "clonezilla-live",
+                                                   channelID: "default", detected: detected)
+        XCTAssertEqual(drive.assignments.first?.installed?.version, VersionToken.parse("3.3.3-37"))
+        return drive
+    }
+
+    /// What the attach path does for a device it matches by hardware ID.
+    private func attach(_ stick: FlashDevice, to drive: ManagedDrive, in store: AppStore) {
+        store.attachedDevices = [stick]
+        store.reconcileFlashedContents(driveID: drive.id, labels: stick.volumeNames)
+    }
+
+    private func offersFlash(_ drive: ManagedDrive, in store: AppStore) -> Bool {
+        store.flashPlan(driveID: drive.id)?.canFlash ?? false
+    }
+
+    // MARK: - (d) unchanged label: exactly as before
+
+    func testAnUnchangedLabelStillOffersTheUpdate() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ["3.3.3-37-amd64"]), to: drive, in: store)
+
+        let current = try XCTUnwrap(store.drive(id: drive.id))
+        XCTAssertNil(store.driveIssues[drive.id])
+        XCTAssertEqual(store.status(of: current), .updates(1))
+        XCTAssertEqual(store.staleness(of: current.assignments[0], on: current), .stale)
+        XCTAssertTrue(offersFlash(current, in: store))
+    }
+
+    func testAStickThatMountsNothingStillOffersTheUpdate() async throws {
+        // Silence is not evidence: a freshly flashed Linux image mounts nothing.
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: []), to: drive, in: store)
+
+        XCTAssertNil(store.driveIssues[drive.id])
+        XCTAssertTrue(offersFlash(drive, in: store))
+    }
+
+    // MARK: - (c) label changed, same entry: the version updates
+
+    func testALabelThatStillMatchesTheEntryRecordsTheNewVersion() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        let stick = device(labels: ["3.3.4-1-amd64"])
+        store.attachedDevices = [stick]
+
+        XCTAssertEqual(store.reconcileFlashedContents(driveID: drive.id, labels: stick.volumeNames),
+                       .versionUpdated(VersionToken.parse("3.3.4-1")!))
+        let current = try XCTUnwrap(store.drive(id: drive.id))
+        XCTAssertEqual(current.assignments[0].installed?.version, VersionToken.parse("3.3.4-1"))
+        XCTAssertNil(store.driveIssues[drive.id])
+        // Still behind 3.3.5-3, so the update is offered, against the new baseline.
+        XCTAssertEqual(store.staleness(of: current.assignments[0], on: current), .stale)
+        XCTAssertTrue(offersFlash(current, in: store))
+    }
+
+    // MARK: - (a) label no longer matches: contents changed, no update offered
+
+    func testALabelThatNoLongerMatchesFlagsContentsChangedAndOffersNoUpdate() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ["3.3.3-37-amd64"]), to: drive, in: store)
+        XCTAssertTrue(offersFlash(drive, in: store), "precondition: the update is offered while the label matches")
+
+        let stick = device(labels: ["DT50"])
+        store.attachedDevices = [stick]
+        XCTAssertEqual(store.reconcileFlashedContents(driveID: drive.id, labels: stick.volumeNames),
+                       .contentsChanged)
+
+        let current = try XCTUnwrap(store.drive(id: drive.id))
+        XCTAssertEqual(store.driveIssues[drive.id],
+                       .contentsChanged(label: "DT50", expected: "Clonezilla Live"))
+        XCTAssertEqual(store.status(of: current), .needsAttention)
+        XCTAssertFalse(offersFlash(current, in: store),
+                       "a stick that no longer holds what is recorded must not offer Flash Update")
+        // The recorded install is left alone: the flag is a warning, not a guess.
+        XCTAssertEqual(current.assignments[0].installed?.version, VersionToken.parse("3.3.3-37"))
+    }
+
+    // MARK: - (b) the stick is a Ventoy drive now
+
+    private let ventoyLabels = ["Ventoy", "VTOYEFI"]
+
+    func testAVentoyLayoutFlagsContentsChangedAndOffersNoUpdate() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+
+        let current = try XCTUnwrap(store.drive(id: drive.id))
+        guard case .contentsChanged(let label, let expected)? = store.driveIssues[drive.id] else {
+            return XCTFail("expected a contents-changed issue, got \(String(describing: store.driveIssues[drive.id]))")
+        }
+        XCTAssertTrue(label.contains("Ventoy"))
+        XCTAssertEqual(expected, "Clonezilla Live")
+        XCTAssertEqual(store.status(of: current), .needsAttention)
+        XCTAssertFalse(offersFlash(current, in: store))
+    }
+
+    func testAVentoyLayoutBlocksTheOfferEvenWithoutAnyLabelEvidenceOrAnInstall() async throws {
+        // An entry with no label pattern can never be contradicted by a label,
+        // and a never-flashed registration has nothing recorded to contradict —
+        // but a Ventoy layout is positive evidence on its own.
+        let store = await makeStore(labelPattern: nil)
+        let drive = try store.registerFlashedDrive(device: device(labels: ["UNTITLED"]),
+                                                   entryID: "clonezilla-live", channelID: "default")
+        XCTAssertNil(drive.assignments.first?.installed)
+        // The same stick (same serial), after Ventoy was installed on it.
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+
+        XCTAssertNotNil(store.driveIssues[drive.id])
+        XCTAssertFalse(offersFlash(drive, in: store))
+    }
+
+    func testAVentoyLayoutWithOnlyTheDataVolumeMountedIsStillRefused() async throws {
+        // macOS does not always mount the small VTOYEFI partition.
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ["Ventoy"]), to: drive, in: store)
+        XCTAssertFalse(offersFlash(drive, in: store))
+    }
+
+    func testALabelThatMatchesAgainRetractsTheWarning() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+        XCTAssertFalse(offersFlash(drive, in: store))
+
+        // Re-flashed with a Clonezilla image elsewhere: the label fits again.
+        attach(device(labels: ["3.3.5-3-amd64"]), to: drive, in: store)
+        let current = try XCTUnwrap(store.drive(id: drive.id))
+        XCTAssertNil(store.driveIssues[drive.id])
+        XCTAssertEqual(store.staleness(of: current.assignments[0], on: current), .upToDate)
+        XCTAssertTrue(offersFlash(current, in: store))
+        XCTAssertEqual(current.assignments[0].installed?.version, VersionToken.parse("3.3.5-3"))
+    }
+
+    // MARK: - No notification for an update that is not offered
+
+    func testNoUpdateNoticeForAStickWhoseContentsChanged() async throws {
+        let store = await makeStore()
+        let recorder = RecordingNotificationService()
+        store.notifications = recorder
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+
+        store.announceUpdates(for: drive.id)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+    }
+
+    // MARK: - The hold itself (PRD F74)
+
+    func testTheHoldNamesWhyTheOfferIsWithheld() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+
+        attach(device(labels: ["3.3.3-37-amd64"]), to: drive, in: store)
+        XCTAssertNil(store.flashOfferHold(for: drive))
+
+        attach(device(labels: ["DT50"]), to: drive, in: store)
+        let changed = try XCTUnwrap(store.flashOfferHold(for: drive))
+        XCTAssertEqual(changed, .contentsChanged(label: "DT50", expected: "Clonezilla Live"))
+        let plan = try XCTUnwrap(store.flashPlan(driveID: drive.id))
+        XCTAssertEqual(plan.hold, changed)
+        XCTAssertFalse(plan.canFlash)
+        XCTAssertTrue(changed.reason.contains("Clonezilla Live"))
+
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+        XCTAssertEqual(store.flashOfferHold(for: drive), .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+        // The Ventoy gate says the same thing independently of the hold.
+        XCTAssertEqual(store.flashPlan(driveID: drive.id)?.gateFailure,
+                       .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+    }
+
+    func testNothingIsHeldWhileTheDeviceIsAway() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ["DT50"]), to: drive, in: store)
+        store.attachedDevices = []
+        XCTAssertNil(store.flashOfferHold(for: drive))
+        XCTAssertNil(store.flashPlan(driveID: drive.id))
+    }
+
+    func testAFirstFlashIsStillOfferedToAStickThatWasNeverFlashed() async throws {
+        // Nothing is recorded as installed, so there is nothing to contradict:
+        // the user registered a stick whose label says something else on
+        // purpose and the confirmation names the device either way.
+        let store = await makeStore()
+        let stick = device(labels: ["UNTITLED"])
+        let drive = try store.registerFlashedDrive(device: stick, entryID: "clonezilla-live",
+                                                   channelID: "default")
+        attach(stick, to: drive, in: store)
+        XCTAssertNotNil(store.driveIssues[drive.id])
+        XCTAssertNil(store.flashOfferHold(for: drive))
+        XCTAssertTrue(offersFlash(drive, in: store))
+    }
+
+    // MARK: - Answering the warning
+
+    func testChoosingTheSameImageAgainConfirmsWhatTheDeviceShouldHold() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ["DT50"]), to: drive, in: store)
+        XCTAssertFalse(offersFlash(drive, in: store))
+
+        store.setFlashedAssignment(entryID: "clonezilla-live", channelID: "default", on: drive.id)
+
+        let current = try XCTUnwrap(store.drive(id: drive.id))
+        XCTAssertNil(current.assignments[0].installed, "the stale record is dropped")
+        XCTAssertEqual(current.assignments[0].id, drive.assignments[0].id)
+        XCTAssertNil(store.flashOfferHold(for: current))
+        XCTAssertTrue(offersFlash(current, in: store))
+    }
+
+    func testChoosingTheSameImageIsStillANoOpWhenNothingChanged() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ["3.3.3-37-amd64"]), to: drive, in: store)
+
+        store.setFlashedAssignment(entryID: "clonezilla-live", channelID: "default", on: drive.id)
+        XCTAssertEqual(store.drive(id: drive.id)?.assignments[0].installed?.version,
+                       VersionToken.parse("3.3.3-37"))
+    }
+
+    func testChoosingTheImageTheLabelMatchesRetractsTheWarning() async throws {
+        let store = await makeStore()
+        store.addCustomEntry(CatalogEntry(
+            id: "dt", name: "Disk Tool", kind: .tool,
+            channels: [Channel(id: "default", name: "Stable",
+                               provider: .staticURL(url: URL(string: "https://example.invalid/dt.iso")!,
+                                                    checksumURL: nil))],
+            isBuiltIn: false, volumeLabelPattern: "^DT(\\d+)$"))
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ["DT50"]), to: drive, in: store)
+        XCTAssertNotNil(store.driveIssues[drive.id])
+
+        store.setFlashedAssignment(entryID: "dt", channelID: "default", on: drive.id)
+
+        XCTAssertNil(store.driveIssues[drive.id])
+        XCTAssertEqual(store.drive(id: drive.id)?.assignments[0].installed?.version,
+                       VersionToken.parse("50"))
+    }
+
+    func testAVentoyLayoutCannotBeAnsweredAway() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+
+        store.setFlashedAssignment(entryID: "clonezilla-live", channelID: "default", on: drive.id)
+
+        let current = try XCTUnwrap(store.drive(id: drive.id))
+        XCTAssertEqual(current.assignments[0].installed?.version, VersionToken.parse("3.3.3-37"))
+        XCTAssertFalse(offersFlash(current, in: store))
+        XCTAssertNotNil(store.flashOfferHold(for: current))
+    }
+
+    // MARK: - Registration and the engine
+
+    func testAVentoyStickCannotBeRegisteredAsAFlashedDrive() async throws {
+        let store = await makeStore()
+        XCTAssertThrowsError(try store.registerFlashedDrive(
+            device: device(labels: ventoyLabels), entryID: "clonezilla-live", channelID: "default")) { error in
+            XCTAssertEqual(error as? FlashRegistrationError,
+                           .ineligible(.ventoyLayout(deviceName: "SanDisk Cruzer Blade")))
+        }
+        XCTAssertTrue(store.drives.isEmpty)
+    }
+
+    /// A plan is a display object: it can be minutes old by the time the user
+    /// presses the button, and the stick may have been swapped since.
+    func testAStalePlanDoesNotFlashAStickThatHasSinceChanged() async throws {
+        let store = await makeStore()
+        let io = FakeFlashDeviceIO(description: nil)
+        let provider = FakeISOProvider(behaviour: .failure(DownloadError.httpStatus(500, host: "example.test")))
+        store.flashEngine = FlashEngine(store: store, downloads: provider, io: io, hashing: store.hashing)
+        let drive = try registeredClonezilla(in: store)
+
+        // Control: while the label still fits, a confirmed plan reaches the engine.
+        attach(device(labels: ["3.3.3-37-amd64"]), to: drive, in: store)
+        let plan = try XCTUnwrap(store.flashPlan(driveID: drive.id))
+        XCTAssertTrue(plan.canFlash)
+        store.startFlash(plan, verify: false)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(store.operations.count, 1)
+
+        // The same plan after the stick became something else goes nowhere.
+        store.operations.removeAll()
+        store.drivesWithOperationsInFlight.removeAll()
+        attach(device(labels: ["DT50"]), to: drive, in: store)
+        store.startFlash(plan, verify: false)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(store.operations.isEmpty)
+    }
+
+    func testTheContentsHoldStepsAsideWhileTheAppsOwnFlashReplacesThem() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ["DT50"]), to: drive, in: store)
+        XCTAssertNotNil(store.flashOfferHold(for: drive))
+
+        store.drivesWithOperationsInFlight.insert(drive.id)
+        XCTAssertNil(store.flashOfferHold(for: drive))
+        store.drivesWithOperationsInFlight.remove(drive.id)
+        XCTAssertNotNil(store.flashOfferHold(for: drive))
+    }
+
+    /// A local image is the user naming the file and the device, so changed
+    /// contents do not stop it — but a Ventoy layout does.
+    func testALocalFileFlashIsRefusedForAVentoyLayoutAndNotForChangedContents() async throws {
+        let store = await makeStore()
+        store.flashEngine = FlashEngine(store: store,
+                                        downloads: FakeISOProvider(behaviour: .failure(DownloadError.httpStatus(500, host: "example.test"))),
+                                        io: FakeFlashDeviceIO(description: nil), hashing: store.hashing)
+        let image = try TestFiles.write(root.appendingPathComponent("local.iso"), size: 4096)
+        let file = try LocalFile(url: image)
+        let drive = try registeredClonezilla(in: store)
+
+        let changed = device(labels: ["DT50"])
+        attach(changed, to: drive, in: store)
+        let allowed = try store.localFlashPlan(file, device: changed)
+        XCTAssertTrue(allowed.canFlash)
+
+        let ventoy = device(labels: ventoyLabels)
+        attach(ventoy, to: drive, in: store)
+        let refused = try store.localFlashPlan(file, device: ventoy)
+        XCTAssertEqual(refused.gateFailure, .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+        XCTAssertFalse(refused.canFlash)
+    }
+}
