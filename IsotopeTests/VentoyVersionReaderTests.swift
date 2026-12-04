@@ -311,12 +311,10 @@ final class VentoyVersionReaderTests: XCTestCase {
         VentoyReadGate(begin: { disk in
             events.mutate { $0.append("begin:\(disk)") }
             return reason
-        }, end: { disk in
-            events.mutate { $0.append("end:\(disk)") }
         })
     }
 
-    func testTheDiskIsHeldFromTheOpenDescriptorUntilItIsClosed() {
+    func testTheStoreIsAskedBeforeAnythingIsOpened() {
         let events = LockedBox<[String]>([])
         let partition = FakePartition(VTOYEFITestImage.make(grubConfig: VTOYEFITestImage.grubConfig("1.1.18")),
                                       events: events)
@@ -325,34 +323,27 @@ final class VentoyVersionReaderTests: XCTestCase {
             .readVersion(volumeURL: url, expected: expected, gate: gate(events))
         XCTAssertNotNil(reading.version)
         let log = events.value
-        // Open (the prompt is inside it), then hold, then reads, then close, then release.
-        XCTAssertEqual(log.first, "open")
-        XCTAssertEqual(log[1], "begin:disk4")
-        XCTAssertEqual(log.last, "end:disk4")
+        // The disk is reserved before the prompt (which is inside `open`), then read, then closed.
+        XCTAssertEqual(Array(log.prefix(2)), ["begin:disk4", "open"])
         XCTAssertEqual(log.filter { $0.hasPrefix("begin") }.count, 1)
-        XCTAssertEqual(log.filter { $0.hasPrefix("end") }.count, 1)
-        let firstRead = log.firstIndex(of: "read")!
-        let firstClose = log.firstIndex(of: "close")!
-        XCTAssertLessThan(1, firstRead)
-        XCTAssertLessThan(firstRead, firstClose)
-        XCTAssertEqual(log.firstIndex(where: { $0.hasPrefix("end") })! , log.count - 1)
-        XCTAssertLessThan(firstClose, log.count - 1, "the descriptor is closed before the disk is released")
-        XCTAssertFalse(log[(firstClose + 1)...].contains("read"))
+        XCTAssertLessThan(log.firstIndex(of: "read")!, log.firstIndex(of: "close")!)
+        XCTAssertEqual(log.last, "close")
     }
 
-    func testARefusedReservationReadsNothingAndClosesWithoutReleasing() {
+    func testARefusedReservationOpensNothingAndReadsNothing() {
         let events = LockedBox<[String]>([])
         let partition = FakePartition(VTOYEFITestImage.make(grubConfig: VTOYEFITestImage.grubConfig("1.1.18")),
                                       events: events)
-        let reading = reader(disks: FakeDisks(VentoySnapshots.snapshot()),
-                             opener: FakeOpener(partition: partition, events: events))
+        let opener = FakeOpener(partition: partition, events: events)
+        let reading = reader(disks: FakeDisks(VentoySnapshots.snapshot()), opener: opener)
             .readVersion(volumeURL: url, expected: expected, gate: gate(events, refusing: "The drive became busy."))
         XCTAssertEqual(reading, .unknown("The drive became busy."))
-        XCTAssertEqual(events.value, ["open", "begin:disk4", "close"])
+        XCTAssertEqual(events.value, ["begin:disk4"])
+        XCTAssertTrue(opener.opened.isEmpty, "no administrator prompt for a read that was refused")
         XCTAssertTrue(partition.reads.isEmpty)
     }
 
-    func testTheReservationIsNeverTakenForAPartitionThatIsNotOpened() {
+    func testTheStoreIsNeverAskedAboutAPartitionThatIsRefused() {
         let events = LockedBox<[String]>([])
         let reading = reader(disks: FakeDisks(VentoySnapshots.snapshot(size: 8 * 1024 * 1024)),
                              opener: FakeOpener(partition: goodPartition(), events: events))
@@ -361,24 +352,30 @@ final class VentoyVersionReaderTests: XCTestCase {
         XCTAssertTrue(events.value.isEmpty)
     }
 
-    func testTheDiskIsReleasedOnEveryOutcomeAfterTheHold() {
-        // A swap during the prompt, a garbage partition, a failing read.
-        let cases: [(VentoyDiskInspecting, FakePartition)] = [
-            (FakeDisks { $0 == 0 ? VentoySnapshots.snapshot() : VentoySnapshots.snapshot(mediaUUID: "MEDIA-B") },
-             goodPartition()),
-            (FakeDisks(VentoySnapshots.snapshot()), FakePartition(Data(count: 4 * 1024 * 1024))),
-            (FakeDisks(VentoySnapshots.snapshot()),
-             FakePartition(VTOYEFITestImage.make(grubConfig: VTOYEFITestImage.grubConfig("1.1.18")), failReads: true)),
-        ]
-        for (disks, partition) in cases {
+    func testEveryFailureAfterTheAskStillClosesTheDescriptor() {
+        // A cancelled prompt, a swap during the prompt, a garbage partition, a failing read.
+        let cases: [(VentoyDiskInspecting, FakeOpener, FakePartition?)] = {
+            let swapped = FakeDisks { $0 == 0 ? VentoySnapshots.snapshot() : VentoySnapshots.snapshot(mediaUUID: "MEDIA-B") }
+            let garbage = FakePartition(Data(count: 4 * 1024 * 1024))
+            let failing = FakePartition(VTOYEFITestImage.make(grubConfig: VTOYEFITestImage.grubConfig("1.1.18")),
+                                        failReads: true)
+            let good = FakeDisks(VentoySnapshots.snapshot())
+            return [
+                (good, FakeOpener(partition: nil, error: VentoyOpenError.failed("Isotope was not given permission to read the partition.")), nil),
+                (swapped, FakeOpener(partition: goodPartition()), nil),
+                (good, FakeOpener(partition: garbage), garbage),
+                (good, FakeOpener(partition: failing), failing),
+            ]
+        }()
+        for (disks, opener, partition) in cases {
             let events = LockedBox<[String]>([])
-            _ = reader(disks: disks, opener: FakeOpener(partition: partition, events: events))
-                .readVersion(volumeURL: url, expected: expected, gate: gate(events))
-            let log = events.value
-            XCTAssertEqual(log.filter { $0.hasPrefix("begin") }.count, 1)
-            XCTAssertEqual(log.filter { $0.hasPrefix("end") }.count, 1)
-            XCTAssertEqual(log.last, "end:disk4")
-            XCTAssertGreaterThanOrEqual(partition.closeCount, 1)
+            let reading = reader(disks: disks, opener: opener).readVersion(volumeURL: url, expected: expected,
+                                                                          gate: gate(events))
+            guard case .unknown = reading else { return XCTFail("expected unknown, got \(reading)") }
+            XCTAssertEqual(events.value, ["begin:disk4"])
+            XCTAssertEqual(opener.opened.count, 1)
+            let closed = (partition ?? opener.partition)?.closeCount ?? 1
+            XCTAssertGreaterThanOrEqual(closed, 1, "the descriptor is closed on this path")
         }
     }
 

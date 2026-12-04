@@ -224,37 +224,39 @@ extension AppStore {
 
     /// Confirmed by the user → hand the batch to the engine (DESIGN §4.5).
     func startUpdates(_ plan: UpdatePlan) {
-        // PRD F75: nothing starts on a disk a Ventoy read has open.
-        let items = plan.automatableItems.filter { item in
-            guard let drive = drive(id: item.driveID), ventoyReadRefusal(for: drive) != nil else { return true }
-            recordRefusedStart(driveID: item.driveID, driveName: item.driveName, entryID: item.entryID,
-                               channelID: item.channelID, title: item.title)
-            return false
-        }
-        let requests = items.map { item in
+        let requests = plan.automatableItems.map { item in
             UpdateRequest(driveID: item.driveID, driveName: item.driveName,
                           assignmentID: item.id, entryID: item.entryID,
                           channelID: item.channelID, title: item.title, release: item.release,
                           keepReplacedAsPinned: item.keepReplacedAsPinned)
         }
-        guard !requests.isEmpty, let engine = updateEngine else { return }
-        Task { await engine.enqueue(requests) }
+        // PRD F75: the check and the admission are one synchronous step, so a
+        // Ventoy read cannot take the disk between them and the engine's marker.
+        let admitted = requests.filter { admitUpdate($0) }
+        guard !admitted.isEmpty, let engine = updateEngine else {
+            releaseAdmissions(admitted.map(\.id))
+            return
+        }
+        let ids = admitted.map(\.id)
+        Task { [weak self] in
+            await engine.enqueue(admitted)
+            self?.releaseAdmissions(ids)
+        }
     }
 
     /// PRD §5.4: the user fetched a Windows ISO by hand; place it with the
     /// normal pre-flight/copy/rename pipeline.
     func placeManualISO(_ found: FoundISO, for item: UpdatePlanItem) {
-        if let drive = drive(id: item.driveID), ventoyReadRefusal(for: drive) != nil {
-            recordRefusedStart(driveID: item.driveID, driveName: item.driveName, entryID: item.entryID,
-                               channelID: item.channelID, title: item.title)
-            return
-        }
-        guard let engine = updateEngine else { return }
         let request = UpdateRequest(driveID: item.driveID, driveName: item.driveName,
                                     assignmentID: item.id, entryID: item.entryID,
                                     channelID: item.channelID, title: item.title,
                                     release: item.release)
-        Task { await engine.enqueueManual(request, sourceFile: found.url, fileName: found.fileName) }
+        guard admitUpdate(request) else { return }
+        guard let engine = updateEngine else { releaseAdmissions([request.id]); return }
+        Task { [weak self] in
+            await engine.enqueueManual(request, sourceFile: found.url, fileName: found.fileName)
+            self?.releaseAdmissions([request.id])
+        }
     }
 
     /// The vendor page a manual entry sends the user to.
@@ -337,12 +339,6 @@ extension AppStore {
     /// download, verify against the checksum Microsoft returned with it, place.
     /// From here on nothing about it is special-cased.
     func startResolvedWindowsDownload(_ resolved: WindowsResolvedDownload, for item: UpdatePlanItem) {
-        if let drive = drive(id: item.driveID), ventoyReadRefusal(for: drive) != nil {
-            recordRefusedStart(driveID: item.driveID, driveName: item.driveName, entryID: item.entryID,
-                               channelID: item.channelID, title: item.title)
-            return
-        }
-        guard let engine = updateEngine else { return }
         var release = item.release
         release.isoURL = resolved.url
         release.fileName = resolved.fileName
@@ -352,7 +348,12 @@ extension AppStore {
                                     channelID: item.channelID, title: item.title,
                                     release: release,
                                     keepReplacedAsPinned: item.keepReplacedAsPinned)
-        Task { await engine.enqueue([request]) }
+        guard admitUpdate(request) else { return }
+        guard let engine = updateEngine else { releaseAdmissions([request.id]); return }
+        Task { [weak self] in
+            await engine.enqueue([request])
+            self?.releaseAdmissions([request.id])
+        }
     }
 
     /// The Activity row does not know which engine owns an operation, and a
@@ -393,10 +394,13 @@ extension AppStore {
 
     func resumeInterruptedDownload(_ download: InterruptedDownload) {
         guard let request = resumeRequest(for: download), let engine = updateEngine else { return }
-        // PRD F75: the offer stays, so the user can resume once the read is over.
-        if let drive = drive(id: request.driveID), ventoyReadRefusal(for: drive) != nil { return }
+        // PRD F75: the offer stays when a read has the disk, so the user can resume afterwards.
+        guard admitUpdate(request, recordRefusal: false) else { return }
         interruptedDownloads.removeAll { $0.id == download.id }
-        Task { await engine.enqueue([request]) }
+        Task { [weak self] in
+            await engine.enqueue([request])
+            self?.releaseAdmissions([request.id])
+        }
     }
 
     func discardInterruptedDownload(_ download: InterruptedDownload) {
@@ -449,6 +453,8 @@ extension AppStore {
         operations.append(state)
         // PRD F23: Eject and Unregister stay disabled while this runs.
         drivesWithOperationsInFlight.insert(request.driveID)
+        // PRD F75: the in-flight flag takes over from the admission marker.
+        admittedOperations[request.id] = nil
     }
 
     func setOperationCacheKey(id: UUID, key: String) {

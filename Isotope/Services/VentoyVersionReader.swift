@@ -23,20 +23,21 @@ protocol VentoyVersionProbing: Sendable {
     func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity, gate: VentoyReadGate) -> VentoyVersionReading
 }
 
-/// The reader's two calls back to the store (PRD F75, DESIGN §22). The disk is
-/// reserved from the moment the descriptor is in hand, never during the
-/// administrator prompt (a prompt left open must not lock the user out of their
-/// own drive), until the descriptor is closed.
+/// The reader's one call back to the store (PRD F75, DESIGN §22). The store
+/// reserves the physical disk before the reader starts, and keeps it through the
+/// administrator prompt, the open, the read and the close, releasing it when the
+/// reader returns. The reader tells the store which disk it found, before
+/// anything is opened, so the store can check that disk's own state.
 struct VentoyReadGate: Sendable {
-    /// Called with the descriptor open and nothing read yet. Re-checks, at that
-    /// moment, that the drive is idle; returns nil and holds the whole disk
-    /// (`"disk4"`), or returns why it cannot.
+    /// Called once the reader knows the whole disk ("disk4") and has accepted
+    /// the partition, before `authopen` is launched. Re-checks, on the main
+    /// actor, that the drive is still connected and idle, that nothing is being
+    /// admitted on that disk and that no other read holds it; returns nil to go
+    /// on, or why not (then nothing is opened).
     var begin: @Sendable (_ wholeDisk: String) -> String?
-    /// Called once, after the descriptor is closed, only if `begin` returned nil.
-    var end: @Sendable (_ wholeDisk: String) -> Void
 
     /// No reservation: for a reader used outside the store.
-    static let none = VentoyReadGate(begin: { _ in nil }, end: { _ in })
+    static let none = VentoyReadGate(begin: { _ in nil })
 }
 
 /// What the store knows about the drive before the read starts.
@@ -222,27 +223,22 @@ struct VentoyVersionReader: VentoyVersionProbing {
             return unknown("Not read: \(refusal).")
         }
 
-        // 2. Open it read-only: the one administrator prompt.
+        // 2. The store checks this disk's own state and keeps it reserved from
+        // here until this function returns, prompt included.
+        let wholeDisk = before.wholeDisk.bsdName
+        if let busy = gate.begin(wholeDisk) { return unknown(busy) }
+
+        // 3. Open it read-only: the one administrator prompt. The descriptor is
+        // closed as soon as the bytes are in, whatever happens.
         let partition: VentoyReadOnlyPartition
         do {
             partition = try opener.openReadOnly(partitionBSDName: before.partition.partitionBSDName)
         } catch {
             return unknown(error.localizedDescription)
         }
-        // The descriptor is closed as soon as the bytes are in, whatever happens,
-        // and only then is the disk released.
-        let wholeDisk = before.wholeDisk.bsdName
-        var reserved = false
-        defer {
-            partition.close()
-            if reserved { gate.end(wholeDisk) }
-        }
+        defer { partition.close() }
 
-        // 3. Hold the disk against everything else for as long as the descriptor
-        // is open (re-checking, now, that nothing started during the prompt),
-        // then make sure it is still the same drive.
-        if let busy = gate.begin(wholeDisk) { return unknown(busy) }
-        reserved = true
+        // The prompt can sit open for minutes: make sure it is still the same drive.
         guard let during = disks.snapshot(forVolumeAt: volumeURL), during.isSameDevice(as: before) else {
             return unknown("The drive changed while Isotope waited for permission. Nothing was read.")
         }

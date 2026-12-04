@@ -97,7 +97,7 @@ public struct VentoyVersion: Hashable, Sendable, Comparable, CustomStringConvert
     /// time the drive boots, and 1.1.15 and 1.1.16 fixed boot issues. Updating
     /// is done with Ventoy2Disk, which is Ventoy's tool, not Isotope's.
     public var secureBootNotice: String {
-        "This drive has Ventoy \(self). Ventoy 1.1.14 updated its Secure Boot shim to solve the UEFI CA 2023 issue and uses a new CA, so with Secure Boot on you need to enrol the new key the first time you boot it. To get it, update Ventoy on this drive to the latest release with Ventoy2Disk; 1.1.15 and 1.1.16 fixed boot issues. Isotope does not update Ventoy itself."
+        "This drive has Ventoy \(self). Ventoy 1.1.14 updated its Secure Boot shim to solve the UEFI CA 2023 issue and uses a new CA, so with Secure Boot on you enrol the new key the first time you boot an updated drive. Update Ventoy on this drive to the latest release with Ventoy2Disk; 1.1.15 and 1.1.16 fixed boot issues. Isotope does not update Ventoy itself."
     }
 }
 

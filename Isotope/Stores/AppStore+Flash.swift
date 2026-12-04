@@ -270,20 +270,19 @@ extension AppStore {
     /// button. There is no code path that flashes without it.
     func startFlash(_ plan: FlashPlan, verify: Bool) {
         guard plan.canFlash else { return }
-        // PRD F75: nothing is flashed to a disk a Ventoy read has open.
-        if ventoyReadRefusal(for: drive(id: plan.driveID), wholeDisk: plan.device.bsdName) != nil {
-            recordRefusedStart(driveID: plan.driveID, driveName: plan.driveName, entryID: plan.entryID,
-                               channelID: plan.channelID, title: plan.title)
-            return
-        }
-        guard let engine = flashEngine else { return }
         let request = FlashRequest(driveID: plan.driveID, driveName: plan.driveName,
                                    assignmentID: plan.assignmentID, entryID: plan.entryID,
                                    channelID: plan.channelID, title: plan.title,
                                    release: plan.release, bsdName: plan.device.bsdName,
                                    deviceName: plan.device.displayName,
                                    verifyAfterWrite: verify, localFile: plan.localFile)
-        Task { await engine.enqueue(request) }
+        // PRD F75: the check and the admission are one synchronous step.
+        guard admitFlash(request) else { return }
+        guard let engine = flashEngine else { releaseAdmissions([request.id]); return }
+        Task { [weak self] in
+            await engine.enqueue(request)
+            self?.releaseAdmissions([request.id])
+        }
     }
 
     // MARK: Engine callbacks
@@ -299,6 +298,7 @@ extension AppStore {
         operations.removeAll { $0.id == request.id }
         operations.append(state)
         drivesWithOperationsInFlight.insert(request.driveID)
+        admittedOperations[request.id] = nil     // PRD F75: in flight now
         flashEjectOffers.remove(request.driveID)
     }
 

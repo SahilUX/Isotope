@@ -18,7 +18,12 @@ extension AppStore {
         let request = UpdateRequest(driveID: drive.id, driveName: drive.displayName,
                                     assignmentID: UUID(), entryID: "local-file", channelID: "local",
                                     title: current.name, release: current.release, isLocalFile: true)
-        Task { await engine.enqueueManual(request, sourceFile: current.url, fileName: current.name) }
+        // PRD F75: the check and the admission are one synchronous step.
+        guard admitUpdate(request, recordRefusal: false) else { throw LocalFileError.busy }
+        Task { [weak self] in
+            await engine.enqueueManual(request, sourceFile: current.url, fileName: current.name)
+            self?.releaseAdmissions([request.id])
+        }
     }
 
     var localFlashDevices: [FlashDevice] {

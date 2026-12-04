@@ -100,7 +100,7 @@ final class VentoyVersionTests: XCTestCase {
         XCTAssertTrue(notice.contains("UEFI CA 2023"))
         XCTAssertTrue(notice.contains("new CA"))
         XCTAssertTrue(notice.contains("with Secure Boot on"))
-        XCTAssertTrue(notice.contains("enrol the new key the first time you boot"))
+        XCTAssertTrue(notice.contains("you enrol the new key the first time you boot an updated drive"))
         XCTAssertTrue(notice.contains("Ventoy2Disk"))
         XCTAssertTrue(notice.contains("latest release"))
         XCTAssertFalse(notice.lowercased().contains("revoke"))

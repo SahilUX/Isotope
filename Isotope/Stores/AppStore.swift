@@ -68,10 +68,19 @@ final class AppStore {
     /// Checks under way, by drive, each with the token of the check it belongs
     /// to; a result whose token is no longer here is dropped.
     var ventoyChecks: [UUID: UUID] = [:]
-    /// Whole disks ("disk4") whose partition 2 a read holds open right now,
-    /// each with the token of the check that holds it. Nothing else may start
-    /// on such a disk (PRD F75). Held only while the descriptor is open.
-    var ventoyReadReservations: [String: UUID] = [:]
+    /// Ventoy reads that hold a physical disk, by check token: from the moment
+    /// "Check Ventoy version" is pressed until the reader returns, which is after
+    /// the administrator prompt is answered or cancelled, the descriptor is closed
+    /// and the disk is described again. Nothing else may start on such a disk
+    /// (PRD F75).
+    var ventoyReadHolds: [UUID: VentoyReadHold] = [:]
+    /// Updates, copies and flashes that passed their start check but are not yet
+    /// marked in flight by the engine, by operation id. Cleared when the engine
+    /// begins the operation or the hand-over ends, and ignored after
+    /// `admissionLifetime`, so a marker that leaked cannot block a read for good.
+    var admittedOperations: [UUID: OperationAdmission] = [:]
+    var admissionLifetime: TimeInterval = 30
+    var admissionClock: @Sendable () -> Date = { Date() }
     /// Reads partition 2 through a read-only `authopen`; never a real one under
     /// XCTest, where tests inject a fake.
     var ventoyVersionReader: VentoyVersionProbing =

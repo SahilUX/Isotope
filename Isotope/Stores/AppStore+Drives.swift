@@ -535,7 +535,12 @@ enum ISODeletionError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .blocked(let reason): return "The ISO was not deleted: \(reason.lowercased())."
+        case .blocked(let reason):
+            // Lower-case the first word (reasons read "Wait for…"), but not a name
+            // ("Isotope is…"), and end with exactly one full stop.
+            var text = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
+            if !text.hasPrefix("Isotope"), let first = text.first { text = first.lowercased() + text.dropFirst() }
+            return "The ISO was not deleted: \(text)."
         }
     }
 }
