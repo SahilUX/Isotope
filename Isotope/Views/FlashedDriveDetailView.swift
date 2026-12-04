@@ -32,7 +32,7 @@ struct FlashedDriveDetailView: View {
         .sheet(item: $pendingPlan) { plan in
             FlashConfirmationSheet(plan: plan,
                                    verifyByDefault: store.settings.flashVerification) { verify in
-                store.startFlash(plan, verify: verify)
+                if let reason = store.startFlash(plan, verify: verify) { actionError = reason }
             }
         }
     }
@@ -262,8 +262,8 @@ struct FlashedDriveDetailView: View {
                 LabeledContent("Capacity",
                                value: ByteCountFormatter.string(fromByteCount: device.sizeBytes,
                                                                 countStyle: .file))
-                if !device.volumeNames.isEmpty {
-                    LabeledContent("Volumes", value: device.volumeNames.joined(separator: ", "))
+                if !device.allVolumeLabels.isEmpty {
+                    LabeledContent("Volumes", value: device.allVolumeLabels.joined(separator: ", "))
                 }
             } else if let capacity = drive.capacityBytes {
                 LabeledContent("Capacity",

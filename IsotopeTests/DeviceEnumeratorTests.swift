@@ -108,6 +108,50 @@ final class DeviceEnumeratorTests: XCTestCase {
                        .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
     }
 
+    /// The EFI partition macOS never mounts is still named by DiskArbitration.
+    func testPartitionNamesComeFromDescriptionsWhetherOrNotMounted() {
+        XCTAssertEqual(DeviceEnumerator.partitionLabel(from: [kDADiskDescriptionVolumeNameKey as String: "VTOYEFI"]),
+                       "VTOYEFI")
+        XCTAssertNil(DeviceEnumerator.partitionLabel(from: [kDADiskDescriptionVolumeNameKey as String: "  "]))
+        XCTAssertNil(DeviceEnumerator.partitionLabel(from: [:]))
+
+        let grouped = DeviceEnumerator.partitionLabels(from: [
+            (bsdName: "disk4", description: [kDADiskDescriptionVolumeNameKey as String: "whole"]),
+            (bsdName: "disk4s1", description: [kDADiskDescriptionVolumeNameKey as String: "Ventoy"]),
+            (bsdName: "disk4s2", description: [kDADiskDescriptionVolumeNameKey as String: "VTOYEFI"]),
+            (bsdName: "disk4s3", description: [:]),
+            (bsdName: "disk5s1", description: [kDADiskDescriptionVolumeNameKey as String: "Ventoy"]),
+            (bsdName: "disk5s2", description: [kDADiskDescriptionVolumeNameKey as String: "Ventoy"]),
+            (bsdName: "not-a-disk", description: [kDADiskDescriptionVolumeNameKey as String: "X"]),
+        ])
+        XCTAssertEqual(grouped["disk4"], ["Ventoy", "VTOYEFI"])
+        XCTAssertEqual(grouped["disk5"], ["Ventoy"])
+        XCTAssertNil(grouped[""])
+    }
+
+    func testAnUnmountedVentoyStickIsRefusedByItsGateDescription() {
+        let device = DeviceEnumerator.makeDevice(
+            bsdName: "disk4", description: description(),
+            hardwareID: HardwareID(vendorID: 0x0781, productID: 0x5583, serialNumber: "S1"),
+            bootDiskNames: ["disk3"], volumes: [],
+            partitionLabels: ["Ventoy", "VTOYEFI"])
+
+        XCTAssertTrue(device.volumeNames.isEmpty)
+        XCTAssertEqual(device.allVolumeLabels, ["Ventoy", "VTOYEFI"])
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: device.gateDescription(), isoSizeBytes: nil),
+                       .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+    }
+
+    func testMountedAndUnmountedLabelsAreListedOnce() {
+        var device = DeviceEnumerator.makeDevice(
+            bsdName: "disk4", description: description(), hardwareID: nil, bootDiskNames: [],
+            volumes: [DeviceEnumerator.MountedVolume(name: "Ventoy", uuid: "V", deviceNode: "/dev/disk4s1")],
+            partitionLabels: ["Ventoy", "VTOYEFI"])
+        XCTAssertEqual(device.allVolumeLabels, ["Ventoy", "VTOYEFI"])
+        device.partitionLabels = []
+        XCTAssertEqual(device.allVolumeLabels, ["Ventoy"])
+    }
+
     func testTheBootDiskAndInternalDisksAreNeverEligible() {
         let boot = DeviceEnumerator.makeDevice(bsdName: "disk3", description: description(),
                                                hardwareID: nil, bootDiskNames: ["disk3"], volumes: [])

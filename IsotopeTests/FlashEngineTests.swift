@@ -1,3 +1,4 @@
+import DiskArbitration
 import IsotopeCore
 import XCTest
 @testable import Isotope
@@ -249,6 +250,33 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertEqual(store.history.first?.outcome, .failed)
         XCTAssertTrue(store.operations.first?.errorMessage?.contains("Ventoy") == true)
         XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
+    }
+
+    /// The same refusal when the stick has nothing mounted at all: the write-time
+    /// check runs on a fresh enumeration, before the engine unmounts anything.
+    func testAnUnmountedVentoyStickIsRefusedAtTheWriteTimeCheck() async throws {
+        let (store, drive) = await makeStore()
+        let enumerated = DeviceEnumerator.makeDevice(
+            bsdName: "disk4",
+            description: [kDADiskDescriptionDeviceVendorKey as String: "SanDisk ",
+                          kDADiskDescriptionDeviceModelKey as String: "Cruzer Blade",
+                          kDADiskDescriptionDeviceInternalKey as String: false,
+                          kDADiskDescriptionMediaRemovableKey as String: true,
+                          kDADiskDescriptionDeviceProtocolKey as String: "USB",
+                          kDADiskDescriptionMediaWholeKey as String: true,
+                          kDADiskDescriptionMediaSizeKey as String: NSNumber(value: 32 << 30)],
+            hardwareID: drive.hardwareID, bootDiskNames: [], volumes: [],
+            partitionLabels: ["Ventoy", "VTOYEFI"])
+        XCTAssertTrue(enumerated.volumeNames.isEmpty)
+        let io = FakeFlashDeviceIO(description: enumerated.gateDescription())
+        let engine = makeEngine(store: store, io: io)
+
+        await run(engine, request(drive: drive))
+
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertEqual(io.unmountCount, 0)
+        XCTAssertEqual(io.writeOpenCount, 0)
+        XCTAssertTrue(store.operations.first?.errorMessage?.contains("Ventoy") == true)
     }
 
     func testADetachedDeviceFailsWithoutWriting() async throws {

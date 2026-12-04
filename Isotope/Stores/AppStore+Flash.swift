@@ -167,6 +167,7 @@ extension AppStore {
     /// not evidence that the contents changed.
     @discardableResult
     func reconcileFlashedContents(driveID: UUID, labels: [String],
+                                  partitionLabels: [String] = [],
                                   probedVersion: VersionToken? = nil,
                                   now: Date = Date()) -> FlashedContentsOutcome {
         guard let drive = self.drive(id: driveID), drive.isFlashed,
@@ -177,10 +178,21 @@ extension AppStore {
         // PRD F74: a Ventoy layout is positive evidence on its own, whatever
         // the entry's label pattern says (or whether it has one), and nothing a
         // probe could read off such a stick would make a flash safe.
-        if VentoyLayout.looksLikeVentoy(volumeLabels: labels) {
-            setIssue(.contentsChanged(label: labels.joined(separator: ", "),
+        //
+        // `partitionLabels` are the names DiskArbitration gives every partition
+        // whether or not macOS mounted it: a Ventoy stick's EFI partition
+        // ("VTOYEFI") is normally never mounted, so mounted `labels` alone
+        // would miss it.
+        let everyLabel = labels + partitionLabels.filter { !labels.contains($0) }
+        if VentoyLayout.looksLikeVentoy(volumeLabels: everyLabel) {
+            setIssue(.contentsChanged(label: everyLabel.joined(separator: ", "),
                                       expected: entry.name), for: driveID)
             return .contentsChanged
+        }
+        // A warning that came from a Ventoy layout stands only while the layout
+        // does, whether or not the entry has a label pattern to say otherwise.
+        if driveIssues[driveID]?.isVentoyLayout == true, !everyLabel.isEmpty {
+            setIssue(nil, for: driveID)
         }
 
         let hasLabelEvidence = entry.volumeLabelPattern(forChannel: assignment.channelID) != nil
@@ -191,6 +203,15 @@ extension AppStore {
         if hasLabelEvidence {
             guard let found = VolumeLabelMatcher.match(labels: labels, entry: entry,
                                                        channelID: assignment.channelID) else {
+                // Nothing is recorded as installed, so there is nothing for the
+                // label to contradict: no warning, and none left over from an
+                // earlier record the user has since dropped.
+                guard assignment.installed != nil else {
+                    if driveIssues[driveID] != nil, driveIssues[driveID]?.isVentoyLayout == false {
+                        setIssue(nil, for: driveID)
+                    }
+                    return .noEvidence
+                }
                 setIssue(.contentsChanged(label: labels.joined(separator: ", "),
                                           expected: entry.name), for: driveID)
                 return .contentsChanged
@@ -234,6 +255,7 @@ extension AppStore {
     func recheckFlashedContents(driveID: UUID) {
         guard let drive = drive(id: driveID), let device = attachedDevice(for: drive) else { return }
         reconcileFlashedContents(driveID: driveID, labels: device.volumeNames,
+                                 partitionLabels: device.partitionLabels,
                                  probedVersion: probedVersion(for: drive, device: device))
     }
 
@@ -248,7 +270,7 @@ extension AppStore {
     /// flash is still offered (the confirmation names the device either way).
     func flashOfferHold(for drive: ManagedDrive) -> FlashOfferHold? {
         guard drive.isFlashed, let device = attachedDevice(for: drive) else { return nil }
-        if VentoyLayout.looksLikeVentoy(volumeLabels: device.volumeNames) {
+        if VentoyLayout.looksLikeVentoy(volumeLabels: device.allVolumeLabels) {
             return .ventoyLayout(deviceName: device.displayName)
         }
         // `visibleIssue`, not `driveIssues`: while Isotope's own flash is
@@ -314,11 +336,15 @@ extension AppStore {
                   !drive.assignments.isEmpty else { return }
             drive.assignments[0].installed = nil
             updateDrive(drive)
+            // The warning was about the record just dropped; it must not come
+            // back on the next sweep (it cannot: nothing is recorded now).
+            setIssue(nil, for: driveID)
             return
         }
         drive.assignments = [Assignment(entryID: entryID, channelID: channelID)]
         drive.enforceAssignmentInvariant()
         updateDrive(drive)
+        if driveIssues[driveID]?.isVentoyLayout == false { setIssue(nil, for: driveID) }
         recheckFlashedContents(driveID: driveID)
     }
 
@@ -359,14 +385,22 @@ extension AppStore {
 
     /// PRD F30: this is only ever called from the confirmation dialog's own
     /// button. There is no code path that flashes without it.
-    func startFlash(_ plan: FlashPlan, verify: Bool) {
-        guard plan.canFlash, let engine = flashEngine else { return }
+    ///
+    /// Returns why nothing was started when the plan, or the state it was built
+    /// from, no longer allows it, so the caller can say so instead of leaving a
+    /// dismissed dialog and no explanation. Nil means the flash was queued (or
+    /// there is no engine to queue it on).
+    @discardableResult
+    func startFlash(_ plan: FlashPlan, verify: Bool) -> String? {
+        if let failure = plan.gateFailure { return failure.reason }
+        if let hold = plan.hold { return hold.reason }
+        guard let engine = flashEngine else { return nil }
         // PRD F74: the plan is a display object that may be minutes old, and the
         // stick may have been swapped or re-labelled since it was built. A
         // local-file flash is the user naming both the file and the device, so
         // only the engine's own gates (which include the Ventoy layout) apply.
         if plan.localFile == nil, let drive = drive(id: plan.driveID),
-           flashOfferHold(for: drive) != nil { return }
+           let hold = flashOfferHold(for: drive) { return hold.reason }
         let request = FlashRequest(driveID: plan.driveID, driveName: plan.driveName,
                                    assignmentID: plan.assignmentID, entryID: plan.entryID,
                                    channelID: plan.channelID, title: plan.title,
@@ -374,6 +408,7 @@ extension AppStore {
                                    deviceName: plan.device.displayName,
                                    verifyAfterWrite: verify, localFile: plan.localFile)
         Task { await engine.enqueue(request) }
+        return nil
     }
 
     // MARK: Engine callbacks

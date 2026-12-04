@@ -18,8 +18,10 @@ public struct FlashDeviceDescription: Hashable, Sendable {
     /// Determined by resolving the boot volume to its device, never inferred
     /// from "internal" alone.
     public var isBootDisk: Bool
-    /// Labels of the volumes currently mounted from this device (PRD F74). Empty
-    /// when nothing is mounted — silence says nothing about the contents.
+    /// Names of the device's partitions, mounted or not (PRD F74): a Ventoy
+    /// stick's EFI partition is normally never mounted, and the gate has to see
+    /// it. Empty when the device reports none — silence says nothing about the
+    /// contents.
     public var volumeLabels: [String]
 
     public init(bsdName: String, displayName: String, sizeBytes: Int64,

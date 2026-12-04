@@ -30,8 +30,20 @@ struct FlashDevice: Identifiable, Hashable, Sendable {
     /// somewhere to read from. Defaulted and last so the parameter exists only
     /// for the code that needs it.
     var volumeMountPoints: [URL] = []
+    /// PRD F74: volume names of every partition DiskArbitration knows on this
+    /// device, mounted or not. `volumeNames` lists only what is mounted, and
+    /// macOS normally never mounts a Ventoy stick's EFI partition, so the
+    /// Ventoy layout is read from here as well. Defaulted and last, like
+    /// `volumeMountPoints`.
+    var partitionLabels: [String] = []
 
     var id: String { bsdName }
+
+    /// Every label the device is known by: mounted volumes first, then the
+    /// partitions DiskArbitration names without mounting them.
+    var allVolumeLabels: [String] {
+        volumeNames + partitionLabels.filter { !volumeNames.contains($0) }
+    }
 
     /// The raw character device the write goes to. `rdiskN` rather than `diskN`:
     /// unbuffered, and an order of magnitude faster for a full-device write.
@@ -44,7 +56,7 @@ struct FlashDevice: Identifiable, Hashable, Sendable {
                                isAttached: isAttached, isWholeDisk: isWholeDisk,
                                isExternal: isExternal, isRemovableOrEjectable: isRemovableOrEjectable,
                                isUSB: isUSB, isBootDisk: isBootDisk,
-                               volumeLabels: volumeNames)
+                               volumeLabels: allVolumeLabels)
     }
 
     var isEligibleForRegistration: Bool {
@@ -130,6 +142,7 @@ final class DeviceEnumerator {
         guard let session = DASessionCreate(kCFAllocatorDefault) else { return [] }
         let boot = Self.bootDiskNames(session: session)
         let volumes = Self.mountedVolumesByWholeDisk()
+        let partitions = Self.partitionLabelsByWholeDisk(session: session)
         return Self.wholeDiskBSDNames().compactMap { bsdName in
             guard let disk = DADiskCreateFromBSDName(kCFAllocatorDefault, session, bsdName),
                   let description = DADiskCopyDescription(disk) as? [String: Any] else { return nil }
@@ -137,7 +150,8 @@ final class DeviceEnumerator {
                                    description: description,
                                    hardwareID: Self.hardwareID(bsdName: bsdName),
                                    bootDiskNames: boot,
-                                   volumes: volumes[bsdName] ?? [])
+                                   volumes: volumes[bsdName] ?? [],
+                                   partitionLabels: partitions[bsdName] ?? [])
         }
         .sorted { $0.bsdName.localizedStandardCompare($1.bsdName) == .orderedAscending }
     }
@@ -197,7 +211,8 @@ final class DeviceEnumerator {
     /// dictionary and assert the result.
     nonisolated static func makeDevice(bsdName: String, description: [String: Any],
                            hardwareID: HardwareID?, bootDiskNames: Set<String>,
-                           volumes: [MountedVolume]) -> FlashDevice {
+                           volumes: [MountedVolume],
+                           partitionLabels: [String] = []) -> FlashDevice {
         let vendor = description[kDADiskDescriptionDeviceVendorKey as String] as? String
         let model = description[kDADiskDescriptionDeviceModelKey as String] as? String
         let removable = (description[kDADiskDescriptionMediaRemovableKey as String] as? Bool) ?? false
@@ -217,7 +232,32 @@ final class DeviceEnumerator {
                            hardwareID: hardwareID,
                            volumeNames: volumes.compactMap(\.name),
                            volumeUUIDs: volumes.compactMap(\.uuid),
-                           volumeMountPoints: volumes.compactMap(\.url))
+                           volumeMountPoints: volumes.compactMap(\.url),
+                           partitionLabels: partitionLabels)
+    }
+
+    /// The volume name DiskArbitration reports for one partition's description,
+    /// whether or not it is mounted. Nil for a partition with no recognised
+    /// filesystem or no name. Split out so a test can hand it a dictionary.
+    nonisolated static func partitionLabel(from description: [String: Any]) -> String? {
+        guard let name = description[kDADiskDescriptionVolumeNameKey as String] as? String
+        else { return nil }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Groups partition descriptions by the whole disk they belong to, in the
+    /// order given, dropping unnamed ones and repeats.
+    nonisolated static func partitionLabels(from descriptions: [(bsdName: String, description: [String: Any])])
+        -> [String: [String]] {
+        var result: [String: [String]] = [:]
+        for entry in descriptions {
+            guard let whole = wholeDiskName(forDeviceNode: entry.bsdName), whole != entry.bsdName,
+                  let label = partitionLabel(from: entry.description),
+                  result[whole]?.contains(label) != true else { continue }
+            result[whole, default: []].append(label)
+        }
+        return result
     }
 
     /// A volume currently mounted from some whole disk.
@@ -250,6 +290,38 @@ final class DeviceEnumerator {
                                  deviceNode: node, url: url)
         }
         return groupByWholeDisk(volumes)
+    }
+
+    /// PRD F74: names of every partition on every whole disk, mounted or not,
+    /// straight from DiskArbitration (the same source `diskutil list` shows
+    /// "VTOYEFI" from). Nothing is mounted or opened to read them.
+    nonisolated private static func partitionLabelsByWholeDisk(session: DASession) -> [String: [String]] {
+        let descriptions = sliceBSDNames().compactMap { name -> (bsdName: String, description: [String: Any])? in
+            guard let disk = DADiskCreateFromBSDName(kCFAllocatorDefault, session, name),
+                  let description = DADiskCopyDescription(disk) as? [String: Any] else { return nil }
+            return (name, description)
+        }
+        return partitionLabels(from: descriptions)
+    }
+
+    /// BSD names of the partitions ("disk4s1", "disk4s2", …) from the IOKit
+    /// media registry.
+    nonisolated private static func sliceBSDNames() -> [String] {
+        guard let matching = IOServiceMatching(kIOMediaClass) as NSMutableDictionary? else { return [] }
+        matching[kIOMediaWholeKey] = false
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS
+        else { return [] }
+        defer { IOObjectRelease(iterator) }
+        var names: [String] = []
+        while case let service = IOIteratorNext(iterator), service != 0 {
+            defer { IOObjectRelease(service) }
+            guard let name = IORegistryEntryCreateCFProperty(service, kIOBSDNameKey as CFString,
+                                                             kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? String else { continue }
+            names.append(name)
+        }
+        return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     /// `statfs.f_mntfromname`, e.g. "/dev/disk4s1".

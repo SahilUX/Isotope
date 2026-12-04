@@ -19,6 +19,15 @@ final class DriveMonitor {
     /// Flashed drives seen attached on the previous device sweep, so an attach
     /// fires the F16 notification exactly once per plug-in.
     private var attachedDriveIDs: Set<UUID> = []
+    /// Newly attached flashed drives whose device has not reported a label yet
+    /// (PRD F74), and the timers that stop waiting for one.
+    private var awaitingLabels: Set<UUID> = []
+    private var labelGraceTasks: [UUID: Task<Void, Never>] = [:]
+
+    /// How long a newly attached flashed drive may stay unannounced while its
+    /// device reports no label at all (a freshly flashed Linux image often
+    /// mounts nothing).
+    var labelGracePeriod: TimeInterval = 5
 
     /// DESIGN §4.3: on mount, only re-check a drive's entries if the cached
     /// releases are older than this.
@@ -67,6 +76,9 @@ final class DriveMonitor {
         observers = []
         for task in mountTasks.values { task.cancel() }
         mountTasks = [:]
+        for task in labelGraceTasks.values { task.cancel() }
+        labelGraceTasks = [:]
+        awaitingLabels = []
         devices.stop()
     }
 
@@ -200,7 +212,13 @@ final class DriveMonitor {
     /// Re-reads the attached USB devices and settles every flashed drive's
     /// connection state. Cheap enough to run on every attach/detach event.
     func refreshDevices() {
-        store.attachedDevices = devices.devices()
+        applyDevices(devices.devices())
+    }
+
+    /// The sweep itself, with the device list handed in so it can be driven
+    /// from fake devices.
+    func applyDevices(_ attached: [FlashDevice]) {
+        store.attachedDevices = attached
         var attachedNow: Set<UUID> = []
         for drive in store.drives where drive.isFlashed {
             guard let device = store.attachedDevice(for: drive) else { continue }
@@ -209,9 +227,53 @@ final class DriveMonitor {
         }
         let newlyAttached = attachedNow.subtracting(attachedDriveIDs)
         attachedDriveIDs = attachedNow
+        for driveID in awaitingLabels.subtracting(attachedNow) { stopAwaitingLabels(driveID) }
+
         // PRD F16, unchanged semantics: check this drive's entries if the cache
         // has gone stale, then announce whatever is stale afterwards.
-        for driveID in newlyAttached { announceFlashedDrive(driveID: driveID) }
+        //
+        // PRD F74: but not before the device has said what it holds. The attach
+        // callback can fire before macOS has mounted anything, and an "update
+        // available" notice posted for a stick that turns out to be a Ventoy
+        // drive cannot be taken back (and `lastAnnouncedUpdates` would then
+        // swallow the right answer). So a newly attached drive with no labels
+        // yet waits for the first sweep that sees some, or `labelGracePeriod`
+        // for a stick that never shows any.
+        for driveID in newlyAttached {
+            if hasLabels(driveID) {
+                announceFlashedDrive(driveID: driveID)
+            } else {
+                awaitLabels(driveID)
+            }
+        }
+        for driveID in awaitingLabels.subtracting(newlyAttached) where hasLabels(driveID) {
+            stopAwaitingLabels(driveID)
+            announceFlashedDrive(driveID: driveID)
+        }
+    }
+
+    private func hasLabels(_ driveID: UUID) -> Bool {
+        guard let drive = store.drive(id: driveID), let device = store.attachedDevice(for: drive)
+        else { return false }
+        return !device.allVolumeLabels.isEmpty
+    }
+
+    private func awaitLabels(_ driveID: UUID) {
+        awaitingLabels.insert(driveID)
+        labelGraceTasks[driveID]?.cancel()
+        let grace = labelGracePeriod
+        labelGraceTasks[driveID] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
+            guard !Task.isCancelled, let self, awaitingLabels.contains(driveID) else { return }
+            stopAwaitingLabels(driveID)
+            announceFlashedDrive(driveID: driveID)
+        }
+    }
+
+    private func stopAwaitingLabels(_ driveID: UUID) {
+        awaitingLabels.remove(driveID)
+        labelGraceTasks[driveID]?.cancel()
+        labelGraceTasks[driveID] = nil
     }
 
     private func refreshFlashedDevicesIfAny() {
@@ -234,6 +296,7 @@ final class DriveMonitor {
         // image, newer version" from "this is something else now", and they
         // answer for images whose label carries no version at all.
         store.reconcileFlashedContents(driveID: drive.id, labels: device.volumeNames,
+                                       partitionLabels: device.partitionLabels,
                                        probedVersion: store.probedVersion(for: drive, device: device))
     }
 

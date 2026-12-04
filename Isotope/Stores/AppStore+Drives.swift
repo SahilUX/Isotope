@@ -12,6 +12,13 @@ enum DriveIssue: Equatable, Sendable {
     /// like the image it is recorded as holding — it was re-flashed elsewhere.
     case contentsChanged(label: String, expected: String)
 
+    /// PRD F74: a "contents changed" warning raised because the device carries a
+    /// Ventoy layout rather than because its label stopped fitting a record.
+    var isVentoyLayout: Bool {
+        guard case .contentsChanged(let label, _) = self else { return false }
+        return VentoyLayout.looksLikeVentoy(volumeLabels: label.components(separatedBy: ", "))
+    }
+
     var message: String {
         switch self {
         case .changed(let name, let found):
@@ -21,7 +28,7 @@ enum DriveIssue: Equatable, Sendable {
             return detail
         case .contentsChanged(let label, let expected):
             // PRD F74: the stick turned into a Ventoy drive.
-            if VentoyLayout.looksLikeVentoy(volumeLabels: label.components(separatedBy: ", ")) {
+            if isVentoyLayout {
                 return "This device is now set up as a Ventoy drive (“\(label)”), not \(expected). Isotope will not offer to flash it, because that would erase Ventoy and everything on it. Unregister it and register it as a Ventoy drive instead — nothing on it has been touched."
             }
             return "This device now reports the volume “\(label)”, which does not look like \(expected). It was probably written with something else, so Isotope offers no update for it. Choose the image it should hold with Change Image (the same one is fine) or unregister it — nothing on it has been touched."
