@@ -1,6 +1,8 @@
 # Isotope redesign, 2026
 
-Status: design proposal for review, 3 December 2026. This PR changes documentation and a static prototype only. It stays open for review. Agreement on the design does not authorise implementation, a build, an installation, or distribution.
+This redesign is a steer for the lead, not a spec. Take the recommended default on each decision tag, and polish beyond the prototype.
+
+Status: design steer, updated 5 December 2026. This PR changes documentation and a static prototype only. Implementation, builds, installation and distribution remain separate work.
 
 Isotope should look like part of Sahil's family of apps while keeping its existing drive workflow. Lime is the product accent. The drive, filename and next operation matter more than the decoration.
 
