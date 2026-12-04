@@ -233,15 +233,10 @@ extension AppStore {
         // PRD F75: the check and the admission are one synchronous step, so a
         // Ventoy read cannot take the disk between them and the engine's marker.
         let admitted = requests.filter { admitUpdate($0) }
-        guard !admitted.isEmpty, let engine = updateEngine else {
-            releaseAdmissions(admitted.map(\.id))
-            return
-        }
-        let ids = admitted.map(\.id)
-        Task { [weak self] in
-            await engine.enqueue(admitted)
-            self?.releaseAdmissions(ids)
-        }
+        let engine = updateEngine
+        launchAdmitted(admitted.map(\.id), work: admitted.isEmpty ? nil : engine.map { engine in
+            { await engine.enqueue(admitted) }
+        })
     }
 
     /// PRD §5.4: the user fetched a Windows ISO by hand; place it with the
@@ -252,11 +247,10 @@ extension AppStore {
                                     channelID: item.channelID, title: item.title,
                                     release: item.release)
         guard admitUpdate(request) else { return }
-        guard let engine = updateEngine else { releaseAdmissions([request.id]); return }
-        Task { [weak self] in
-            await engine.enqueueManual(request, sourceFile: found.url, fileName: found.fileName)
-            self?.releaseAdmissions([request.id])
-        }
+        let engine = updateEngine
+        launchAdmitted([request.id], work: engine.map { engine in
+            { await engine.enqueueManual(request, sourceFile: found.url, fileName: found.fileName) }
+        })
     }
 
     /// The vendor page a manual entry sends the user to.
@@ -338,7 +332,10 @@ extension AppStore {
     /// PRD F49: hand a resolved Windows link to the ordinary pipeline —
     /// download, verify against the checksum Microsoft returned with it, place.
     /// From here on nothing about it is special-cased.
-    func startResolvedWindowsDownload(_ resolved: WindowsResolvedDownload, for item: UpdatePlanItem) {
+    /// True when the download was started; false when a Ventoy read has the disk
+    /// (it is recorded in Activity and can be retried).
+    @discardableResult
+    func startResolvedWindowsDownload(_ resolved: WindowsResolvedDownload, for item: UpdatePlanItem) -> Bool {
         var release = item.release
         release.isoURL = resolved.url
         release.fileName = resolved.fileName
@@ -348,12 +345,10 @@ extension AppStore {
                                     channelID: item.channelID, title: item.title,
                                     release: release,
                                     keepReplacedAsPinned: item.keepReplacedAsPinned)
-        guard admitUpdate(request) else { return }
-        guard let engine = updateEngine else { releaseAdmissions([request.id]); return }
-        Task { [weak self] in
-            await engine.enqueue([request])
-            self?.releaseAdmissions([request.id])
-        }
+        guard admitUpdate(request) else { return false }
+        let engine = updateEngine
+        launchAdmitted([request.id], work: engine.map { engine in { await engine.enqueue([request]) } })
+        return true
     }
 
     /// The Activity row does not know which engine owns an operation, and a
@@ -397,10 +392,7 @@ extension AppStore {
         // PRD F75: the offer stays when a read has the disk, so the user can resume afterwards.
         guard admitUpdate(request, recordRefusal: false) else { return }
         interruptedDownloads.removeAll { $0.id == download.id }
-        Task { [weak self] in
-            await engine.enqueue([request])
-            self?.releaseAdmissions([request.id])
-        }
+        launchAdmitted([request.id], work: { await engine.enqueue([request]) })
     }
 
     func discardInterruptedDownload(_ download: InterruptedDownload) {

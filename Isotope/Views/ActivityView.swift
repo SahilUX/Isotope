@@ -185,7 +185,8 @@ private struct InterruptedDownloadRow: View {
             }
             Spacer()
             Button("Resume") { store.resumeInterruptedDownload(download) }
-                .disabled(!store.canResumeInterruptedDownload(download))
+                .disabled(!store.canResumeInterruptedDownload(download) || store.resumeBlocker(download) != nil)
+                .help(store.resumeBlocker(download) ?? "")
             Button("Discard") { store.discardInterruptedDownload(download) }
                 .buttonStyle(.link)
         }

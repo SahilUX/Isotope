@@ -8,6 +8,9 @@ struct VentoyReadHold: Equatable, Sendable {
     /// has described the disk. Nil means "some disk of this drive": treated as
     /// any disk that cannot be told apart from it.
     var wholeDisk: String?
+    /// The stick's USB identity, so a replugged stick (a new BSD name) is still
+    /// the held one. Filled in when the reader describes the disk.
+    var hardwareID: HardwareID?
 }
 
 /// An update, copy or flash that passed its start check and is on its way to
@@ -15,7 +18,6 @@ struct VentoyReadHold: Equatable, Sendable {
 struct OperationAdmission: Equatable, Sendable {
     var driveID: UUID
     var wholeDisk: String?
-    var at: Date
 }
 
 /// PRD F75: the Ventoy release on a registered Ventoy drive, read only when
@@ -23,7 +25,11 @@ struct OperationAdmission: Equatable, Sendable {
 extension AppStore {
     /// The reader runs here, not on the main actor and not on Swift's shared
     /// task threads: it can sit in the administrator prompt for minutes.
-    nonisolated static let ventoyVersionQueue = DispatchQueue(label: "Isotope.VentoyVersion", qos: .userInitiated)
+    ///
+    /// Concurrent, so one drive's check never waits behind another drive's
+    /// prompt; the gate refuses two reads of the same disk.
+    nonisolated static let ventoyVersionQueue = DispatchQueue(label: "Isotope.VentoyVersion", qos: .userInitiated,
+                                                              attributes: .concurrent)
 
     /// Shown as help text and in Activity, and after "The ISO was not deleted:".
     static let ventoyReadHoldReason = "Isotope is checking this drive's Ventoy version. Finish or cancel the password prompt first"
@@ -55,30 +61,57 @@ extension AppStore {
 
     // MARK: The hold (from the button until the reader returns)
 
-    /// A read holds `wholeDisk`.
-    func isVentoyReadHolding(wholeDisk: String) -> Bool {
-        ventoyReadHolds.values.contains { mayBeSameDisk($0.wholeDisk, wholeDisk) }
+    /// The USB identity of the stick a registration is on, when known.
+    private func hardwareID(for drive: ManagedDrive) -> HardwareID? {
+        if drive.isFlashed { return drive.hardwareID }
+        return attachedDevices.first { device in
+            device.volumeUUIDs.contains { $0.caseInsensitiveCompare(drive.volumeUUID) == .orderedSame }
+        }?.hardwareID
     }
 
-    /// A read holds the physical disk this registration is on. When the device
-    /// list cannot say which disk that is, any read counts: a refusal that
-    /// clears in seconds is better than a write next to an open descriptor.
+    /// Whether `hold` is, or may be, on the disk described by `disk` and
+    /// `hardware`: the same USB identity (a replugged stick), the same BSD name,
+    /// or either side unable to say.
+    private func holdCovers(_ hold: VentoyReadHold, _ disk: String?, _ hardware: HardwareID?) -> Bool {
+        if let mine = hold.hardwareID, let theirs = hardware, mine.matches(theirs) { return true }
+        guard let disk, let held = hold.wholeDisk else { return true }
+        return disk == held
+    }
+
+    /// A read holds this disk (a flash or local copy asks by the device it would write to).
+    func isVentoyReadHolding(wholeDisk: String?, hardwareID: HardwareID? = nil) -> Bool {
+        ventoyReadHolds.values.contains { holdCovers($0, wholeDisk, hardwareID) }
+    }
+
+    /// A read holds the physical disk this registration is on, or is for this
+    /// registration. When the device list cannot say which disk that is, any
+    /// read counts: a refusal that clears in seconds is better than a write next
+    /// to an open descriptor.
     func isVentoyReadHolding(_ drive: ManagedDrive) -> Bool {
         guard !ventoyReadHolds.isEmpty else { return false }
         let disk = wholeDiskName(for: drive)
-        return ventoyReadHolds.values.contains { $0.driveID == drive.id || mayBeSameDisk($0.wholeDisk, disk) }
+        let hardware = hardwareID(for: drive)
+        return ventoyReadHolds.values.contains { $0.driveID == drive.id || holdCovers($0, disk, hardware) }
+    }
+
+    /// Why a flash or local copy to this device may not start now, or nil.
+    func ventoyReadRefusal(wholeDisk: String?, hardwareID: HardwareID?) -> String? {
+        isVentoyReadHolding(wholeDisk: wholeDisk, hardwareID: hardwareID) ? Self.ventoyReadHoldReason : nil
+    }
+
+    /// Why an interrupted download cannot be resumed now, or nil.
+    func resumeBlocker(_ download: InterruptedDownload) -> String? {
+        guard let id = download.driveID, let drive = drive(id: id), isVentoyReadHolding(drive) else { return nil }
+        return Self.ventoyReadHoldReason
     }
 
     // MARK: Admission (from the start check until the engine marks it in flight)
 
     /// Whether an update, copy or flash that passed its check is still on its
-    /// way, on this drive or disk. Markers older than `admissionLifetime` are
-    /// ignored.
+    /// way, on this drive or disk.
     func isAdmissionPending(driveID: UUID?, wholeDisk: String?) -> Bool {
-        let now = admissionClock()
-        return admittedOperations.values.contains { admission in
-            now.timeIntervalSince(admission.at) < admissionLifetime
-                && (admission.driveID == driveID || mayBeSameDisk(admission.wholeDisk, wholeDisk))
+        admittedOperations.values.contains { admission in
+            admission.driveID == driveID || mayBeSameDisk(admission.wholeDisk, wholeDisk)
         }
     }
 
@@ -86,13 +119,17 @@ extension AppStore {
     /// nothing else runs between them. Returns nil and records the operation as
     /// admitted, or the reason it must not start. Every caller releases the
     /// marker (`releaseAdmissions`) when the engine has taken over or the
-    /// hand-over ends, whatever happens.
-    func admitStart(operationID: UUID, driveID: UUID, wholeDisk: String?) -> String? {
+    /// hand-over ends, whatever happens: `launchAdmitted` does it in a `defer`.
+    /// Check and admission exclude each other: a read cannot start while a marker
+    /// exists, and an operation cannot be admitted while a hold exists, so the
+    /// engine's own `begin…` never has to re-check.
+    func admitStart(operationID: UUID, driveID: UUID, wholeDisk: String?, hardwareID: HardwareID? = nil) -> String? {
         let registered = drive(id: driveID)
         let disk = wholeDisk ?? registered.flatMap { wholeDiskName(for: $0) }
         if let registered, isVentoyReadHolding(registered) { return Self.ventoyReadHoldReason }
-        if let wholeDisk, isVentoyReadHolding(wholeDisk: wholeDisk) { return Self.ventoyReadHoldReason }
-        admittedOperations[operationID] = OperationAdmission(driveID: driveID, wholeDisk: disk, at: admissionClock())
+        if wholeDisk != nil || hardwareID != nil,
+           isVentoyReadHolding(wholeDisk: wholeDisk, hardwareID: hardwareID) { return Self.ventoyReadHoldReason }
+        admittedOperations[operationID] = OperationAdmission(driveID: driveID, wholeDisk: disk)
         return nil
     }
 
@@ -112,12 +149,23 @@ extension AppStore {
     }
 
     /// Admits a flash: the device it would write to is known, so it is checked directly.
-    func admitFlash(_ request: FlashRequest) -> Bool {
+    func admitFlash(_ request: FlashRequest, hardwareID: HardwareID? = nil) -> Bool {
         guard let refusal = admitStart(operationID: request.id, driveID: request.driveID,
-                                       wholeDisk: request.bsdName) else { return true }
+                                       wholeDisk: request.bsdName, hardwareID: hardwareID) else { return true }
         recordRefusedStart(request.driveID, request.driveName, request.entryID, request.channelID,
                            request.title, refusal)
         return false
+    }
+
+    /// Hands admitted work to the engine and releases the markers when the hand-over
+    /// ends, however it ends (a `defer`). Nothing to hand to (no engine) releases at once.
+    func launchAdmitted(_ ids: [UUID], work: (@Sendable () async -> Void)?) {
+        let handOff = operationHandOff
+        guard work != nil || handOff != nil else { releaseAdmissions(ids); return }
+        Task { [weak self] in
+            defer { self?.releaseAdmissions(ids) }
+            if let handOff { await handOff(ids) } else if let work { await work() }
+        }
     }
 
     /// Records, in Activity, that something was not started because of a read.
@@ -146,7 +194,7 @@ extension AppStore {
         guard volumeInfo(for: drive) != nil else { return "Connect the drive to check its Ventoy version" }
         if isCheckingVentoyVersion(drive) { return "Isotope is already checking this drive" }
         if isBusyWithOperations(drive) { return "Wait for the drive's updates to finish" }
-        if !ventoyReadHolds.isEmpty { return Self.ventoyReadHoldReason }
+        if isVentoyReadHolding(drive) { return Self.ventoyReadHoldReason }
         if let flash = flashBlocker(forVentoyDrive: drive) { return flash }
         if isAdmissionPending(driveID: drive.id, wholeDisk: wholeDiskName(for: drive)) {
             return Self.admissionPendingReason
@@ -177,7 +225,8 @@ extension AppStore {
         let token = UUID()
         ventoyChecks[driveID] = token
         ventoyVersions[driveID] = nil
-        ventoyReadHolds[token] = VentoyReadHold(driveID: driveID, wholeDisk: wholeDiskName(for: drive))
+        ventoyReadHolds[token] = VentoyReadHold(driveID: driveID, wholeDisk: wholeDiskName(for: drive),
+                                                hardwareID: hardwareID(for: drive))
         let reader = ventoyVersionReader
         let expected = VentoyExpectedIdentity(volumeUUID: drive.volumeUUID)
         let gate = VentoyReadGate(begin: { [weak self] disk in
@@ -221,11 +270,13 @@ extension AppStore {
         if isAdmissionPending(driveID: drive.id, wholeDisk: wholeDisk) {
             return Self.admissionPendingReason + ". Check again when it is idle."
         }
+        let hardware = attachedDevices.first { $0.bsdName == wholeDisk }?.hardwareID
         let others = ventoyReadHolds.filter { $0.key != token }
-        if others.values.contains(where: { mayBeSameDisk($0.wholeDisk, wholeDisk) }) {
+        if others.values.contains(where: { holdCovers($0, wholeDisk, hardware) }) {
             return Self.ventoyReadHoldReason
         }
         ventoyReadHolds[token]?.wholeDisk = wholeDisk
+        ventoyReadHolds[token]?.hardwareID = hardware
         return nil
     }
 
@@ -244,9 +295,11 @@ extension AppStore {
         }
     }
 
-    /// Drops readings, pending checks and holds for drives that are gone or no
-    /// longer connected. The device is no longer there to protect, and a prompt
-    /// left open for it must not keep anything locked.
+    /// Drops readings and pending checks for drives that are gone or no longer
+    /// connected. A **hold** is not dropped: the reader may still be at the
+    /// prompt or reading, and a remount or replug must not let a write start next
+    /// to its descriptor. The hold ends when that reader returns, which is when
+    /// the prompt is answered or cancelled.
     func pruneVentoyVersions() {
         func isLive(_ id: UUID) -> Bool {
             guard let drive = drive(id: id), !drive.isFlashed else { return false }
@@ -254,6 +307,5 @@ extension AppStore {
         }
         for id in ventoyVersions.keys where !isLive(id) { ventoyVersions[id] = nil }
         for id in ventoyChecks.keys where !isLive(id) { ventoyChecks[id] = nil }
-        for (token, hold) in ventoyReadHolds where !isLive(hold.driveID) { ventoyReadHolds[token] = nil }
     }
 }

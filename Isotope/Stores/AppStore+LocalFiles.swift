@@ -20,10 +20,7 @@ extension AppStore {
                                     title: current.name, release: current.release, isLocalFile: true)
         // PRD F75: the check and the admission are one synchronous step.
         guard admitUpdate(request, recordRefusal: false) else { throw LocalFileError.busy }
-        Task { [weak self] in
-            await engine.enqueueManual(request, sourceFile: current.url, fileName: current.name)
-            self?.releaseAdmissions([request.id])
-        }
+        launchAdmitted([request.id], work: { await engine.enqueueManual(request, sourceFile: current.url, fileName: current.name) })
     }
 
     var localFlashDevices: [FlashDevice] {
@@ -79,6 +76,10 @@ extension AppStore {
             throw LocalFileError.sourceOnDestination
         }
         var confirmed = plan
+        // PRD F75: before anything is registered, so a refusal leaves nothing behind.
+        if ventoyReadRefusal(wholeDisk: device.bsdName, hardwareID: device.hardwareID) != nil {
+            throw LocalFileError.busy
+        }
         if let drive = drive(id: plan.driveID) {
             guard !hasOperationsInFlight(drive) else { throw LocalFileError.busy }
         } else {

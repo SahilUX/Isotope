@@ -72,15 +72,18 @@ final class AppStore {
     /// "Check Ventoy version" is pressed until the reader returns, which is after
     /// the administrator prompt is answered or cancelled, the descriptor is closed
     /// and the disk is described again. Nothing else may start on such a disk
-    /// (PRD F75).
+    /// (PRD F75). An unplug, unmount or unregister forgets the check but not the
+    /// hold: the reader may still be at the prompt or reading.
     var ventoyReadHolds: [UUID: VentoyReadHold] = [:]
     /// Updates, copies and flashes that passed their start check but are not yet
     /// marked in flight by the engine, by operation id. Cleared when the engine
-    /// begins the operation or the hand-over ends, and ignored after
-    /// `admissionLifetime`, so a marker that leaked cannot block a read for good.
+    /// begins the operation or the hand-over ends, however it ends. There is no
+    /// timeout: a marker that leaked could only ever keep a read from starting,
+    /// never let a write start next to one.
     var admittedOperations: [UUID: OperationAdmission] = [:]
-    var admissionLifetime: TimeInterval = 30
-    var admissionClock: @Sendable () -> Date = { Date() }
+    /// Tests only: runs instead of the engine's enqueue, so a hand-over can be
+    /// held half way.
+    var operationHandOff: (@Sendable ([UUID]) async -> Void)?
     /// Reads partition 2 through a read-only `authopen`; never a real one under
     /// XCTest, where tests inject a fake.
     var ventoyVersionReader: VentoyVersionProbing =

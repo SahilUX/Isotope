@@ -40,7 +40,11 @@ final class VentoyVersionCheckTests: XCTestCase {
         }
     }
 
-    private func volume(uuid: String = "UUID-A", name: String = "VENTOY") -> (URL, VolumeInfo) {
+    /// A mount point that cannot exist, so nothing here could ever reach a real volume.
+    private let mountName = "IsotopeTest-\(UUID().uuidString)"
+
+    private func volume(uuid: String = "UUID-A", name: String? = nil) -> (URL, VolumeInfo) {
+        let name = name ?? mountName
         let url = URL(fileURLWithPath: "/Volumes/\(name)", isDirectory: true)
         return (url, VolumeInfo(url: url, volumeUUID: uuid, name: name, capacityBytes: 64_000_000_000,
                                 availableBytes: 32_000_000_000, isReadOnly: false, isRemovable: true))

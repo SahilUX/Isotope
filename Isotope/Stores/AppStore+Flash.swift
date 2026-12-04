@@ -277,12 +277,9 @@ extension AppStore {
                                    deviceName: plan.device.displayName,
                                    verifyAfterWrite: verify, localFile: plan.localFile)
         // PRD F75: the check and the admission are one synchronous step.
-        guard admitFlash(request) else { return }
-        guard let engine = flashEngine else { releaseAdmissions([request.id]); return }
-        Task { [weak self] in
-            await engine.enqueue(request)
-            self?.releaseAdmissions([request.id])
-        }
+        guard admitFlash(request, hardwareID: plan.device.hardwareID) else { return }
+        let engine = flashEngine
+        launchAdmitted([request.id], work: engine.map { engine in { await engine.enqueue(request) } })
     }
 
     // MARK: Engine callbacks

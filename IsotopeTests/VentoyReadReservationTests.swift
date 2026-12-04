@@ -10,6 +10,12 @@ import XCTest
 @MainActor
 final class VentoyReadReservationTests: XCTestCase {
     private var root: URL!
+    /// Mount points that cannot exist, so a refused eject or delete that were ever
+    /// to run could never reach a real volume; deletes are recorded by a fake too.
+    private let mountA = URL(fileURLWithPath: "/Volumes/IsotopeTest-\(UUID().uuidString)", isDirectory: true)
+    private let mountB = URL(fileURLWithPath: "/Volumes/IsotopeTest-\(UUID().uuidString)", isDirectory: true)
+    private let volumes = LockedBox<[URL: VolumeInfo]>([:])
+    private let deletions = LockedBox<[String]>([])
 
     override func setUpWithError() throws {
         root = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -69,10 +75,19 @@ final class VentoyReadReservationTests: XCTestCase {
         }
     }
 
-    private func volume() -> (URL, VolumeInfo) {
-        let url = URL(fileURLWithPath: "/Volumes/VENTOY", isDirectory: true)
-        return (url, VolumeInfo(url: url, volumeUUID: VentoySnapshots.uuid, name: "VENTOY", capacityBytes: 64_000_000_000,
-                                availableBytes: 32_000_000_000, isReadOnly: false, isRemovable: true))
+    /// One staged reader per mount point, so two drives can be mid-check at once.
+    final class RoutingReader: VentoyVersionProbing, @unchecked Sendable {
+        let readers: [URL: StagedReader]
+        init(_ readers: [URL: StagedReader]) { self.readers = readers }
+        func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity, gate: VentoyReadGate) -> VentoyVersionReading {
+            readers[volumeURL]!.readVersion(volumeURL: volumeURL, expected: expected, gate: gate)
+        }
+        func releaseEverything() { readers.values.forEach { $0.releaseEverything() } }
+    }
+
+    private func info(_ url: URL, uuid: String, name: String) -> VolumeInfo {
+        VolumeInfo(url: url, volumeUUID: uuid, name: name, capacityBytes: 64_000_000_000,
+                   availableBytes: 32_000_000_000, isReadOnly: false, isRemovable: true)
     }
 
     private func device(_ bsd: String, volumeUUIDs: [String], serial: String, vendor: Int) -> FlashDevice {
@@ -83,15 +98,31 @@ final class VentoyReadReservationTests: XCTestCase {
     }
 
     private func makeStore(reader: VentoyVersionProbing, folder: String = "state") async throws -> (AppStore, ManagedDrive) {
-        let (url, info) = volume()
+        volumes.mutate { $0[mountA] = info(mountA, uuid: VentoySnapshots.uuid, name: "A") }
+        let table = volumes
+        let deleted = deletions
         let store = AppStore(locations: StoreLocations(root: root.appendingPathComponent(folder)), catalogResourceURL: nil)
-        store.driveProbe = DriveProbe(info: { _ in info }, bookmark: { Data($0.path.utf8) }, listISOs: { _, _ in [] })
+        store.driveProbe = DriveProbe(
+            info: { url in
+                guard let found = table.value[url] else { throw CocoaError(.fileReadNoSuchFile) }
+                return found
+            },
+            bookmark: { Data($0.path.utf8) }, listISOs: { _, _ in [] },
+            deleteISO: { _, _, name in deleted.mutate { $0.append(name) } })
         await store.loadAtLaunch()
         store.ventoyVersionReader = reader
-        let drive = try store.registerDrive(at: url)
-        // A thrown assertion must not leave the reader's queue thread parked.
+        let drive = try store.registerDrive(at: mountA)
+        // A thrown assertion must not leave a reader's thread parked.
         if let staged = reader as? StagedReader { addTeardownBlock { staged.releaseEverything() } }
+        if let routing = reader as? RoutingReader { addTeardownBlock { routing.releaseEverything() } }
+        addTeardownBlock { [deletions] in XCTAssertTrue(deletions.value.isEmpty, "a refused delete ran") }
         return (store, drive)
+    }
+
+    /// A second Ventoy stick, on its own disk.
+    private func addSecondDrive(_ store: AppStore) throws -> ManagedDrive {
+        volumes.mutate { $0[mountB] = info(mountB, uuid: "BBBBBBBB-0000-0000-0000-000000000002", name: "B") }
+        return try store.registerDrive(at: mountB)
     }
 
     private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
@@ -282,34 +313,96 @@ final class VentoyReadReservationTests: XCTestCase {
         guard case .unknown = store.ventoyVersion(for: drive) else { return XCTFail("expected unknown") }
     }
 
-    func testAnUnplugDuringThePromptReleasesAtOnce() async throws {
+    // MARK: - The hold outlives the drive until the reader returns (an orphaned prompt)
+
+    func testARemountDuringThePromptStaysBlockedUntilTheReaderReturns() async throws {
         let reader = StagedReader()
         let (store, drive) = try await makeStore(reader: reader)
+        let stick = device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: "V", vendor: 3)
+        store.attachedDevices = [stick]
+        let twin = try store.registerFlashedDrive(device: stick, entryID: "x", channelID: "y")
         let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
         await waitUntil { reader.hasBegun }
-        XCTAssertFalse(store.ventoyReadHolds.isEmpty)
 
+        // Unmounted and unplugged while the prompt is still up...
         store.markDisconnected(volumeUUID: drive.volumeUUID)
-        XCTAssertTrue(store.ventoyReadHolds.isEmpty, "the device is gone; a prompt left open locks nothing")
-        XCTAssertFalse(store.isCheckingVentoyVersion(drive))
+        store.attachedDevices = []
+        XCTAssertFalse(store.isCheckingVentoyVersion(drive), "the check is forgotten")
+        XCTAssertEqual(store.ventoyReadHolds.count, 1, "but the reader still has its prompt")
 
-        reader.cancelPrompt()
+        // ...and plugged back in under a new BSD name.
+        let replugged = device("disk7", volumeUUIDs: [VentoySnapshots.uuid], serial: "V", vendor: 3)
+        store.attachedDevices = [replugged]
+        store.markConnected(drive, info: info(mountA, uuid: VentoySnapshots.uuid, name: "A"))
+
+        XCTAssertTrue(store.hasOperationsInFlight(drive), "the same registration")
+        XCTAssertTrue(store.hasOperationsInFlight(twin), "the same stick, found by its USB identity")
+        XCTAssertFalse(store.canEject(drive))
+        XCTAssertNil(store.checkVentoyVersion(driveID: drive.id), "no second prompt on top of the first")
+        let before = refusedStarts(store)
+        store.startFlash(flashPlan(drive: twin, device: replugged), verify: false)
+        XCTAssertEqual(refusedStarts(store), before + 1, "a flash is refused until the reader returns")
+        XCTAssertNotNil(store.ventoyReadRefusal(wholeDisk: "disk7", hardwareID: replugged.hardwareID))
+        XCTAssertNil(store.ventoyReadRefusal(wholeDisk: "disk9",
+                                             hardwareID: HardwareID(vendorID: 9, productID: 9, serialNumber: "Z")))
+
+        reader.cancelPrompt()                 // the orphaned prompt is cancelled
         await task.value
         XCTAssertTrue(store.ventoyReadHolds.isEmpty)
-        XCTAssertNil(store.ventoyVersion(for: drive))
+        XCTAssertFalse(store.hasOperationsInFlight(twin))
+        store.startFlash(flashPlan(drive: twin, device: replugged), verify: false)
+        XCTAssertEqual(refusedStarts(store), before + 1, "and allowed afterwards")
+        XCTAssertNil(store.ventoyVersion(for: drive), "the forgotten check records nothing")
     }
 
-    func testUnregisteringDuringThePromptReleasesAtOnce() async throws {
+    func testUnregisteringDuringThePromptKeepsTheHoldUntilTheReaderReturns() async throws {
         let reader = StagedReader()
         let (store, drive) = try await makeStore(reader: reader)
+        let stick = device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: "V", vendor: 3)
+        store.attachedDevices = [stick]
         let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
         await waitUntil { reader.hasBegun }
         store.unregisterDrive(id: drive.id)
-        XCTAssertTrue(store.ventoyReadHolds.isEmpty)
+        XCTAssertEqual(store.ventoyReadHolds.count, 1)
+        XCTAssertTrue(store.isVentoyReadHolding(wholeDisk: "disk4", hardwareID: stick.hardwareID))
         reader.cancelPrompt()
         await task.value
         XCTAssertTrue(store.ventoyReadHolds.isEmpty)
         XCTAssertTrue(store.ventoyVersions.isEmpty)
+    }
+
+    func testAnotherDrivesCheckIsIndependentOfAnOrphanedPrompt() async throws {
+        let a = StagedReader(disk: "disk4")
+        let b = StagedReader(disk: "disk5")
+        let routing = RoutingReader([mountA: a, mountB: b])
+        let (store, driveA) = try await makeStore(reader: routing)
+        let driveB = try addSecondDrive(store)
+        store.attachedDevices = [
+            device("disk4", volumeUUIDs: [driveA.volumeUUID], serial: "A", vendor: 3),
+            device("disk5", volumeUUIDs: [driveB.volumeUUID], serial: "B", vendor: 4),
+        ]
+        let taskA = try XCTUnwrap(store.checkVentoyVersion(driveID: driveA.id))
+        await waitUntil { a.hasBegun }
+        store.markDisconnected(volumeUUID: driveA.volumeUUID)       // A's prompt is now orphaned
+
+        // B is not A: its buttons say nothing about A's prompt, and its own check runs.
+        XCTAssertFalse(store.hasOperationsInFlight(driveB))
+        XCTAssertEqual(store.busyReason(for: driveB), "Wait for the drive's updates to finish")
+        XCTAssertNil(store.ventoyCheckBlocker(for: driveB))
+        let taskB = try XCTUnwrap(store.checkVentoyVersion(driveID: driveB.id))
+        await waitUntil { b.hasBegun }
+        XCTAssertNil(b.beginRefusal)
+        XCTAssertEqual(store.ventoyReadHolds.count, 2)
+        b.answerPrompt(); b.finishReading.signal()
+        await taskB.value                                            // B finishes while A's prompt is open
+        XCTAssertEqual(store.ventoyVersion(for: driveB), .known(VentoyVersion("1.1.18")!))
+        XCTAssertEqual(store.ventoyReadHolds.count, 1, "B's hold is gone, A's remains")
+        XCTAssertFalse(store.hasOperationsInFlight(driveB))
+        XCTAssertTrue(store.isVentoyReadHolding(wholeDisk: "disk4"))
+
+        a.cancelPrompt()
+        await taskA.value
+        XCTAssertTrue(store.ventoyReadHolds.isEmpty)
     }
 
     func testAnUpdateThatStartedBeforeTheReaderAskedRefusesTheRead() async throws {
@@ -369,18 +462,40 @@ final class VentoyReadReservationTests: XCTestCase {
         XCTAssertNil(store.ventoyCheckBlocker(for: drive))
     }
 
-    func testAMarkerThatLeakedCannotBlockAReadForever() async throws {
+    func testASlowHandOverKeepsReadsOutUntilItFinishesHoweverLongItTakes() async throws {
         let (store, drive) = try await makeStore(reader: StagedReader())
-        let now = LockedBox(Date(timeIntervalSince1970: 1_000_000))
-        store.admissionClock = { now.value }
-        store.admissionLifetime = 30
-        XCTAssertNil(store.admitStart(operationID: UUID(), driveID: drive.id, wholeDisk: nil))   // never released
-        XCTAssertNotNil(store.ventoyCheckBlocker(for: drive))
-        now.mutate { $0 = $0.addingTimeInterval(29) }
-        XCTAssertNotNil(store.ventoyCheckBlocker(for: drive))
-        now.mutate { $0 = $0.addingTimeInterval(2) }
-        XCTAssertNil(store.ventoyCheckBlocker(for: drive), "after the lifetime the marker no longer counts")
-        XCTAssertNotNil(store.checkVentoyVersion(driveID: drive.id))
+        let open = LockedBox(false)
+        store.operationHandOff = { _ in
+            while !open.value { try? await Task.sleep(nanoseconds: 5_000_000) }
+        }
+        store.startUpdates(plan(for: drive))
+        XCTAssertEqual(store.admittedOperations.count, 1)
+        // There is no clock anywhere in this: waiting longer changes nothing.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(store.admittedOperations.count, 1)
+        XCTAssertEqual(store.ventoyCheckBlocker(for: drive), AppStore.admissionPendingReason)
+        XCTAssertNil(store.checkVentoyVersion(driveID: drive.id))
+
+        open.mutate { $0 = true }
+        await waitUntil { store.admittedOperations.isEmpty }
+        XCTAssertNil(store.ventoyCheckBlocker(for: drive), "released when the hand-over ended")
+    }
+
+    func testAHandOverThatIsCancelledStillReleasesItsMarkers() async throws {
+        let (store, drive) = try await makeStore(reader: StagedReader())
+        store.operationHandOff = { _ in
+            do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }   // cancelled → returns early
+        }
+        // Run the hand-over by hand so it can be cancelled.
+        XCTAssertNil(store.admitStart(operationID: UUID(), driveID: drive.id, wholeDisk: nil))
+        let ids = Array(store.admittedOperations.keys)
+        let task = Task { [weak store] in
+            defer { store?.releaseAdmissions(ids) }
+            await store?.operationHandOff?(ids)
+        }
+        task.cancel()
+        await task.value
+        XCTAssertTrue(store.admittedOperations.isEmpty)
     }
 
     func testAnOperationOnAnotherDiskDoesNotKeepAReadFromStarting() async throws {
@@ -392,6 +507,22 @@ final class VentoyReadReservationTests: XCTestCase {
         // ...but one that may be on this disk does.
         XCTAssertNil(store.admitStart(operationID: UUID(), driveID: other, wholeDisk: "disk4"))
         XCTAssertNotNil(store.ventoyCheckBlocker(for: drive))
+    }
+
+    func testAResumeOfferIsBlockedWhileTheDriveIsHeld() async throws {
+        let reader = StagedReader()
+        let (store, drive) = try await makeStore(reader: reader)
+        var download = InterruptedDownload(id: "k", sourceURL: URL(string: "https://example.com/a.iso")!, fileName: "a.iso")
+        download.driveID = drive.id
+        XCTAssertNil(store.resumeBlocker(download))
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        XCTAssertEqual(store.resumeBlocker(download), AppStore.ventoyReadHoldReason)
+        reader.cancelPrompt()
+        await task.value
+        XCTAssertNil(store.resumeBlocker(download))
+        var unrelated = download
+        unrelated.driveID = nil
+        XCTAssertNil(store.resumeBlocker(unrelated))
     }
 
     func testStartsThatNeverReachAnEngineLeaveNoMarker() async throws {
