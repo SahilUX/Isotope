@@ -184,6 +184,7 @@ extension AppStore {
         isoSizes[id] = nil
         lastScanAt[id] = nil
         isScanning.remove(id)
+        pruneVentoyVersions()
         if selection == .drive(id) { selection = .drives }
     }
 

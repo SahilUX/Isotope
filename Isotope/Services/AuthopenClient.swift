@@ -10,6 +10,9 @@ enum AuthopenError: LocalizedError, Equatable {
     case spawnFailed(String)
     /// authopen exited successfully but sent no descriptor — should not happen.
     case noDescriptorReceived
+    /// A descriptor that was asked for read-only came back with a write mode.
+    /// Only `openReadOnly` raises it, and it closes the descriptor first.
+    case notReadOnly
 
     var errorDescription: String? {
         switch self {
@@ -23,6 +26,8 @@ enum AuthopenError: LocalizedError, Equatable {
             return "Isotope could not ask macOS for write access to the device: \(message)"
         case .noDescriptorReceived:
             return "macOS authorised the write but handed Isotope no device handle. Try again."
+        case .notReadOnly:
+            return "macOS handed Isotope a device handle that could write, so Isotope closed it unused."
         }
     }
 }
@@ -106,6 +111,29 @@ enum AuthopenClient {
                 }
             }
         }
+    }
+
+    // MARK: - Read-only opens (PRD F74)
+
+    /// The access mode of every read-only open: `O_RDONLY` and no other flag.
+    static let readOnlyFlags: Int32 = O_RDONLY
+
+    /// Whether `descriptor` was opened read-only (`F_GETFL` access mode).
+    static func isReadOnly(descriptor: Int32) -> Bool {
+        let flags = fcntl(descriptor, F_GETFL)
+        return flags >= 0 && (flags & O_ACCMODE) == O_RDONLY
+    }
+
+    /// Opens a raw device read-only. There is no flags parameter: a caller
+    /// that only needs to read cannot ask for more, and a descriptor that comes
+    /// back with a write mode anyway is closed unused.
+    static func openReadOnly(devicePath: String) throws -> Int32 {
+        let descriptor = try open(devicePath: devicePath, flags: readOnlyFlags)
+        guard isReadOnly(descriptor: descriptor) else {
+            close(descriptor)
+            throw AuthopenError.notReadOnly
+        }
+        return descriptor
     }
 
     // MARK: - The real thing (manual integration only)

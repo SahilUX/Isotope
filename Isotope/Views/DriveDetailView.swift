@@ -119,6 +119,10 @@ struct DriveDetailView: View {
                         .foregroundStyle(.orange)
                 }
             }
+            // PRD F74: only for a Ventoy older than 1.1.14, and only once it was checked.
+            if let version = store.ventoyVersion(for: drive)?.version, version.needsSecureBootCANotice {
+                Section { VentoySecureBootNotice(version: version) }
+            }
             Section { DriveHeader(drive: drive, onEject: eject) }
             assignmentsSection(for: drive)
             detectedFilesSection(for: drive)
@@ -336,6 +340,7 @@ private struct DriveHeader: View {
             Text(connectionSummary)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if info != nil { VentoyVersionRow(drive: drive) }
             capacityBar(info: info)
         }
         .padding(.vertical, 4)
@@ -369,6 +374,58 @@ private struct DriveHeader: View {
         }
         guard let seen = drive.lastSeenAt else { return "Not connected" }
         return "Not connected · Last seen \(seen.formatted(date: .abbreviated, time: .shortened))"
+    }
+}
+
+// MARK: - Ventoy version (PRD F74)
+
+/// "Ventoy 1.1.18" or "Ventoy version unknown" and the button that makes it so.
+/// Nothing reads the stick until the button is pressed.
+private struct VentoyVersionRow: View {
+    @Environment(AppStore.self) private var store
+    let drive: ManagedDrive
+
+    var body: some View {
+        let blocker = store.ventoyCheckBlocker(for: drive)
+        let reading = store.ventoyVersion(for: drive)
+        HStack(spacing: 8) {
+            if store.isCheckingVentoyVersion(drive) {
+                ProgressView().controlSize(.small)
+                Text("Checking Ventoy version…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let reading {
+                Text(summary(reading))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help(help(reading))
+            }
+            Button("Check Ventoy version") { store.checkVentoyVersion(driveID: drive.id) }
+                .controlSize(.small)
+                .disabled(blocker != nil)
+                .help(blocker ?? "Reads the drive's small VTOYEFI partition, read-only. macOS asks for an administrator password.")
+        }
+    }
+
+    private func summary(_ reading: VentoyVersionReading) -> String {
+        reading.version.map { "Ventoy \($0)" } ?? "Ventoy version unknown"
+    }
+
+    private func help(_ reading: VentoyVersionReading) -> String {
+        switch reading {
+        case .known: return "Read from the drive's VTOYEFI partition"
+        case .unknown(let reason): return reason
+        }
+    }
+}
+
+private struct VentoySecureBootNotice: View {
+    let version: VentoyVersion
+
+    var body: some View {
+        Label(version.secureBootNotice, systemImage: "exclamationmark.shield.fill")
+            .font(.callout)
+            .foregroundStyle(.orange)
     }
 }
 

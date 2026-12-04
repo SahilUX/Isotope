@@ -92,6 +92,8 @@ ISOs already sitting on the drive are matched against the catalog and offered un
 
 To get rid of an ISO, remove its assignment and choose **Remove and Delete ISO**, or **Stop Tracking, Keep File** to leave it on the stick. Untracked and unrecognised files can be deleted from their right-click menu. Deletes are permanent rather than to the Trash, because on a USB stick the Trash keeps the space in use. The eject button sits on the drive's sidebar row, as in Finder.
 
+The drive's page has a **Check Ventoy version** button, which shows which Ventoy release is installed on the stick. Nothing reads the stick until you press it. Ventoy keeps its version on a small hidden partition (VTOYEFI), and macOS only lets an administrator open that partition's device, so Isotope asks for your password once, as it does for a flash, opens the partition **read-only**, reads about 125 KB of it (the filesystem's boot sector, directories and the first part of `grub.cfg`, never more than 1 MB), and closes it again. Nothing is mounted and nothing is written. The header then reads "Ventoy 1.1.18", or "Ventoy version unknown" if the partition is not the one Isotope expects (it must be partition 2 of the same disk, about 32 MB, and an EFI partition labelled VTOYEFI) or could not be read. The button is disabled while the drive is disconnected or an update, copy or flash is running on it, and while a check runs. If the release is older than 1.1.14, a notice says what Ventoy's release notes say: 1.1.14 updated its Secure Boot shim for the UEFI CA 2023 issue and uses a new CA, so update Ventoy on the drive with Ventoy2Disk and enrol the new key the first time you boot it. Isotope does not update Ventoy itself, and the result is not saved.
+
 ### Flashed drives
 
 Register a physical USB device (identified by USB vendor/product/serial, since flashing destroys the volume identity), assign one image, and Isotope re-images the whole device when a new release ships.
@@ -218,7 +220,7 @@ No telemetry. The app talks only to the ISO sources in the catalog, their checks
 
 ## Status
 
-The shape is settled and the guts are tested. 292 unit tests in `IsotopeCore`, 253 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 349 unit tests in `IsotopeCore`, 289 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

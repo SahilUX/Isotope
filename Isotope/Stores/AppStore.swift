@@ -33,7 +33,12 @@ final class AppStore {
     // AppStore+Drives.swift (Swift's `private(set)` cannot span files); the views
     // only ever read it.
     /// Mounted volumes Isotope knows about, keyed by volume UUID.
-    var connectedVolumes: [String: VolumeInfo] = [:]
+    var connectedVolumes: [String: VolumeInfo] = [:] {
+        // PRD F74: a Ventoy reading belongs to the stick that was plugged in
+        // when it was made; an unplug (or replug) drops it, and a check that
+        // was waiting on the administrator prompt is forgotten.
+        didSet { pruneVentoyVersions() }
+    }
     /// PRD F4: a registered drive whose volume no longer matches its registration.
     var driveIssues: [UUID: DriveIssue] = [:]
     /// PRD F7: `.iso` files on the drive that no assignment claims — informational only.
@@ -55,6 +60,18 @@ final class AppStore {
     /// an ISO is slow, so a file is asked exactly once; a new file on the same
     /// assignment is a new key and is asked afresh.
     var windowsBuildAttempts: Set<String> = []
+
+    /// PRD F74: the Ventoy release read from each connected Ventoy drive when
+    /// the user asked, in memory only (never persisted). Written by
+    /// AppStore+VentoyVersion.swift.
+    var ventoyVersions: [UUID: VentoyVersionReading] = [:]
+    /// Checks under way, by drive, each with the token of the check it belongs
+    /// to; a result whose token is no longer here is dropped.
+    var ventoyChecks: [UUID: UUID] = [:]
+    /// Reads partition 2 through a read-only `authopen`; never a real one under
+    /// XCTest, where tests inject a fake.
+    var ventoyVersionReader: VentoyVersionProbing =
+        LaunchEnvironment.isRunningUnderTest ? DisabledVentoyVersionReader() : VentoyVersionReader()
 
     /// Drives with a download/copy in flight. Phase 4's UpdateEngine owns this
     /// set; Phase 3 only reads it, to keep Eject and Unregister safe (PRD F23).
