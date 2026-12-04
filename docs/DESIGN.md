@@ -253,7 +253,7 @@ Refusals are structural, not stylistic: a non-WIM magic, a compressed XML resour
 
 ### Core
 - **`WindowsMediaName`** — the release/revision pair out of a `ProductDisplayName` (`Windows 11 25H2__V2`, `Windows 10 22H2_v1` — the separator differs by product) and the revision out of a filename (`…_x64v2.iso` → 2, no suffix → 1, anything not Microsoft-shaped → nil). The release pattern deliberately uses a lookbehind rather than `\b`: an underscore is a word character, so `\b` would refuse to match `25H2__V2` at all.
-- **`WindowsMediaCatalog`** — `url`, `productEditionID` (3321 / 2618, renumbered every feature release, hence data), `language`, `profile`. Builds the request and reads the SKU response. Attached to `ProviderConfig.windowsManual` as `mediaCatalog`.
+- **`WindowsMediaCatalog`** — `url`, `productEditionID` (3813 / 2618, renumbered with a feature release, hence data), `language`, `profile`. Builds the request and reads the SKU response. Attached to `ProviderConfig.windowsManual` as `mediaCatalog`.
 - **`Release.mediaRevision`**, `Release.displayRelease` ("25H2 v2"), `InstalledISO.mediaRevision` derived from the filename. `Staleness` compares revisions only after the releases come out level, and returns `.stale` — the build check that follows still yields `.buildBehind`.
 - **`CoalescingHTTPClient`** — actor wrapping any `HTTPClient`; in-flight coalescing plus a 120 s success-only memory, keyed by (method, URL, headers). `VersionResolver(http:coalescing:)` wraps by default; provider tests that count requests pass `coalescing: false`.
 

@@ -76,8 +76,9 @@ public struct WindowsMediaCatalog: Codable, Hashable, Sendable {
     /// API root, e.g. `https://www.microsoft.com/software-download-connector/api`.
     public var url: URL
     /// The product edition, as the download page's own `<option value>`:
-    /// 3321 for Windows 11, 2618 for Windows 10. Data, because Microsoft
-    /// renumbers it with every feature release.
+    /// 3813 for Windows 11 (it was 3321 while 25H2 was current), 2618 for
+    /// Windows 10. Data, because Microsoft renumbers it with a feature
+    /// release; an old id keeps answering with the old release.
     public var productEditionID: String
     /// Which language's entry to read the display name from. Every language
     /// carries the same release and revision; "English" is simply the one that
