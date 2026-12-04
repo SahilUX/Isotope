@@ -269,7 +269,14 @@ extension AppStore {
     /// PRD F30: this is only ever called from the confirmation dialog's own
     /// button. There is no code path that flashes without it.
     func startFlash(_ plan: FlashPlan, verify: Bool) {
-        guard plan.canFlash, let engine = flashEngine else { return }
+        guard plan.canFlash else { return }
+        // PRD F75: nothing is flashed to a disk a Ventoy read has open.
+        if ventoyReadRefusal(for: drive(id: plan.driveID), wholeDisk: plan.device.bsdName) != nil {
+            recordRefusedStart(driveID: plan.driveID, driveName: plan.driveName, entryID: plan.entryID,
+                               channelID: plan.channelID, title: plan.title)
+            return
+        }
+        guard let engine = flashEngine else { return }
         let request = FlashRequest(driveID: plan.driveID, driveName: plan.driveName,
                                    assignmentID: plan.assignmentID, entryID: plan.entryID,
                                    channelID: plan.channelID, title: plan.title,

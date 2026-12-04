@@ -2,7 +2,7 @@ import IsotopeCore
 import XCTest
 @testable import Isotope
 
-/// PRD F74 at the store: the check runs only when asked, only on an idle,
+/// PRD F75 at the store: the check runs only when asked, only on an idle,
 /// connected Ventoy drive, and its result lives in memory.
 @MainActor
 final class VentoyVersionCheckTests: XCTestCase {
@@ -21,21 +21,21 @@ final class VentoyVersionCheckTests: XCTestCase {
     final class SpyReader: VentoyVersionProbing, @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
-        private let gate: DispatchSemaphore?
+        private let blocker: DispatchSemaphore?
         private let result: VentoyVersionReading
         private(set) var urls: [URL] = []
         private(set) var identities: [VentoyExpectedIdentity] = []
 
         init(result: VentoyVersionReading = .known(VentoyVersion("1.1.18")!), gate: DispatchSemaphore? = nil) {
             self.result = result
-            self.gate = gate
+            self.blocker = gate
         }
 
         var callCount: Int { lock.withLock { count } }
 
-        func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity) -> VentoyVersionReading {
+        func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity, gate: VentoyReadGate) -> VentoyVersionReading {
             lock.withLock { count += 1; urls.append(volumeURL); identities.append(expected) }
-            gate?.wait()
+            blocker?.wait()
             return result
         }
     }

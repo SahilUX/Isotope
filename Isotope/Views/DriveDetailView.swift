@@ -119,7 +119,7 @@ struct DriveDetailView: View {
                         .foregroundStyle(.orange)
                 }
             }
-            // PRD F74: only for a Ventoy older than 1.1.14, and only once it was checked.
+            // PRD F75: only for a Ventoy older than 1.1.14, and only once it was checked.
             if let version = store.ventoyVersion(for: drive)?.version, version.needsSecureBootCANotice {
                 Section { VentoySecureBootNotice(version: version) }
             }
@@ -377,7 +377,7 @@ private struct DriveHeader: View {
     }
 }
 
-// MARK: - Ventoy version (PRD F74)
+// MARK: - Ventoy version (PRD F75)
 
 /// "Ventoy 1.1.18" or "Ventoy version unknown" and the button that makes it so.
 /// Nothing reads the stick until the button is pressed.

@@ -224,7 +224,14 @@ extension AppStore {
 
     /// Confirmed by the user → hand the batch to the engine (DESIGN §4.5).
     func startUpdates(_ plan: UpdatePlan) {
-        let requests = plan.automatableItems.map { item in
+        // PRD F75: nothing starts on a disk a Ventoy read has open.
+        let items = plan.automatableItems.filter { item in
+            guard let drive = drive(id: item.driveID), ventoyReadRefusal(for: drive) != nil else { return true }
+            recordRefusedStart(driveID: item.driveID, driveName: item.driveName, entryID: item.entryID,
+                               channelID: item.channelID, title: item.title)
+            return false
+        }
+        let requests = items.map { item in
             UpdateRequest(driveID: item.driveID, driveName: item.driveName,
                           assignmentID: item.id, entryID: item.entryID,
                           channelID: item.channelID, title: item.title, release: item.release,
@@ -237,6 +244,11 @@ extension AppStore {
     /// PRD §5.4: the user fetched a Windows ISO by hand; place it with the
     /// normal pre-flight/copy/rename pipeline.
     func placeManualISO(_ found: FoundISO, for item: UpdatePlanItem) {
+        if let drive = drive(id: item.driveID), ventoyReadRefusal(for: drive) != nil {
+            recordRefusedStart(driveID: item.driveID, driveName: item.driveName, entryID: item.entryID,
+                               channelID: item.channelID, title: item.title)
+            return
+        }
         guard let engine = updateEngine else { return }
         let request = UpdateRequest(driveID: item.driveID, driveName: item.driveName,
                                     assignmentID: item.id, entryID: item.entryID,
@@ -325,6 +337,11 @@ extension AppStore {
     /// download, verify against the checksum Microsoft returned with it, place.
     /// From here on nothing about it is special-cased.
     func startResolvedWindowsDownload(_ resolved: WindowsResolvedDownload, for item: UpdatePlanItem) {
+        if let drive = drive(id: item.driveID), ventoyReadRefusal(for: drive) != nil {
+            recordRefusedStart(driveID: item.driveID, driveName: item.driveName, entryID: item.entryID,
+                               channelID: item.channelID, title: item.title)
+            return
+        }
         guard let engine = updateEngine else { return }
         var release = item.release
         release.isoURL = resolved.url
@@ -376,6 +393,8 @@ extension AppStore {
 
     func resumeInterruptedDownload(_ download: InterruptedDownload) {
         guard let request = resumeRequest(for: download), let engine = updateEngine else { return }
+        // PRD F75: the offer stays, so the user can resume once the read is over.
+        if let drive = drive(id: request.driveID), ventoyReadRefusal(for: drive) != nil { return }
         interruptedDownloads.removeAll { $0.id == download.id }
         Task { await engine.enqueue([request]) }
     }

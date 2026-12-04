@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Ventoy release installed on a Ventoy drive (PRD F74), as read from the
+/// The Ventoy release installed on a Ventoy drive (PRD F75), as read from the
 /// drive's small VTOYEFI partition.
 ///
 /// Ventoy writes its version into `/grub/grub.cfg` on partition 2 as
@@ -59,7 +59,8 @@ public struct VentoyVersion: Hashable, Sendable, Comparable, CustomStringConvert
     /// line endings. Commented lines are skipped. The first valid assignment
     /// wins, which matches the order GRUB itself evaluates them in.
     public static func parse(grubConfig text: String) -> VentoyVersion? {
-        for rawLine in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+        // `Character.isNewline`, not "\n" or "\r": Swift reads "\r\n" as one Character.
+        for rawLine in text.split(whereSeparator: { $0.isNewline }) {
             var line = Substring(rawLine).drop { $0 == " " || $0 == "\t" }
             if line.hasPrefix("#") { continue }
             if line.hasPrefix("set") {
@@ -91,12 +92,12 @@ public struct VentoyVersion: Hashable, Sendable, Comparable, CustomStringConvert
     public var needsSecureBootCANotice: Bool { self < Self.newSecureBootCA }
 
     /// The notice shown for a release below 1.1.14. It says only what Ventoy's
-    /// own release notes say: the shim was updated for the UEFI CA 2023 issue,
-    /// the new release uses a new CA, and its key is enrolled at the first
-    /// boot. Updating is done with Ventoy2Disk, which is Ventoy's tool, not
-    /// Isotope's.
+    /// own release notes say: 1.1.14 updated its Secure Boot shim to solve the
+    /// UEFI CA 2023 issue and uses a new CA whose key is enrolled the first
+    /// time the drive boots, and 1.1.15 and 1.1.16 fixed boot issues. Updating
+    /// is done with Ventoy2Disk, which is Ventoy's tool, not Isotope's.
     public var secureBootNotice: String {
-        "This drive has Ventoy \(self). Ventoy 1.1.14 updated its Secure Boot shim to solve the UEFI CA 2023 issue and uses a new CA. To get it, update Ventoy on this drive with Ventoy2Disk, then enrol the new key the first time you boot the drive. Isotope does not update Ventoy itself."
+        "This drive has Ventoy \(self). Ventoy 1.1.14 updated its Secure Boot shim to solve the UEFI CA 2023 issue and uses a new CA, so with Secure Boot on you need to enrol the new key the first time you boot it. To get it, update Ventoy on this drive to the latest release with Ventoy2Disk; 1.1.15 and 1.1.16 fixed boot issues. Isotope does not update Ventoy itself."
     }
 }
 
@@ -119,7 +120,7 @@ public enum VentoyVersionReading: Equatable, Sendable {
 // MARK: - Which partition may be read
 
 /// What the app found as partition 2 of a Ventoy drive's whole disk, before
-/// deciding whether to open it (PRD F74). Filled from DiskArbitration by the
+/// deciding whether to open it (PRD F75). Filled from DiskArbitration by the
 /// app; plain data here so the rule is testable without hardware.
 public struct VentoyEFIPartitionCandidate: Equatable, Sendable {
     /// The whole disk the drive's mounted data volume lives on ("disk4").

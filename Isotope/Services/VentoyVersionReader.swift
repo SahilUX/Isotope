@@ -5,7 +5,7 @@ import IsotopeCore
 import os
 
 /// Reads which Ventoy release is installed on a connected Ventoy drive, on
-/// demand (PRD F74, DESIGN §21).
+/// demand (PRD F75, DESIGN §22).
 ///
 /// Ventoy keeps its version on partition 2, the 32 MB VTOYEFI partition, in
 /// `/grub/grub.cfg`. macOS never mounts that partition and a plain user cannot
@@ -18,7 +18,25 @@ import os
 protocol VentoyVersionProbing: Sendable {
     /// Blocking: it may sit in the administrator prompt. The store runs it on
     /// its own queue, never on the main actor or Swift's shared task threads.
-    func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity) -> VentoyVersionReading
+    /// `gate` is how the reader keeps the rest of Isotope off the disk while
+    /// the descriptor is open.
+    func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity, gate: VentoyReadGate) -> VentoyVersionReading
+}
+
+/// The reader's two calls back to the store (PRD F75, DESIGN §22). The disk is
+/// reserved from the moment the descriptor is in hand, never during the
+/// administrator prompt (a prompt left open must not lock the user out of their
+/// own drive), until the descriptor is closed.
+struct VentoyReadGate: Sendable {
+    /// Called with the descriptor open and nothing read yet. Re-checks, at that
+    /// moment, that the drive is idle; returns nil and holds the whole disk
+    /// (`"disk4"`), or returns why it cannot.
+    var begin: @Sendable (_ wholeDisk: String) -> String?
+    /// Called once, after the descriptor is closed, only if `begin` returned nil.
+    var end: @Sendable (_ wholeDisk: String) -> Void
+
+    /// No reservation: for a reader used outside the store.
+    static let none = VentoyReadGate(begin: { _ in nil }, end: { _ in })
 }
 
 /// What the store knows about the drive before the read starts.
@@ -80,7 +98,7 @@ protocol VentoyReadOnlyPartition: AnyObject {
 protocol VentoyPartitionOpening: Sendable {
     /// Opens `/dev/r<partitionBSDName>` for reading. **There is no access-mode
     /// parameter**: nothing that goes through this protocol can ask for write
-    /// access (PRD F74). May show the administrator prompt and block on it.
+    /// access (PRD F75). May show the administrator prompt and block on it.
     func openReadOnly(partitionBSDName: String) throws -> VentoyReadOnlyPartition
 }
 
@@ -116,11 +134,20 @@ struct LiveVentoyPartitionOpener: VentoyPartitionOpening {
         do {
             return RawPartitionHandle(descriptor: try authopen(path))
         } catch let error as AuthopenError {
+            // AuthopenError's own texts talk about writing; this is a read.
             switch error {
             case .authorizationCancelled:
                 throw VentoyOpenError.failed("Isotope was not given permission to read the partition.")
-            default:
-                throw VentoyOpenError.failed(error.localizedDescription)
+            case .toolMissing:
+                throw VentoyOpenError.failed("macOS's /usr/libexec/authopen is missing, so Isotope cannot read the partition.")
+            case .invalidDevicePath(let path):
+                throw VentoyOpenError.failed("“\(path)” is not a partition Isotope can read.")
+            case .spawnFailed(let message):
+                throw VentoyOpenError.failed("Isotope could not ask macOS for read access to the partition: \(message)")
+            case .noDescriptorReceived:
+                throw VentoyOpenError.failed("macOS handed Isotope no handle for the partition. Try again.")
+            case .notReadOnly:
+                throw VentoyOpenError.failed("macOS handed Isotope a partition handle that could write, so Isotope closed it unused.")
             }
         }
     }
@@ -154,6 +181,13 @@ final class RawPartitionHandle: VentoyReadOnlyPartition, @unchecked Sendable {
         return Data(buffer)
     }
 
+    /// True once `close()` has run.
+    var isClosed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return descriptor < 0
+    }
+
     func close() {
         lock.lock()
         defer { lock.unlock() }
@@ -175,7 +209,8 @@ struct VentoyVersionReader: VentoyVersionProbing {
     var disks: VentoyDiskInspecting = LiveVentoyDiskInspector()
     var opener: VentoyPartitionOpening = LiveVentoyPartitionOpener()
 
-    func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity) -> VentoyVersionReading {
+    func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity,
+                     gate: VentoyReadGate) -> VentoyVersionReading {
         // 1. Which partition, and is it the right one?
         guard let before = disks.snapshot(forVolumeAt: volumeURL) else {
             return unknown("Isotope could not describe the drive's disk.")
@@ -194,10 +229,20 @@ struct VentoyVersionReader: VentoyVersionProbing {
         } catch {
             return unknown(error.localizedDescription)
         }
-        // The descriptor is closed as soon as the bytes are in, whatever happens.
-        defer { partition.close() }
+        // The descriptor is closed as soon as the bytes are in, whatever happens,
+        // and only then is the disk released.
+        let wholeDisk = before.wholeDisk.bsdName
+        var reserved = false
+        defer {
+            partition.close()
+            if reserved { gate.end(wholeDisk) }
+        }
 
-        // 3. The prompt can sit open for minutes: make sure it is still the same drive.
+        // 3. Hold the disk against everything else for as long as the descriptor
+        // is open (re-checking, now, that nothing started during the prompt),
+        // then make sure it is still the same drive.
+        if let busy = gate.begin(wholeDisk) { return unknown(busy) }
+        reserved = true
         guard let during = disks.snapshot(forVolumeAt: volumeURL), during.isSameDevice(as: before) else {
             return unknown("The drive changed while Isotope waited for permission. Nothing was read.")
         }
@@ -227,7 +272,7 @@ struct VentoyVersionReader: VentoyVersionProbing {
 /// The disabled reader used under XCTest: reading a real device is never
 /// something a test host should do by accident.
 struct DisabledVentoyVersionReader: VentoyVersionProbing {
-    func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity) -> VentoyVersionReading {
+    func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity, gate: VentoyReadGate) -> VentoyVersionReading {
         .unknown("Reading the Ventoy version is disabled in this run.")
     }
 }

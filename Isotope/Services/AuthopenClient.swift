@@ -113,7 +113,7 @@ enum AuthopenClient {
         }
     }
 
-    // MARK: - Read-only opens (PRD F74)
+    // MARK: - Read-only opens (PRD F75)
 
     /// The access mode of every read-only open: `O_RDONLY` and no other flag.
     static let readOnlyFlags: Int32 = O_RDONLY

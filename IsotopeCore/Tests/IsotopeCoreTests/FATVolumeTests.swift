@@ -1,7 +1,7 @@
 import XCTest
 @testable import IsotopeCore
 
-/// PRD F74: finding Ventoy's version inside VTOYEFI without mounting it.
+/// PRD F75: finding Ventoy's version inside VTOYEFI without mounting it.
 final class FATVolumeTests: XCTestCase {
     private let version118 = VentoyVersion("1.1.18")!
 
@@ -59,6 +59,16 @@ final class FATVolumeTests: XCTestCase {
         let text = "# set VENTOY_VERSION=\"0.0.1\"\n" + String(repeating: "# pad\n", count: 2000)
             + "set VENTOY_VERSION=\"1.1.14\"\n"
         XCTAssertEqual(version(FATImageBuilder.ventoyLike(grubConfig: text).build()), VentoyVersion("1.1.14"))
+    }
+
+    func testCRLFGrubConfigThroughTheFilesystem() {
+        let crlf = "# header\r\nset timeout=0\r\n" + String(repeating: "# pad\r\n", count: 3000)
+            + "set VENTOY_VERSION=\"1.1.18\"\r\nset x=1\r\n"
+        XCTAssertEqual(version(FATImageBuilder.ventoyLike(grubConfig: crlf).build()), version118)
+        let small = "# header\r\nset VENTOY_VERSION=\"1.1.18\"\r\n"
+        XCTAssertEqual(version(FATImageBuilder.ventoyLike(grubConfig: small).build()), version118)
+        XCTAssertEqual(version(FATImageBuilder.ventoyLike(grubConfig: "# header\r\nset VENTOY_VERSION=\"1.1.17\"").build()),
+                       VentoyVersion("1.1.17"))
     }
 
     func testNoVersionLineGivesNil() {

@@ -34,7 +34,7 @@ final class AppStore {
     // only ever read it.
     /// Mounted volumes Isotope knows about, keyed by volume UUID.
     var connectedVolumes: [String: VolumeInfo] = [:] {
-        // PRD F74: a Ventoy reading belongs to the stick that was plugged in
+        // PRD F75: a Ventoy reading belongs to the stick that was plugged in
         // when it was made; an unplug (or replug) drops it, and a check that
         // was waiting on the administrator prompt is forgotten.
         didSet { pruneVentoyVersions() }
@@ -61,13 +61,17 @@ final class AppStore {
     /// assignment is a new key and is asked afresh.
     var windowsBuildAttempts: Set<String> = []
 
-    /// PRD F74: the Ventoy release read from each connected Ventoy drive when
+    /// PRD F75: the Ventoy release read from each connected Ventoy drive when
     /// the user asked, in memory only (never persisted). Written by
     /// AppStore+VentoyVersion.swift.
     var ventoyVersions: [UUID: VentoyVersionReading] = [:]
     /// Checks under way, by drive, each with the token of the check it belongs
     /// to; a result whose token is no longer here is dropped.
     var ventoyChecks: [UUID: UUID] = [:]
+    /// Whole disks ("disk4") whose partition 2 a read holds open right now,
+    /// each with the token of the check that holds it. Nothing else may start
+    /// on such a disk (PRD F75). Held only while the descriptor is open.
+    var ventoyReadReservations: [String: UUID] = [:]
     /// Reads partition 2 through a read-only `authopen`; never a real one under
     /// XCTest, where tests inject a fake.
     var ventoyVersionReader: VentoyVersionProbing =

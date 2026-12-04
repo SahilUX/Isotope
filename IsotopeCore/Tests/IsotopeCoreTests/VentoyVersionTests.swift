@@ -79,6 +79,33 @@ final class VentoyVersionTests: XCTestCase {
                        VentoyVersion("1.1.14"))
     }
 
+    func testMultiLineCRLFAndCRFiles() {
+        // Swift reads "\r\n" as a single Character, so splitting on "\n" or "\r"
+        // alone misses every line break of a CRLF file.
+        XCTAssertEqual(VentoyVersion.parse(grubConfig: "# header\r\nset VENTOY_VERSION=\"1.1.18\"\r\n"),
+                       VentoyVersion("1.1.18"))
+        XCTAssertEqual(VentoyVersion.parse(grubConfig: "# a\r\n# b\r\n\r\nset timeout=0\r\nset VENTOY_VERSION=\"1.0.97\"\r\nset x=1\r\n"),
+                       VentoyVersion("1.0.97"))
+        XCTAssertEqual(VentoyVersion.parse(grubConfig: "# header\rset VENTOY_VERSION=\"1.1.9\"\r"),
+                       VentoyVersion("1.1.9"))
+        XCTAssertEqual(VentoyVersion.parse(grubConfig: "# header\nset VENTOY_VERSION=\"1.1.12\"\n"),
+                       VentoyVersion("1.1.12"))
+        XCTAssertEqual(VentoyVersion.parse(grubConfig: "# set VENTOY_VERSION=\"0.0.1\"\r\nset VENTOY_VERSION=\"1.1.14\"\r\n"),
+                       VentoyVersion("1.1.14"))
+    }
+
+    func testTheNoticeQuotesOnlyWhatTheReleaseNotesSay() {
+        let notice = VentoyVersion("1.1.9")!.secureBootNotice
+        XCTAssertTrue(notice.contains("Ventoy 1.1.9"))
+        XCTAssertTrue(notice.contains("UEFI CA 2023"))
+        XCTAssertTrue(notice.contains("new CA"))
+        XCTAssertTrue(notice.contains("with Secure Boot on"))
+        XCTAssertTrue(notice.contains("enrol the new key the first time you boot"))
+        XCTAssertTrue(notice.contains("Ventoy2Disk"))
+        XCTAssertTrue(notice.contains("latest release"))
+        XCTAssertFalse(notice.lowercased().contains("revoke"))
+    }
+
     func testSkipsCommentsAndLookalikes() {
         let text = """
         # set VENTOY_VERSION="0.0.1"

@@ -3,7 +3,7 @@ import IsotopeCore
 import XCTest
 @testable import Isotope
 
-/// PRD F74: the on-demand, read-only read of Ventoy's version. Nothing here
+/// PRD F75: the on-demand, read-only read of Ventoy's version. Nothing here
 /// opens a device or shows an administrator prompt: the partition lookup and the
 /// privileged open are both fakes, and the bytes come from a small FAT16 image
 /// built in memory.
@@ -80,18 +80,27 @@ final class FakePartition: VentoyReadOnlyPartition, @unchecked Sendable {
     private(set) var reads: [(offset: UInt64, length: Int)] = []
     private(set) var closeCount = 0
     private let failReads: Bool
+    private let events: LockedBox<[String]>?
 
-    init(_ data: Data, failReads: Bool = false) { self.data = data; self.failReads = failReads }
+    init(_ data: Data, failReads: Bool = false, events: LockedBox<[String]>? = nil) {
+        self.data = data
+        self.failReads = failReads
+        self.events = events
+    }
 
     var totalBytesRead: Int { lock.withLock { reads.reduce(0) { $0 + $1.length } } }
 
     func read(offset: UInt64, length: Int) -> Data? {
         lock.withLock { reads.append((offset, length)) }
+        events?.mutate { $0.append("read") }
         guard !failReads, offset + UInt64(length) <= UInt64(data.count) else { return nil }
         return data.subdata(in: Int(offset)..<(Int(offset) + length))
     }
 
-    func close() { lock.withLock { closeCount += 1 } }
+    func close() {
+        lock.withLock { closeCount += 1 }
+        events?.mutate { $0.append("close") }
+    }
 }
 
 /// Records what was opened. The protocol has no access-mode parameter, so
@@ -102,11 +111,17 @@ final class FakeOpener: VentoyPartitionOpening, @unchecked Sendable {
     private(set) var opened: [String] = []
     let partition: FakePartition?
     let error: Error?
+    let events: LockedBox<[String]>?
 
-    init(partition: FakePartition?, error: Error? = nil) { self.partition = partition; self.error = error }
+    init(partition: FakePartition?, error: Error? = nil, events: LockedBox<[String]>? = nil) {
+        self.partition = partition
+        self.error = error
+        self.events = events
+    }
 
     func openReadOnly(partitionBSDName: String) throws -> VentoyReadOnlyPartition {
         lock.withLock { opened.append(partitionBSDName) }
+        events?.mutate { $0.append("open") }
         if let error { throw error }
         return partition!
     }
@@ -131,6 +146,13 @@ enum VentoySnapshots {
                 disk: FlashDeviceDescription(bsdName: whole, displayName: "Stick", sizeBytes: 64_000_000_000,
                                              isExternal: true, isUSB: isUSB, isBootDisk: false),
                 dataPartitionBSDName: dataPartition ?? "\(whole)s1", volumeName: nil))
+    }
+}
+
+extension VentoyVersionReader {
+    /// The reader with no reservation, for tests of the reader alone.
+    func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity) -> VentoyVersionReading {
+        readVersion(volumeURL: volumeURL, expected: expected, gate: .none)
     }
 }
 
@@ -283,6 +305,83 @@ final class VentoyVersionReaderTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(partition.closeCount, 1)
     }
 
+    // MARK: - The reservation (PRD F75)
+
+    private func gate(_ events: LockedBox<[String]>, refusing reason: String? = nil) -> VentoyReadGate {
+        VentoyReadGate(begin: { disk in
+            events.mutate { $0.append("begin:\(disk)") }
+            return reason
+        }, end: { disk in
+            events.mutate { $0.append("end:\(disk)") }
+        })
+    }
+
+    func testTheDiskIsHeldFromTheOpenDescriptorUntilItIsClosed() {
+        let events = LockedBox<[String]>([])
+        let partition = FakePartition(VTOYEFITestImage.make(grubConfig: VTOYEFITestImage.grubConfig("1.1.18")),
+                                      events: events)
+        let reading = reader(disks: FakeDisks(VentoySnapshots.snapshot()),
+                             opener: FakeOpener(partition: partition, events: events))
+            .readVersion(volumeURL: url, expected: expected, gate: gate(events))
+        XCTAssertNotNil(reading.version)
+        let log = events.value
+        // Open (the prompt is inside it), then hold, then reads, then close, then release.
+        XCTAssertEqual(log.first, "open")
+        XCTAssertEqual(log[1], "begin:disk4")
+        XCTAssertEqual(log.last, "end:disk4")
+        XCTAssertEqual(log.filter { $0.hasPrefix("begin") }.count, 1)
+        XCTAssertEqual(log.filter { $0.hasPrefix("end") }.count, 1)
+        let firstRead = log.firstIndex(of: "read")!
+        let firstClose = log.firstIndex(of: "close")!
+        XCTAssertLessThan(1, firstRead)
+        XCTAssertLessThan(firstRead, firstClose)
+        XCTAssertEqual(log.firstIndex(where: { $0.hasPrefix("end") })! , log.count - 1)
+        XCTAssertLessThan(firstClose, log.count - 1, "the descriptor is closed before the disk is released")
+        XCTAssertFalse(log[(firstClose + 1)...].contains("read"))
+    }
+
+    func testARefusedReservationReadsNothingAndClosesWithoutReleasing() {
+        let events = LockedBox<[String]>([])
+        let partition = FakePartition(VTOYEFITestImage.make(grubConfig: VTOYEFITestImage.grubConfig("1.1.18")),
+                                      events: events)
+        let reading = reader(disks: FakeDisks(VentoySnapshots.snapshot()),
+                             opener: FakeOpener(partition: partition, events: events))
+            .readVersion(volumeURL: url, expected: expected, gate: gate(events, refusing: "The drive became busy."))
+        XCTAssertEqual(reading, .unknown("The drive became busy."))
+        XCTAssertEqual(events.value, ["open", "begin:disk4", "close"])
+        XCTAssertTrue(partition.reads.isEmpty)
+    }
+
+    func testTheReservationIsNeverTakenForAPartitionThatIsNotOpened() {
+        let events = LockedBox<[String]>([])
+        let reading = reader(disks: FakeDisks(VentoySnapshots.snapshot(size: 8 * 1024 * 1024)),
+                             opener: FakeOpener(partition: goodPartition(), events: events))
+            .readVersion(volumeURL: url, expected: expected, gate: gate(events))
+        guard case .unknown = reading else { return XCTFail("expected unknown") }
+        XCTAssertTrue(events.value.isEmpty)
+    }
+
+    func testTheDiskIsReleasedOnEveryOutcomeAfterTheHold() {
+        // A swap during the prompt, a garbage partition, a failing read.
+        let cases: [(VentoyDiskInspecting, FakePartition)] = [
+            (FakeDisks { $0 == 0 ? VentoySnapshots.snapshot() : VentoySnapshots.snapshot(mediaUUID: "MEDIA-B") },
+             goodPartition()),
+            (FakeDisks(VentoySnapshots.snapshot()), FakePartition(Data(count: 4 * 1024 * 1024))),
+            (FakeDisks(VentoySnapshots.snapshot()),
+             FakePartition(VTOYEFITestImage.make(grubConfig: VTOYEFITestImage.grubConfig("1.1.18")), failReads: true)),
+        ]
+        for (disks, partition) in cases {
+            let events = LockedBox<[String]>([])
+            _ = reader(disks: disks, opener: FakeOpener(partition: partition, events: events))
+                .readVersion(volumeURL: url, expected: expected, gate: gate(events))
+            let log = events.value
+            XCTAssertEqual(log.filter { $0.hasPrefix("begin") }.count, 1)
+            XCTAssertEqual(log.filter { $0.hasPrefix("end") }.count, 1)
+            XCTAssertEqual(log.last, "end:disk4")
+            XCTAssertGreaterThanOrEqual(partition.closeCount, 1)
+        }
+    }
+
     func testTheTotalReadStaysUnderTheBudget() {
         // A grub.cfg with no version line: the whole file is read, and still under the cap.
         let big = String(repeating: "# filler line\n", count: 100)
@@ -346,13 +445,28 @@ final class VentoyOpenerTests: XCTestCase {
         XCTAssertEqual(handle.read(offset: 512, length: 512), Data(repeating: 7, count: 512))
         XCTAssertNil(handle.read(offset: 8192, length: 512), "end of device is a failure, not a short read")
         XCTAssertNil(handle.read(offset: 0, length: 0))
+        XCTAssertFalse(handle.isClosed)
         handle.close()
-        XCTAssertEqual(fcntl(descriptor, F_GETFD), -1, "the descriptor is closed")
+        XCTAssertTrue(handle.isClosed)
         XCTAssertNil(handle.read(offset: 0, length: 512))
         handle.close()   // idempotent
+        XCTAssertTrue(handle.isClosed)
     }
 
-    func testAnAuthopenFailureBecomesAnOpenError() {
+    func testAnAuthopenFailureBecomesAReadSpecificError() {
+        let failures: [AuthopenError] = [.authorizationCancelled, .toolMissing, .invalidDevicePath("/dev/rdisk4s2"),
+                                         .spawnFailed("boom"), .noDescriptorReceived, .notReadOnly]
+        for failure in failures {
+            let opener = LiveVentoyPartitionOpener(authopen: { _ in throw failure })
+            XCTAssertThrowsError(try opener.openReadOnly(partitionBSDName: "disk4s2")) { error in
+                guard case .failed(let message)? = error as? VentoyOpenError else { return XCTFail("\(error)") }
+                XCTAssertFalse(message.isEmpty)
+                // None of authopen's flash-time wording ("authorised the write", "write access") leaks through.
+                XCTAssertFalse(message.lowercased().contains("write to the device"), message)
+                XCTAssertFalse(message.lowercased().contains("write access"), message)
+                XCTAssertFalse(message.lowercased().contains("authorised the write"), message)
+            }
+        }
         let opener = LiveVentoyPartitionOpener(authopen: { _ in throw AuthopenError.authorizationCancelled })
         XCTAssertThrowsError(try opener.openReadOnly(partitionBSDName: "disk4s2")) { error in
             XCTAssertEqual(error as? VentoyOpenError, .failed("Isotope was not given permission to read the partition."))
