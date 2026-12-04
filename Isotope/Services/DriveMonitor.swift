@@ -212,8 +212,11 @@ final class DriveMonitor {
     /// Re-reads the attached USB devices and settles every flashed drive's
     /// connection state. Cheap enough to run on every attach/detach event.
     func refreshDevices() {
-        applyDevices(devices.devices())
+        applyDevices(deviceSource?() ?? devices.devices())
     }
+
+    /// Replaces the DiskArbitration enumeration, for tests.
+    var deviceSource: (() -> [FlashDevice])?
 
     /// The sweep itself, with the device list handed in so it can be driven
     /// from fake devices.
@@ -255,8 +258,14 @@ final class DriveMonitor {
     private func hasLabels(_ driveID: UUID) -> Bool {
         guard let drive = store.drive(id: driveID), let device = store.attachedDevice(for: drive)
         else { return false }
-        return !device.allVolumeLabels.isEmpty
+        // What the non-Ventoy contents check can use is a *mounted* volume's
+        // name, and the partitions show up (with names) before the mount, so
+        // their names do not count; a Ventoy layout is known as soon as it shows.
+        return !device.volumeNames.isEmpty || device.looksLikeVentoy
     }
+
+    /// Whether `driveID` is still waiting for its device to say what it holds.
+    func isAwaitingLabels(_ driveID: UUID) -> Bool { awaitingLabels.contains(driveID) }
 
     private func awaitLabels(_ driveID: UUID) {
         awaitingLabels.insert(driveID)
@@ -265,6 +274,11 @@ final class DriveMonitor {
         labelGraceTasks[driveID] = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
             guard !Task.isCancelled, let self, awaitingLabels.contains(driveID) else { return }
+            // The snapshot from attach is out of date by now: read the device
+            // again and reconcile it (which announces by itself if labels have
+            // appeared) before deciding that it really has nothing to say.
+            refreshDevices()
+            guard awaitingLabels.contains(driveID) else { return }
             stopAwaitingLabels(driveID)
             announceFlashedDrive(driveID: driveID)
         }
@@ -297,6 +311,7 @@ final class DriveMonitor {
         // answer for images whose label carries no version at all.
         store.reconcileFlashedContents(driveID: drive.id, labels: device.volumeNames,
                                        partitionLabels: device.partitionLabels,
+                                       partitions: device.partitions,
                                        probedVersion: store.probedVersion(for: drive, device: device))
     }
 

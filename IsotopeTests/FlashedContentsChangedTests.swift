@@ -44,14 +44,15 @@ final class FlashedContentsChangedTests: XCTestCase {
         return store
     }
 
-    private func device(labels: [String], partitions: [String] = [], bsdName: String = "disk4",
-                        serial: String? = "SERIAL-1") -> FlashDevice {
+    private func device(labels: [String], partitions: [String] = [], layout: [PartitionInfo] = [],
+                        bsdName: String = "disk4", serial: String? = "SERIAL-1") -> FlashDevice {
         var stick = FlashDevice(bsdName: bsdName, displayName: "SanDisk Cruzer Blade", sizeBytes: 32 << 30,
                     isWholeDisk: true, isExternal: true, isRemovableOrEjectable: true, isUSB: true,
                     isBootDisk: false,
                     hardwareID: HardwareID(vendorID: 0x0781, productID: 0x5583, serialNumber: serial),
                     volumeNames: labels, volumeUUIDs: ["VOL-1"])
         stick.partitionLabels = partitions
+        stick.partitions = layout
         return stick
     }
 
@@ -69,7 +70,8 @@ final class FlashedContentsChangedTests: XCTestCase {
     private func attach(_ stick: FlashDevice, to drive: ManagedDrive, in store: AppStore) {
         store.attachedDevices = [stick]
         store.reconcileFlashedContents(driveID: drive.id, labels: stick.volumeNames,
-                                       partitionLabels: stick.partitionLabels)
+                                       partitionLabels: stick.partitionLabels,
+                                       partitions: stick.partitions)
     }
 
     private func offersFlash(_ drive: ManagedDrive, in store: AppStore) -> Bool {
@@ -504,5 +506,97 @@ final class FlashedContentsChangedTests: XCTestCase {
         let held = try XCTUnwrap(store.flashPlan(driveID: drive.id))
         XCTAssertNotNil(store.startFlash(held, verify: false))
         XCTAssertTrue(store.operations.isEmpty)
+    }
+
+    // MARK: - A Ventoy hold is not lost to a quiet sweep
+
+    private let ventoyShape = [PartitionInfo(index: 1, sizeBytes: 4 << 30, contentType: "Windows_NTFS", volumeName: "MyISOs"),
+                               PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF")]
+
+    func testAVentoyHoldSurvivesASweepThatSeesNoLabels() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+        XCTAssertEqual(store.flashOfferHold(for: drive), .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+
+        // Re-plugged mid-mount: nothing reported at all.
+        attach(device(labels: []), to: drive, in: store)
+        let current = try XCTUnwrap(store.drive(id: drive.id))
+        XCTAssertEqual(store.flashOfferHold(for: current), .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+        XCTAssertFalse(offersFlash(current, in: store))
+
+        // And Change Image does not lift it, even for the image already recorded.
+        store.setFlashedAssignment(entryID: "clonezilla-live", channelID: "default", on: drive.id)
+        XCTAssertEqual(store.drive(id: drive.id)?.assignments[0].installed?.version,
+                       VersionToken.parse("3.3.3-37"))
+        XCTAssertNotNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
+    }
+
+    func testAVentoyHoldSurvivesASweepThatSeesNoLabelsWithNothingRecorded() async throws {
+        let store = await makeStore()
+        store.addCustomEntry(CatalogEntry(
+            id: "other", name: "Other", kind: .tool,
+            channels: [Channel(id: "default", name: "Stable",
+                               provider: .staticURL(url: URL(string: "https://example.invalid/o.iso")!,
+                                                    checksumURL: nil))],
+            isBuiltIn: false))
+        let drive = try store.registerFlashedDrive(device: device(labels: ["UNTITLED"]),
+                                                   entryID: "clonezilla-live", channelID: "default")
+        XCTAssertNil(drive.assignments.first?.installed)
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+        attach(device(labels: []), to: drive, in: store)
+
+        XCTAssertEqual(store.flashOfferHold(for: drive), .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+        XCTAssertFalse(offersFlash(drive, in: store))
+        // Choosing another image does not lift it either.
+        store.setFlashedAssignment(entryID: "other", channelID: "default", on: drive.id)
+        let current = try XCTUnwrap(store.drive(id: drive.id))
+        XCTAssertNotNil(store.flashOfferHold(for: current))
+        XCTAssertFalse(store.flashPlan(driveID: drive.id)?.canFlash ?? false)
+    }
+
+    func testOnlyPositiveNonVentoyEvidenceLiftsTheVentoyHold() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+        attach(device(labels: []), to: drive, in: store)
+        XCTAssertNotNil(store.flashOfferHold(for: drive))
+
+        attach(device(labels: ["BACKUP"]), to: drive, in: store)
+        let current = try XCTUnwrap(store.drive(id: drive.id))
+        // The Ventoy warning is gone; the plain contents warning (recorded
+        // install, label fits nothing) takes its place, which Change Image can answer.
+        XCTAssertEqual(store.flashOfferHold(for: current),
+                       .contentsChanged(label: "BACKUP", expected: "Clonezilla Live"))
+    }
+
+    // MARK: - The layout alone
+
+    func testAVentoyShapedLayoutWithNoVentoyNameIsCaught() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        // A renamed data volume, and the EFI partition DiskArbitration never names.
+        attach(device(labels: ["MyISOs"], partitions: ["MyISOs"], layout: ventoyShape), to: drive, in: store)
+
+        XCTAssertEqual(store.flashOfferHold(for: drive), .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+        let issue = try XCTUnwrap(store.driveIssues[drive.id])
+        XCTAssertTrue(issue.isVentoyLayout)
+        XCTAssertTrue(issue.message.contains("Ventoy"))
+        XCTAssertFalse(offersFlash(drive, in: store))
+
+        // The layout going away, with a label that is not Ventoy, clears it.
+        attach(device(labels: ["BACKUP"]), to: drive, in: store)
+        XCTAssertFalse(store.driveIssues[drive.id]?.isVentoyLayout ?? false)
+    }
+
+    func testAHybridImageLayoutIsNotMistakenForVentoy() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        let hybrid = [PartitionInfo(index: 1, sizeBytes: 450 << 20, contentType: "0x00"),
+                      PartitionInfo(index: 2, sizeBytes: 16 << 20, contentType: "0xEF")]
+        attach(device(labels: ["3.3.3-37-amd64"], layout: hybrid), to: drive, in: store)
+        XCTAssertNil(store.driveIssues[drive.id])
+        XCTAssertNil(store.flashOfferHold(for: drive))
+        XCTAssertTrue(offersFlash(drive, in: store))
     }
 }

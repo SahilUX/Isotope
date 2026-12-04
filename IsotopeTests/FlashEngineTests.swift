@@ -279,6 +279,40 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertTrue(store.operations.first?.errorMessage?.contains("Ventoy") == true)
     }
 
+    /// PRD F74: a partition the system lists but cannot describe yet could be the
+    /// Ventoy one, so the write-time check refuses with a retry reason instead of
+    /// falling back to the names it did get.
+    func testAnUnreadablePartitionTableIsRefusedWithARetryReasonBeforeAnythingIsWritten() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: device { $0.partitionsReadable = false; $0.volumeLabels = ["UNTITLED"] })
+        let engine = makeEngine(store: store, io: io)
+
+        await run(engine, request(drive: drive))
+
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertEqual(io.unmountCount, 0)
+        XCTAssertEqual(io.writeOpenCount, 0)
+        XCTAssertTrue(store.operations.first?.errorMessage?.contains("try again") == true)
+        XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
+    }
+
+    /// The layout alone (no name read for the EFI partition, which is what a
+    /// real stick gives) is refused at the write-time check.
+    func testAVentoyShapedPartitionTableWithNoNamesIsRefusedAtTheWriteTimeCheck() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: device {
+            $0.partitions = [PartitionInfo(index: 1, sizeBytes: 4 << 30, contentType: "Windows_FAT_32"),
+                             PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF")]
+        })
+        let engine = makeEngine(store: store, io: io)
+
+        await run(engine, request(drive: drive))
+
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertEqual(io.unmountCount, 0)
+        XCTAssertTrue(store.operations.first?.errorMessage?.contains("Ventoy") == true)
+    }
+
     func testADetachedDeviceFailsWithoutWriting() async throws {
         let (store, drive) = await makeStore()
         let io = FakeFlashDeviceIO(description: nil)

@@ -113,4 +113,31 @@ final class FlashSafetyTests: XCTestCase {
         XCTAssertFalse(FlashSafetyGate.isEligibleForRegistration(
             device { $0.isBootDisk = true; $0.volumeLabels = ["Ventoy"] }))
     }
+
+    // MARK: - PRD F74: unreadable partitions fail closed
+
+    func testADeviceWhosePartitionsCouldNotAllBeReadIsRefusedWithARetryReason() {
+        let unreadable = device { $0.partitionsReadable = false; $0.volumeLabels = ["UNTITLED"] }
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: unreadable, isoSizeBytes: 4 << 30),
+                       .partitionsUnreadable(deviceName: "SanDisk Cruzer Blade"))
+        XCTAssertTrue(FlashGateFailure.partitionsUnreadable(deviceName: "X").reason.contains("try again"))
+        // A Ventoy name that *was* read is the more specific answer.
+        let both = device { $0.partitionsReadable = false; $0.volumeLabels = ["VTOYEFI"] }
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: both, isoSizeBytes: nil),
+                       .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+        // Stays in the list; only a write is refused.
+        XCTAssertTrue(FlashSafetyGate.isEligibleForRegistration(unreadable))
+    }
+
+    func testAVentoyShapedPartitionTableIsRefusedEvenWithNoNames() {
+        let mib: Int64 = 1024 * 1024
+        let ventoy = device {
+            $0.partitions = [PartitionInfo(index: 1, sizeBytes: 4096 * mib, contentType: "Windows_FAT_32"),
+                             PartitionInfo(index: 2, sizeBytes: 32 * mib, contentType: "0xEF")]
+        }
+        XCTAssertTrue(ventoy.volumeLabels.isEmpty)
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: ventoy, isoSizeBytes: 4 << 30),
+                       .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+        XCTAssertTrue(FlashSafetyGate.isEligibleForRegistration(ventoy))
+    }
 }

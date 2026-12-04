@@ -4,7 +4,9 @@ import XCTest
 
 /// PRD F74 — the attach-time "update available" notice waits until the device
 /// has said what it holds. Driven through `DriveMonitor.applyDevices` with fake
-/// devices; no DiskArbitration, no timers beyond the monitor's own grace period.
+/// devices; no DiskArbitration. Positive outcomes are polled for with a deadline
+/// rather than a fixed sleep; negative ones also assert the synchronous
+/// `lastAnnouncedUpdates`, which is set before any notice is posted.
 @MainActor
 final class FlashedAnnouncementTests: XCTestCase {
     private var root: URL!
@@ -40,7 +42,10 @@ final class FlashedAnnouncementTests: XCTestCase {
         return (store, drive, recorder)
     }
 
-    private func device(labels: [String], partitions: [String] = []) -> FlashDevice {
+    /// `labels` are the mounted volumes; `partitions` the names the system gives
+    /// partitions before (or without) mounting them.
+    private func device(labels: [String], partitions: [String] = [],
+                        layout: [PartitionInfo] = []) -> FlashDevice {
         var stick = FlashDevice(bsdName: "disk4", displayName: "SanDisk Cruzer Blade", sizeBytes: 32 << 30,
                                 isWholeDisk: true, isExternal: true, isRemovableOrEjectable: true,
                                 isUSB: true, isBootDisk: false,
@@ -48,31 +53,91 @@ final class FlashedAnnouncementTests: XCTestCase {
                                                        serialNumber: "SERIAL-1"),
                                 volumeNames: labels, volumeUUIDs: ["VOL-1"])
         stick.partitionLabels = partitions
+        stick.partitions = layout
         return stick
     }
 
-    private func settle() async throws { try await Task.sleep(nanoseconds: 120_000_000) }
+    private func waitUntil(timeout: TimeInterval = 3, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return condition()
+    }
+
+    /// Long enough for a notice that was going to be posted to have been.
+    private func settle() async throws { try await Task.sleep(nanoseconds: 100_000_000) }
 
     func testTheNormalAttachStillAnnouncesTheUpdate() async throws {
         let (store, _, recorder) = try await makeStore()
         let monitor = DriveMonitor(store: store)
         monitor.applyDevices([device(labels: ["3.3.3-37-amd64"])])
-        try await settle()
-        XCTAssertEqual(recorder.driveNotices.count, 1)
+        let posted = await waitUntil { recorder.driveNotices.count == 1 }
+        XCTAssertTrue(posted)
     }
 
     func testNothingIsAnnouncedBeforeTheDeviceHasSaidWhatItHolds() async throws {
-        let (store, _, recorder) = try await makeStore()
+        let (store, drive, recorder) = try await makeStore()
         let monitor = DriveMonitor(store: store)
         monitor.labelGracePeriod = 30
 
         monitor.applyDevices([device(labels: [])])      // attached, nothing mounted yet
-        try await settle()
-        XCTAssertTrue(recorder.driveNotices.isEmpty)
+        XCTAssertTrue(monitor.isAwaitingLabels(drive.id))
+        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
 
         monitor.applyDevices([device(labels: ["3.3.3-37-amd64"])])   // the volume mounts
+        XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
+        let posted = await waitUntil { recorder.driveNotices.count == 1 }
+        XCTAssertTrue(posted)
+    }
+
+    /// The real order: the partitions appear and are named before anything is
+    /// mounted, and the non-Ventoy contents check can only use a mounted name.
+    func testPartitionNamesBeforeTheMountDoNotEndTheWait() async throws {
+        let (store, drive, recorder) = try await makeStore()
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 30
+
+        monitor.applyDevices([device(labels: [], partitions: ["DT50", "EFI"])])
+        XCTAssertTrue(monitor.isAwaitingLabels(drive.id), "still waiting for the mount")
+        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+
+        // The mount shows a label that fits nothing recorded: contents changed, nothing posted.
+        monitor.applyDevices([device(labels: ["DT50"], partitions: ["DT50", "EFI"])])
+        XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
+        XCTAssertNotNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
         try await settle()
-        XCTAssertEqual(recorder.driveNotices.count, 1)
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+    }
+
+    func testAVentoyLayoutIsKnownAtAttachWithoutAnyMountedVolume() async throws {
+        let (store, drive, recorder) = try await makeStore()
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 30
+
+        // Only the data partition has shown up; its name is enough to know.
+        monitor.applyDevices([device(labels: [], partitions: ["Ventoy"])])
+        XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
+        XCTAssertNotNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
+        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        try await settle()
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+    }
+
+    func testAVentoyShapedLayoutIsKnownAtAttachWithNoNameAtAll() async throws {
+        let (store, drive, recorder) = try await makeStore()
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 30
+
+        let shape = [PartitionInfo(index: 1, sizeBytes: 4 << 30, contentType: "Windows_NTFS"),
+                     PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF")]
+        monitor.applyDevices([device(labels: [], layout: shape)])
+        XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
+        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        try await settle()
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
     }
 
     func testAStickThatTurnsOutToBeVentoyIsNeverAnnounced() async throws {
@@ -91,36 +156,74 @@ final class FlashedAnnouncementTests: XCTestCase {
         XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
     }
 
-    func testAnUnmountedVentoyStickIsKnownAtAttach() async throws {
-        let (store, _, recorder) = try await makeStore()
-        let monitor = DriveMonitor(store: store)
-        monitor.labelGracePeriod = 30
-
-        // DiskArbitration names the partitions at attach, mounted or not.
-        monitor.applyDevices([device(labels: [], partitions: ["Ventoy", "VTOYEFI"])])
-        try await settle()
-        XCTAssertTrue(recorder.driveNotices.isEmpty)
-    }
-
     func testAStickThatNeverShowsALabelIsAnnouncedAfterTheGracePeriod() async throws {
-        let (store, _, recorder) = try await makeStore()
+        let (store, drive, recorder) = try await makeStore()
         let monitor = DriveMonitor(store: store)
         monitor.labelGracePeriod = 0.05
+        monitor.deviceSource = { [device = device(labels: [])] in [device] }
 
         monitor.applyDevices([device(labels: [])])
+        XCTAssertTrue(monitor.isAwaitingLabels(drive.id))
         XCTAssertTrue(recorder.driveNotices.isEmpty)
-        try await Task.sleep(nanoseconds: 400_000_000)
-        XCTAssertEqual(recorder.driveNotices.count, 1)
+        let posted = await waitUntil { recorder.driveNotices.count == 1 }
+        XCTAssertTrue(posted)
+        XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
     }
 
     func testUnpluggingCancelsTheWait() async throws {
-        let (store, _, recorder) = try await makeStore()
+        let (store, drive, recorder) = try await makeStore()
         let monitor = DriveMonitor(store: store)
         monitor.labelGracePeriod = 0.05
+        monitor.deviceSource = { [] }
 
         monitor.applyDevices([device(labels: [])])
+        XCTAssertTrue(monitor.isAwaitingLabels(drive.id))
         monitor.applyDevices([])
-        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
+        try await Task.sleep(nanoseconds: 200_000_000)   // well past the grace period
         XCTAssertTrue(recorder.driveNotices.isEmpty)
+        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+    }
+
+    // MARK: - The timer re-reads the device
+
+    /// A sweep source the test can change between attach and expiry.
+    private final class Source {
+        var devices: [FlashDevice] = []
+    }
+
+    /// Labels that appear after attach, with no mount callback to trigger a
+    /// sweep, are found when the timer expires and the device is read again.
+    func testTheGraceTimerReReadsTheDeviceBeforeAnnouncing() async throws {
+        let (store, drive, recorder) = try await makeStore()
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 0.05
+        let source = Source()
+        monitor.deviceSource = { source.devices }
+
+        monitor.applyDevices([device(labels: [])])
+        source.devices = [device(labels: ["3.3.3-37-amd64"])]   // mounted since, unannounced
+
+        let posted = await waitUntil { recorder.driveNotices.count == 1 }
+        XCTAssertTrue(posted)
+        XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
+    }
+
+    func testTheGraceTimerDoesNotAnnounceAStickThatTurnedOutToBeVentoy() async throws {
+        let (store, drive, recorder) = try await makeStore()
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 0.05
+        let source = Source()
+        monitor.deviceSource = { source.devices }
+
+        monitor.applyDevices([device(labels: [])])
+        source.devices = [device(labels: ["Ventoy"])]
+
+        let finished = await waitUntil { !monitor.isAwaitingLabels(drive.id) }
+        XCTAssertTrue(finished)
+        try await settle()
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertNotNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
     }
 }

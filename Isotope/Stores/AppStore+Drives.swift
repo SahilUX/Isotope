@@ -16,7 +16,9 @@ enum DriveIssue: Equatable, Sendable {
     /// Ventoy layout rather than because its label stopped fitting a record.
     var isVentoyLayout: Bool {
         guard case .contentsChanged(let label, _) = self else { return false }
-        return VentoyLayout.looksLikeVentoy(volumeLabels: label.components(separatedBy: ", "))
+        let parts = label.components(separatedBy: ", ")
+        return VentoyLayout.looksLikeVentoy(volumeLabels: parts)
+            || parts.contains(VentoyLayout.structuralDescription)
     }
 
     var message: String {

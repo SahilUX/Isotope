@@ -168,6 +168,7 @@ extension AppStore {
     @discardableResult
     func reconcileFlashedContents(driveID: UUID, labels: [String],
                                   partitionLabels: [String] = [],
+                                  partitions: [PartitionInfo] = [],
                                   probedVersion: VersionToken? = nil,
                                   now: Date = Date()) -> FlashedContentsOutcome {
         guard let drive = self.drive(id: driveID), drive.isFlashed,
@@ -183,9 +184,15 @@ extension AppStore {
         // whether or not macOS mounted it: a Ventoy stick's EFI partition
         // ("VTOYEFI") is normally never mounted, so mounted `labels` alone
         // would miss it.
+        //
+        // DiskArbitration names no EFI-type partition, so "VTOYEFI" is not seen
+        // on a real stick; `partitions` carries the layout (a 32 MiB EFI
+        // partition in slot 2 behind a larger slot 1) for that case.
         let everyLabel = labels + partitionLabels.filter { !labels.contains($0) }
-        if VentoyLayout.looksLikeVentoy(volumeLabels: everyLabel) {
-            setIssue(.contentsChanged(label: everyLabel.joined(separator: ", "),
+        let namedVentoy = VentoyLayout.looksLikeVentoy(volumeLabels: everyLabel)
+        if namedVentoy || VentoyLayout.looksLikeVentoy(partitions: partitions) {
+            let shown = namedVentoy ? everyLabel : everyLabel + [VentoyLayout.structuralDescription]
+            setIssue(.contentsChanged(label: shown.joined(separator: ", "),
                                       expected: entry.name), for: driveID)
             return .contentsChanged
         }
@@ -256,6 +263,7 @@ extension AppStore {
         guard let drive = drive(id: driveID), let device = attachedDevice(for: drive) else { return }
         reconcileFlashedContents(driveID: driveID, labels: device.volumeNames,
                                  partitionLabels: device.partitionLabels,
+                                 partitions: device.partitions,
                                  probedVersion: probedVersion(for: drive, device: device))
     }
 
@@ -270,7 +278,11 @@ extension AppStore {
     /// flash is still offered (the confirmation names the device either way).
     func flashOfferHold(for drive: ManagedDrive) -> FlashOfferHold? {
         guard drive.isFlashed, let device = attachedDevice(for: drive) else { return nil }
-        if VentoyLayout.looksLikeVentoy(volumeLabels: device.allVolumeLabels) {
+        // A Ventoy warning that was raised stays a Ventoy hold until positive
+        // non-Ventoy evidence clears it (`reconcileFlashedContents`), so one
+        // sweep that sees no labels cannot demote it to a hold the user can
+        // answer with Change Image, or drop it altogether.
+        if device.looksLikeVentoy || driveIssues[drive.id]?.isVentoyLayout == true {
             return .ventoyLayout(deviceName: device.displayName)
         }
         // `visibleIssue`, not `driveIssues`: while Isotope's own flash is
