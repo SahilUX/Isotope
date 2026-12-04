@@ -73,9 +73,18 @@ extension AppStore {
 
     /// The physical device a registered flashed drive is currently attached at,
     /// matched by hardware identity rather than BSD name.
+    ///
+    /// The one resolver for checks and actions alike. When several attached
+    /// sticks match (identical models without a serial), the one the drive was
+    /// last seen at wins, so a flash, an eject and a Ventoy check all agree on
+    /// which disk "this drive" is.
     func attachedDevice(for drive: ManagedDrive) -> FlashDevice? {
-        guard drive.isFlashed else { return nil }
-        return DeviceEnumerator.device(matching: drive, in: attachedDevices)
+        guard drive.isFlashed, let hardware = drive.hardwareID else { return nil }
+        let matching = attachedDevices.filter { device in
+            guard let candidate = device.hardwareID else { return false }
+            return hardware.matches(candidate, sizeBytes: drive.capacityBytes, candidateSizeBytes: device.sizeBytes)
+        }
+        return matching.first { $0.bsdName == drive.lastBSDName } ?? matching.first
     }
 
     /// Devices that are eligible and not already registered — the registration
@@ -268,15 +277,23 @@ extension AppStore {
 
     /// PRD F30: this is only ever called from the confirmation dialog's own
     /// button. There is no code path that flashes without it.
-    func startFlash(_ plan: FlashPlan, verify: Bool) {
-        guard plan.canFlash, let engine = flashEngine else { return }
+    /// Returns why the flash was not started (a Ventoy read has the disk), or nil
+    /// when it was handed on. The refusal is also recorded in Activity.
+    @discardableResult
+    func startFlash(_ plan: FlashPlan, verify: Bool) -> String? {
+        guard plan.canFlash else { return nil }
         let request = FlashRequest(driveID: plan.driveID, driveName: plan.driveName,
                                    assignmentID: plan.assignmentID, entryID: plan.entryID,
                                    channelID: plan.channelID, title: plan.title,
                                    release: plan.release, bsdName: plan.device.bsdName,
                                    deviceName: plan.device.displayName,
                                    verifyAfterWrite: verify, localFile: plan.localFile)
-        Task { await engine.enqueue(request) }
+        // PRD F75: the check and the admission are one synchronous step.
+        if let refusal = admitFlash(request, hardwareID: plan.device.hardwareID,
+                                    sizeBytes: plan.device.sizeBytes) { return refusal }
+        let engine = flashEngine
+        launchAdmitted([request.id], work: engine.map { engine in { await engine.enqueue(request) } })
+        return nil
     }
 
     // MARK: Engine callbacks
@@ -292,12 +309,15 @@ extension AppStore {
         operations.removeAll { $0.id == request.id }
         operations.append(state)
         drivesWithOperationsInFlight.insert(request.driveID)
+        admittedOperations[request.id] = nil     // PRD F75: in flight now
+        flashTargetDisks[request.id] = request.bsdName
         flashEjectOffers.remove(request.driveID)
     }
 
     /// Terminal step of a flash: drive record, history, in-flight flag,
     /// notification, eject offer (DESIGN §9 steps 7–8).
     func finishFlashOperation(request: FlashRequest, result: FlashOutcome) {
+        flashTargetDisks[request.id] = nil
         var event: HistoryEvent
         switch result {
         case .success(let flashed):

@@ -33,7 +33,12 @@ final class AppStore {
     // AppStore+Drives.swift (Swift's `private(set)` cannot span files); the views
     // only ever read it.
     /// Mounted volumes Isotope knows about, keyed by volume UUID.
-    var connectedVolumes: [String: VolumeInfo] = [:]
+    var connectedVolumes: [String: VolumeInfo] = [:] {
+        // PRD F75: a Ventoy reading belongs to the stick that was plugged in
+        // when it was made; an unplug (or replug) drops it, and a check that
+        // was waiting on the administrator prompt is forgotten.
+        didSet { pruneVentoyVersions() }
+    }
     /// PRD F4: a registered drive whose volume no longer matches its registration.
     var driveIssues: [UUID: DriveIssue] = [:]
     /// PRD F7: `.iso` files on the drive that no assignment claims — informational only.
@@ -56,6 +61,34 @@ final class AppStore {
     /// assignment is a new key and is asked afresh.
     var windowsBuildAttempts: Set<String> = []
 
+    /// PRD F75: the Ventoy release read from each connected Ventoy drive when
+    /// the user asked, in memory only (never persisted). Written by
+    /// AppStore+VentoyVersion.swift.
+    var ventoyVersions: [UUID: VentoyVersionReading] = [:]
+    /// Checks under way, by drive, each with the token of the check it belongs
+    /// to; a result whose token is no longer here is dropped.
+    var ventoyChecks: [UUID: UUID] = [:]
+    /// Ventoy reads that hold a physical disk, by check token: from the moment
+    /// "Check Ventoy version" is pressed until the reader returns, which is after
+    /// the administrator prompt is answered or cancelled, the descriptor is closed
+    /// and the disk is described again. Nothing else may start on such a disk
+    /// (PRD F75). An unplug, unmount or unregister forgets the check but not the
+    /// hold: the reader may still be at the prompt or reading.
+    var ventoyReadHolds: [UUID: VentoyReadHold] = [:]
+    /// Updates, copies and flashes that passed their start check but are not yet
+    /// marked in flight by the engine, by operation id. Cleared when the engine
+    /// begins the operation or the hand-over ends, however it ends. There is no
+    /// timeout: a marker that leaked could only ever keep a read from starting,
+    /// never let a write start next to one.
+    var admittedOperations: [UUID: OperationAdmission] = [:]
+    /// Tests only: runs instead of the engine's enqueue, so a hand-over can be
+    /// held half way.
+    var operationHandOff: (@Sendable ([UUID]) async -> Void)?
+    /// Reads partition 2 through a read-only `authopen`; never a real one under
+    /// XCTest, where tests inject a fake.
+    var ventoyVersionReader: VentoyVersionProbing =
+        LaunchEnvironment.isRunningUnderTest ? DisabledVentoyVersionReader() : VentoyVersionReader()
+
     /// Drives with a download/copy in flight. Phase 4's UpdateEngine owns this
     /// set; Phase 3 only reads it, to keep Eject and Unregister safe (PRD F23).
     var drivesWithOperationsInFlight: Set<UUID> = []
@@ -64,7 +97,14 @@ final class AppStore {
     // the flash pipeline in AppStore+Flash.swift.
     /// External USB whole disks currently attached — the identity source for
     /// flashed drives, which have no mounted volume to key on (PRD F27).
-    var attachedDevices: [FlashDevice] = []
+    var attachedDevices: [FlashDevice] = [] {
+        // PRD F75: a held stick that drops out of the device list is remembered as
+        // having gone, even if another stick later takes its BSD name.
+        didSet { noteDeviceListChangeForVentoyHolds() }
+    }
+    /// The whole disk each flash in flight is writing to, by operation id: the
+    /// real target the user picked, not a registration's guess at its device.
+    var flashTargetDisks: [UUID: String] = [:]
     /// Drives whose flash just finished, so the detail view can offer the eject
     /// (PRD F23). Cleared when the offer is taken or dismissed.
     var flashEjectOffers: Set<UUID> = []

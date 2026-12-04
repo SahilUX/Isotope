@@ -117,8 +117,23 @@ extension AppStore {
     }
 
     /// PRD F23 / F5: destructive-ish actions wait for the pipeline to settle.
+    ///
+    /// Also true while a Ventoy version read holds this drive's disk open
+    /// (PRD F75), so eject, delete, copy and flash refuse to start on it, through
+    /// whichever registration of the physical disk they come from.
     func hasOperationsInFlight(_ drive: ManagedDrive) -> Bool {
+        isBusyWithOperations(drive) || isVentoyReadHolding(drive)
+    }
+
+    /// An update, copy or flash is running on this drive; nothing else counts.
+    func isBusyWithOperations(_ drive: ManagedDrive) -> Bool {
         drivesWithOperationsInFlight.contains(drive.id)
+    }
+
+    /// Why a drive cannot be touched right now, for help text.
+    func busyReason(for drive: ManagedDrive) -> String {
+        isVentoyReadHolding(drive) && !isBusyWithOperations(drive)
+            ? Self.ventoyReadHoldReason : "Wait for the drive's updates to finish"
     }
 
     /// Entry + channel pairs a drive is assigned, for targeted catalog checks.
@@ -184,6 +199,7 @@ extension AppStore {
         isoSizes[id] = nil
         lastScanAt[id] = nil
         isScanning.remove(id)
+        pruneVentoyVersions()
         if selection == .drive(id) { selection = .drives }
     }
 
@@ -446,7 +462,7 @@ extension AppStore {
         guard let fileName else { return "Nothing is installed for this assignment" }
         guard let info = volumeInfo(for: drive) else { return "Connect the drive to delete its files" }
         if info.isReadOnly { return "The drive is mounted read-only" }
-        if hasOperationsInFlight(drive) { return "Wait for the drive's updates to finish" }
+        if hasOperationsInFlight(drive) { return busyReason(for: drive) }
         // A pinned copy and a tracker can hold one file between them (an
         // adopted ISO that was then assigned again); removing one row must not
         // pull the file out from under the other.
@@ -519,7 +535,12 @@ enum ISODeletionError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .blocked(let reason): return "The ISO was not deleted: \(reason.lowercased())."
+        case .blocked(let reason):
+            // Lower-case the first word (reasons read "Wait for…"), but not a name
+            // ("Isotope is…"), and end with exactly one full stop.
+            var text = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
+            if !text.hasPrefix("Isotope"), let first = text.first { text = first.lowercased() + text.dropFirst() }
+            return "The ISO was not deleted: \(text)."
         }
     }
 }

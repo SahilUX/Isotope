@@ -18,7 +18,9 @@ extension AppStore {
         let request = UpdateRequest(driveID: drive.id, driveName: drive.displayName,
                                     assignmentID: UUID(), entryID: "local-file", channelID: "local",
                                     title: current.name, release: current.release, isLocalFile: true)
-        Task { await engine.enqueueManual(request, sourceFile: current.url, fileName: current.name) }
+        // PRD F75: the check and the admission are one synchronous step.
+        guard admitUpdate(request, recordRefusal: false) else { throw LocalFileError.busy }
+        launchAdmitted([request.id], work: { await engine.enqueueManual(request, sourceFile: current.url, fileName: current.name) })
     }
 
     var localFlashDevices: [FlashDevice] {
@@ -74,12 +76,17 @@ extension AppStore {
             throw LocalFileError.sourceOnDestination
         }
         var confirmed = plan
+        // PRD F75: before anything is registered, so a refusal leaves nothing behind.
+        if ventoyReadRefusal(wholeDisk: device.bsdName, hardwareID: device.hardwareID,
+                             sizeBytes: device.sizeBytes) != nil {
+            throw LocalFileError.busy
+        }
         if let drive = drive(id: plan.driveID) {
             guard !hasOperationsInFlight(drive) else { throw LocalFileError.busy }
         } else {
             let drive = try registerFlashedDrive(device: device, entryID: plan.entryID, channelID: plan.channelID)
             confirmed.driveID = drive.id
         }
-        startFlash(confirmed, verify: verify)
+        if startFlash(confirmed, verify: verify) != nil { throw LocalFileError.busy }
     }
 }

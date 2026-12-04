@@ -231,8 +231,11 @@ struct WindowsManualSheet: View {
         Task {
             switch await store.attemptWindowsDownload(for: item) {
             case .resolved(let resolved):
-                store.startResolvedWindowsDownload(resolved, for: item)
-                attempt = .started(resolved.fileName)
+                if store.startResolvedWindowsDownload(resolved, for: item) {
+                    attempt = .started(resolved.fileName)
+                } else {
+                    attempt = .refused(AppStore.ventoyReadHoldReason + ". It was not started; try again once that is done.")
+                }
             case .refused(let reason), .failed(let reason):
                 attempt = .refused(reason)
             }
