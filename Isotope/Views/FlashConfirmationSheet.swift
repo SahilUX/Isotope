@@ -79,8 +79,7 @@ struct FlashConfirmationSheet: View {
             }
 
             if let refusal {
-                Label("Not started: \(refusal). Nothing was written; try again once that is done.",
-                      systemImage: "hand.raised.fill")
+                Label(Self.refusalText(refusal), systemImage: "hand.raised.fill")
                     .font(.callout)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
@@ -113,5 +112,16 @@ struct FlashConfirmationSheet: View {
         }
         .padding(20)
         .frame(width: 520)
+    }
+
+    /// "Not started: <reason>." with the reason's own full stop dropped, and "try
+    /// again once that is done" only when waiting is what helps.
+    static func refusalText(_ reason: String) -> String {
+        var trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasSuffix(".") { trimmed.removeLast() }
+        let waitable = [AppStore.ventoyReadHoldReason, AppStore.admissionPendingReason,
+                        LocalFileError.busy.errorDescription ?? ""].map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+            .contains(trimmed)
+        return "Not started: \(trimmed). Nothing was written." + (waitable ? " Try again once that is done." : "")
     }
 }

@@ -146,6 +146,16 @@ enum AuthopenClient {
         return descriptor
     }
 
+    /// Stops a child: `SIGTERM`, a bounded wait, then `SIGKILL`, so waiting for
+    /// it to exit can never block for good on a process that ignores `SIGTERM`.
+    static func stop(_ process: Process, grace: TimeInterval = 5) {
+        process.terminate()
+        let deadline = Date().addingTimeInterval(grace)
+        while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        process.waitUntilExit()
+    }
+
     /// Waits until `socket` is readable or at end of file, for at most `timeout`
     /// seconds. True when something (a descriptor, or the end of the stream
     /// because authopen exited) can be received without blocking.
@@ -199,8 +209,7 @@ enum AuthopenClient {
 
         if let timeout, !waitReadable(socket: local, timeout: timeout) {
             // Nobody answered the prompt: stop authopen (which dismisses it) and give up.
-            process.terminate()
-            process.waitUntilExit()
+            stop(process)
             throw AuthopenError.timedOut
         }
         let descriptor = receiveDescriptor(from: local)

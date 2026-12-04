@@ -73,9 +73,18 @@ extension AppStore {
 
     /// The physical device a registered flashed drive is currently attached at,
     /// matched by hardware identity rather than BSD name.
+    ///
+    /// The one resolver for checks and actions alike. When several attached
+    /// sticks match (identical models without a serial), the one the drive was
+    /// last seen at wins, so a flash, an eject and a Ventoy check all agree on
+    /// which disk "this drive" is.
     func attachedDevice(for drive: ManagedDrive) -> FlashDevice? {
-        guard drive.isFlashed else { return nil }
-        return DeviceEnumerator.device(matching: drive, in: attachedDevices)
+        guard drive.isFlashed, let hardware = drive.hardwareID else { return nil }
+        let matching = attachedDevices.filter { device in
+            guard let candidate = device.hardwareID else { return false }
+            return hardware.matches(candidate, sizeBytes: drive.capacityBytes, candidateSizeBytes: device.sizeBytes)
+        }
+        return matching.first { $0.bsdName == drive.lastBSDName } ?? matching.first
     }
 
     /// Devices that are eligible and not already registered — the registration
@@ -301,12 +310,14 @@ extension AppStore {
         operations.append(state)
         drivesWithOperationsInFlight.insert(request.driveID)
         admittedOperations[request.id] = nil     // PRD F75: in flight now
+        flashTargetDisks[request.id] = request.bsdName
         flashEjectOffers.remove(request.driveID)
     }
 
     /// Terminal step of a flash: drive record, history, in-flight flag,
     /// notification, eject offer (DESIGN §9 steps 7–8).
     func finishFlashOperation(request: FlashRequest, result: FlashOutcome) {
+        flashTargetDisks[request.id] = nil
         var event: HistoryEvent
         switch result {
         case .success(let flashed):

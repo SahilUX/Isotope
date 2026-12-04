@@ -97,7 +97,14 @@ final class AppStore {
     // the flash pipeline in AppStore+Flash.swift.
     /// External USB whole disks currently attached — the identity source for
     /// flashed drives, which have no mounted volume to key on (PRD F27).
-    var attachedDevices: [FlashDevice] = []
+    var attachedDevices: [FlashDevice] = [] {
+        // PRD F75: a held stick that drops out of the device list is remembered as
+        // having gone, even if another stick later takes its BSD name.
+        didSet { noteDeviceListChangeForVentoyHolds() }
+    }
+    /// The whole disk each flash in flight is writing to, by operation id: the
+    /// real target the user picked, not a registration's guess at its device.
+    var flashTargetDisks: [UUID: String] = [:]
     /// Drives whose flash just finished, so the detail view can offer the eject
     /// (PRD F23). Cleared when the offer is taken or dismissed.
     var flashEjectOffers: Set<UUID> = []

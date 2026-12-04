@@ -383,6 +383,133 @@ final class VentoyReadReservationTests: XCTestCase {
         await task.value
     }
 
+    // MARK: - One resolver, and the real flash target
+
+    private func flashRequest(for drive: ManagedDrive, bsdName: String) -> FlashRequest {
+        let release = Release(version: VersionToken.parse("1.0")!, isoURL: URL(string: "https://example.com/a.iso"),
+                              fileName: "a.iso", sha256: "00", sizeBytes: 10)
+        return FlashRequest(driveID: drive.id, driveName: drive.displayName, assignmentID: UUID(), entryID: "x",
+                            channelID: "y", title: "X", release: release, bsdName: bsdName, deviceName: "Stick",
+                            verifyAfterWrite: false)
+    }
+
+    func testAFlashInFlightOnADiskBlocksAChecksStartThereWhateverARegistrationThinks() async throws {
+        let (store, ventoy) = try await makeStore(reader: StagedReader())
+        // Two identical sticks without serials: the Ventoy one on disk4, the flashed registration's on disk9.
+        let ventoyStick = device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: nil, vendor: 3)
+        let flashedStick = device("disk9", volumeUUIDs: ["FL"], serial: nil, vendor: 3)
+        store.attachedDevices = [ventoyStick, flashedStick]
+        let flashed = try store.registerFlashedDrive(device: flashedStick, entryID: "x", channelID: "y")
+
+        // One resolver for checks and actions: both say disk9, not "the first match", disk4.
+        XCTAssertEqual(store.attachedDevice(for: flashed)?.bsdName, "disk9")
+        XCTAssertEqual(store.wholeDiskName(for: flashed), "disk9")
+        XCTAssertNil(store.ventoyCheckBlocker(for: ventoy))
+
+        // The flash is in flight on disk4, which is what the user picked, whatever the registration resolves to.
+        let request = flashRequest(for: flashed, bsdName: "disk4")
+        store.beginFlashOperation(for: request)
+        XCTAssertEqual(store.flashTargetDisks.values.sorted(), ["disk4"])
+        XCTAssertEqual(store.ventoyCheckBlocker(for: ventoy), "Wait for the flash to finish")
+        XCTAssertNil(store.checkVentoyVersion(driveID: ventoy.id), "no read on the disk being flashed")
+
+        store.finishFlashOperation(request: request, result: .failure(.cancelled))
+        XCTAssertTrue(store.flashTargetDisks.isEmpty)
+        XCTAssertNil(store.ventoyCheckBlocker(for: ventoy))
+    }
+
+    func testTheFlashTargetIsClearedWhateverTheOutcome() async throws {
+        let (store, _) = try await makeStore(reader: StagedReader())
+        let stick = device("disk9", volumeUUIDs: ["FL"], serial: "F", vendor: 3)
+        store.attachedDevices = [stick]
+        let flashed = try store.registerFlashedDrive(device: stick, entryID: "x", channelID: "y")
+        let request = flashRequest(for: flashed, bsdName: "disk9")
+        store.beginFlashOperation(for: request)
+        XCTAssertFalse(store.flashTargetDisks.isEmpty)
+        store.finishFlashOperation(request: request, result: .failure(.cancelled))
+        XCTAssertTrue(store.flashTargetDisks.isEmpty)
+    }
+
+    // MARK: - A BSD name another stick has taken
+
+    func testAReusedBSDNameDoesNotHideTheHeldSticksReturn() async throws {
+        let a = HardwareID(vendorID: 3, productID: 1, serialNumber: "A")
+        let reader = StagedReader(identity: a, size: 64 << 30)
+        let (store, drive) = try await makeStore(reader: reader)
+        let stickA = device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: "A", vendor: 3)
+        store.attachedDevices = [stickA]
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        await waitUntil { reader.hasBegun }
+
+        store.attachedDevices = []                                           // A leaves disk4...
+        XCTAssertTrue(store.ventoyReadHolds.values.first?.detached == true, "remembered, whatever comes next")
+        let stickB = device("disk4", volumeUUIDs: ["B"], serial: "B", vendor: 3)
+        store.attachedDevices = [stickB]                                     // ...B takes the name...
+        let returned = device("disk7", volumeUUIDs: ["A2"], serial: "A", vendor: 3)
+        store.attachedDevices = [stickB, returned]                           // ...and A comes back as disk7.
+
+        XCTAssertNotNil(store.ventoyReadRefusal(wholeDisk: "disk7", hardwareID: returned.hardwareID,
+                                                sizeBytes: returned.sizeBytes), "A on disk7 is still the held stick")
+        XCTAssertNotNil(store.ventoyReadRefusal(wholeDisk: "disk4", hardwareID: stickB.hardwareID,
+                                                sizeBytes: stickB.sizeBytes), "the name itself stays refused while it is held")
+        let unrelated = device("disk9", volumeUUIDs: ["U"], serial: "U", vendor: 3)
+        XCTAssertNil(store.ventoyReadRefusal(wholeDisk: "disk9", hardwareID: unrelated.hardwareID, sizeBytes: unrelated.sizeBytes))
+
+        reader.cancelPrompt()
+        await task.value
+    }
+
+    func testAReusedNameIsNoticedEvenIfTheDeviceListNeverShowedTheGap() async throws {
+        let a = HardwareID(vendorID: 3, productID: 1, serialNumber: "A")
+        let reader = StagedReader(identity: a, size: 64 << 30)
+        let (store, drive) = try await makeStore(reader: reader)
+        store.attachedDevices = [device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: "A", vendor: 3)]
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        await waitUntil { reader.hasBegun }
+
+        // One scan swaps A for B at the same name and shows A at disk7: nothing "disappeared".
+        let stickB = device("disk4", volumeUUIDs: ["B"], serial: "B", vendor: 3)
+        let returned = device("disk7", volumeUUIDs: ["A2"], serial: "A", vendor: 3)
+        store.attachedDevices = [stickB, returned]
+        XCTAssertFalse(store.ventoyReadHolds.values.first?.detached == true)
+        XCTAssertNotNil(store.ventoyReadRefusal(wholeDisk: "disk7", hardwareID: returned.hardwareID,
+                                                sizeBytes: returned.sizeBytes),
+                        "the device at disk4 is not A, so A is not 'still there'")
+
+        reader.cancelPrompt()
+        await task.value
+    }
+
+    func testAStickWithoutASerialThatStaysUnderItsNameIsStillThere() async throws {
+        let reader = StagedReader(identity: HardwareID(vendorID: 3, productID: 1, serialNumber: nil), size: 64 << 30)
+        let (store, drive) = try await makeStore(reader: reader)
+        store.attachedDevices = [device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: nil, vendor: 3)]
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        await waitUntil { reader.hasBegun }
+        let other = device("disk9", volumeUUIDs: ["O"], serial: nil, vendor: 3)
+        store.attachedDevices = [device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: nil, vendor: 3), other]
+        XCTAssertNil(store.ventoyReadRefusal(wholeDisk: "disk9", hardwareID: other.hardwareID, sizeBytes: other.sizeBytes))
+        reader.cancelPrompt()
+        await task.value
+    }
+
+    func testAnIdentityFromAnotherNameIsNeverTaken() async throws {
+        // At the button the device list put the drive's stick (serial X) on disk4;
+        // the reader then found the partition on disk6 and could say nothing about it.
+        let reader = StagedReader(disk: "disk6", identity: nil, size: nil)
+        let (store, drive) = try await makeStore(reader: reader)
+        store.attachedDevices = [device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: "X", vendor: 3)]
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        XCTAssertEqual(store.ventoyReadHolds.values.first?.hardwareID?.serialNumber, "X", "known at the button")
+        await waitUntil { reader.hasBegun }
+        let hold = try XCTUnwrap(store.ventoyReadHolds.values.first)
+        XCTAssertEqual(hold.wholeDisk, "disk6")
+        XCTAssertNil(hold.hardwareID, "the entry under disk4 says nothing about disk6")
+        XCTAssertNil(hold.sizeBytes)
+        reader.cancelPrompt()
+        await task.value
+    }
+
     // MARK: - An unanswered prompt gives up
 
     func testAnUnansweredPromptTimesOutAndReleasesTheHold() async throws {
@@ -685,5 +812,29 @@ final class VentoyReadReservationTests: XCTestCase {
                        "The ISO was not deleted: the drive is mounted read-only.")
         XCTAssertFalse(AppStore.ventoyReadHoldReason.hasSuffix("."))
         XCTAssertFalse(AppStore.admissionPendingReason.hasSuffix("."))
+    }
+}
+
+/// What the flash confirmation sheet says when its flash is refused.
+final class FlashRefusalTextTests: XCTestCase {
+    func testTheHoldReasonGetsOneFullStopAndATryAgain() {
+        XCTAssertEqual(FlashConfirmationSheet.refusalText(AppStore.ventoyReadHoldReason),
+                       "Not started: \(AppStore.ventoyReadHoldReason). Nothing was written. Try again once that is done.")
+        XCTAssertEqual(FlashConfirmationSheet.refusalText(AppStore.ventoyReadHoldReason + "."),
+                       FlashConfirmationSheet.refusalText(AppStore.ventoyReadHoldReason))
+        XCTAssertFalse(FlashConfirmationSheet.refusalText(AppStore.ventoyReadHoldReason).contains(".."))
+    }
+
+    func testABusyDriveAlsoSaysTryAgain() {
+        let busy = LocalFileError.busy.errorDescription!
+        XCTAssertTrue(FlashConfirmationSheet.refusalText(busy).hasSuffix("Try again once that is done."))
+        XCTAssertFalse(FlashConfirmationSheet.refusalText(busy).contains(".."))
+    }
+
+    func testOtherReasonsDoNotPromiseThatWaitingHelps() {
+        let text = FlashConfirmationSheet.refusalText(LocalFileError.sourceOnDestination.errorDescription!)
+        XCTAssertFalse(text.contains("Try again"))
+        XCTAssertTrue(text.hasPrefix("Not started: The image is on the USB device being erased"))
+        XCTAssertFalse(text.contains(".."))
     }
 }

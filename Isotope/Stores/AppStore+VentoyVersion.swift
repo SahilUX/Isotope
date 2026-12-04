@@ -14,6 +14,9 @@ struct VentoyReadHold: Equatable, Sendable {
     /// The stick's capacity, with the identity: together they are what lets a
     /// replugged stick be recognised without matching an identical one.
     var sizeBytes: Int64?
+    /// The held disk has dropped out of the device list at some point. Sticky: a
+    /// different stick that later takes the same BSD name does not bring it back.
+    var detached = false
 }
 
 /// An update, copy or flash that passed its start check and is on its way to
@@ -47,19 +50,10 @@ extension AppStore {
     // MARK: Which physical disk
 
     /// The attached device a registration is on, when the device list can say. A
-    /// Ventoy drive is found by its volume UUID, a flashed drive by hardware
-    /// identity; when several attached sticks match (identical models without a
-    /// serial), the one the registration was last seen at wins, so one stick is
-    /// not mistaken for its twin.
+    /// Ventoy drive is found by its volume UUID, a flashed drive by
+    /// `attachedDevice(for:)`, the same resolver every flash and eject uses.
     private func resolvedDevice(for drive: ManagedDrive) -> FlashDevice? {
-        if drive.isFlashed {
-            guard let hardware = drive.hardwareID else { return nil }
-            let matching = attachedDevices.filter { device in
-                guard let candidate = device.hardwareID else { return false }
-                return hardware.matches(candidate, sizeBytes: drive.capacityBytes, candidateSizeBytes: device.sizeBytes)
-            }
-            return matching.first { $0.bsdName == drive.lastBSDName } ?? matching.first
-        }
+        if drive.isFlashed { return attachedDevice(for: drive) }
         return attachedDevices.first { device in
             device.volumeUUIDs.contains { $0.caseInsensitiveCompare(drive.volumeUUID) == .orderedSame }
         }
@@ -95,28 +89,50 @@ extension AppStore {
         return true
     }
 
+    /// Whether the stick that is held can be identified beyond its BSD name.
+    private func hasStrongIdentity(_ hold: VentoyReadHold) -> Bool {
+        hold.hardwareID?.serialNumber?.isEmpty == false && hold.sizeBytes != nil
+    }
+
+    /// The held stick is still where it was: its BSD name is in the device list,
+    /// it has never dropped out, and, if it can be told apart from other sticks,
+    /// the device at that name is it. A name reused by another stick does not count.
+    private func heldStillAttached(_ hold: VentoyReadHold) -> Bool {
+        guard let held = hold.wholeDisk, !hold.detached,
+              let device = attachedDevices.first(where: { $0.bsdName == held }) else { return false }
+        return hasStrongIdentity(hold) ? isStrongMatch(hold, device.hardwareID, device.sizeBytes) : true
+    }
+
+    /// Remembers that a held disk dropped out of the device list.
+    func noteDeviceListChangeForVentoyHolds() {
+        for (token, hold) in ventoyReadHolds where !hold.detached {
+            guard let held = hold.wholeDisk else { continue }
+            if !attachedDevices.contains(where: { $0.bsdName == held }) { ventoyReadHolds[token]?.detached = true }
+        }
+    }
+
     /// Whether `hold` is, or may be, on the disk described by `disk`, `hardware`
     /// and `size`.
     ///
-    /// - Both disks named, and the held one still attached: decided by BSD name
-    ///   alone. A prompt on `disk4` says nothing about an identical stick on `disk9`.
-    /// - The held BSD name gone (an unplug or replug): the stick may come back
-    ///   under a new name, so only a strong identity match counts.
+    /// - Both disks named, and the held stick still where it was: decided by BSD
+    ///   name alone. A prompt on `disk4` says nothing about an identical stick on `disk9`.
+    /// - The held stick gone (dropped out of the list, or its name taken by another
+    ///   stick): it may come back under a new name, so only a strong identity counts.
     /// - The target cannot be named (not attached): it counts only on a strong
-    ///   match, or, when the reader could not establish the held stick's identity
-    ///   at all, because it cannot be told apart (fail closed).
+    ///   match, or, when the reader could not establish the held stick's identity,
+    ///   because it cannot be told apart (fail closed).
     /// - The held disk is not known yet (the moment between the button and the
     ///   reader's first call): anything may be it.
     private func holdCovers(_ hold: VentoyReadHold, _ disk: String?, _ hardware: HardwareID?, _ size: Int64?) -> Bool {
         guard let held = hold.wholeDisk else { return true }
-        let heldStillAttached = attachedDevices.contains { $0.bsdName == held }
+        let attached = heldStillAttached(hold)
         if let disk {
             if disk == held { return true }
-            if heldStillAttached { return false }
+            if attached { return false }
             return isStrongMatch(hold, hardware, size)
         }
         if isStrongMatch(hold, hardware, size) { return true }
-        return hold.hardwareID == nil && !heldStillAttached
+        return hold.hardwareID == nil && !attached
     }
 
     /// A read holds this disk (a flash or local copy asks by the device it would write to).
@@ -249,13 +265,20 @@ extension AppStore {
         return nil
     }
 
-    /// The same physical stick can also be registered as a flashed drive.
+    /// A flash is in flight on this stick. Judged by the disks the in-flight
+    /// flashes are actually writing to (`flashTargetDisks`), not only by where a
+    /// registration thinks its device is, so a read can never start on a disk with
+    /// a flash in flight. A registration marked busy with no recorded target, or a
+    /// disk that cannot be named, blocks conservatively.
     private func flashBlocker(forVentoyDrive drive: ManagedDrive) -> String? {
+        let targets = Set(flashTargetDisks.values)
         let flashing = drives.filter { $0.isFlashed && isBusyWithOperations($0) }
-        guard !flashing.isEmpty else { return nil }
-        if let disk = wholeDiskName(for: drive),
-           !flashing.contains(where: { wholeDiskName(for: $0) == disk }) { return nil }
-        return "Wait for the flash to finish"
+        guard !targets.isEmpty || !flashing.isEmpty else { return nil }
+        guard let disk = wholeDiskName(for: drive) else { return "Wait for the flash to finish" }
+        if targets.contains(disk) || flashing.contains(where: { wholeDiskName(for: $0) == disk }) {
+            return "Wait for the flash to finish"
+        }
+        return nil
     }
 
     // MARK: Running a check
@@ -322,9 +345,13 @@ extension AppStore {
         if isAdmissionPending(driveID: drive.id, wholeDisk: wholeDisk) {
             return Self.admissionPendingReason + ". Check again when it is idle."
         }
+        // The reader's own description first; then the device list's entry for the
+        // name the reader found; the identity taken when the button was pressed only
+        // if that was for this same disk. Never an entry under another name.
         let cached = attachedDevices.first { $0.bsdName == wholeDisk }
-        let hardware = disk.hardwareID ?? current.hardwareID ?? cached?.hardwareID
-        let size = disk.sizeBytes ?? current.sizeBytes ?? cached?.sizeBytes
+        let sameDisk = current.wholeDisk == wholeDisk
+        let hardware = disk.hardwareID ?? cached?.hardwareID ?? (sameDisk ? current.hardwareID : nil)
+        let size = disk.sizeBytes ?? cached?.sizeBytes ?? (sameDisk ? current.sizeBytes : nil)
         let others = ventoyReadHolds.filter { $0.key != token }
         if others.values.contains(where: { holdCovers($0, wholeDisk, hardware, size) }) {
             return Self.ventoyReadHoldReason

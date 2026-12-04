@@ -497,6 +497,30 @@ final class VentoyOpenerTests: XCTestCase {
         pair[1] = -1
     }
 
+    func testStoppingAChildNeverWaitsForeverOnOneThatIgnoresTerm() throws {
+        let stubborn = Process()
+        stubborn.executableURL = URL(fileURLWithPath: "/bin/sh")
+        stubborn.arguments = ["-c", "trap '' TERM; while :; do :; done"]     // ignores SIGTERM
+        try stubborn.run()
+        Thread.sleep(forTimeInterval: 0.5)          // let the shell install its trap
+        let started = Date()
+        AuthopenClient.stop(stubborn, grace: 0.2)
+        XCTAssertFalse(stubborn.isRunning)
+        XCTAssertEqual(stubborn.terminationReason, .uncaughtSignal)
+        XCTAssertEqual(stubborn.terminationStatus, SIGKILL)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+
+        let polite = Process()
+        polite.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        polite.arguments = ["30"]
+        try polite.run()
+        let politeStart = Date()
+        AuthopenClient.stop(polite, grace: 5)
+        XCTAssertFalse(polite.isRunning)
+        XCTAssertEqual(polite.terminationStatus, SIGTERM, "a child that honours SIGTERM is not killed")
+        XCTAssertLessThan(Date().timeIntervalSince(politeStart), 2)
+    }
+
     func testTheFlashPathStillWaitsAsLongAsTheUserDoes() {
         // `open` has no timeout unless asked: the flash call sites pass none.
         XCTAssertEqual(AuthopenClient.readOnlyPromptTimeout, 180)
