@@ -111,14 +111,15 @@ final class DeviceEnumeratorTests: XCTestCase {
     /// PRD F74. What `DADiskCopyDescription` actually returned for a Ventoy-shaped
     /// MBR image attached with `-nomount` (measured): the FAT data slice is
     /// named, the 0xEF slice has no name, no kind and `Mountable` false.
-    private func ventoyShapedSlices() -> [(bsdName: String, description: [String: Any]?)] {
-        [(bsdName: "disk4s1",
-          description: [kDADiskDescriptionVolumeNameKey as String: "Ventoy",
-                        kDADiskDescriptionMediaContentKey as String: "Windows_FAT_32",
-                        kDADiskDescriptionMediaSizeKey as String: NSNumber(value: Int64(64 << 20))]),
-         (bsdName: "disk4s2",
-          description: [kDADiskDescriptionMediaContentKey as String: "0xEF",
-                        kDADiskDescriptionMediaSizeKey as String: NSNumber(value: Int64(32 << 20))])]
+    private func ventoyShapedSlices() -> [(bsdName: String, base: Int64?, description: [String: Any]?)] {
+        let device: Int64 = 32 << 30
+        return [(bsdName: "disk4s1", base: 1 << 20,
+                 description: [kDADiskDescriptionVolumeNameKey as String: "Ventoy",
+                               kDADiskDescriptionMediaContentKey as String: "Windows_FAT_32",
+                               kDADiskDescriptionMediaSizeKey as String: NSNumber(value: device - (33 << 20))]),
+                (bsdName: "disk4s2", base: device - (32 << 20),
+                 description: [kDADiskDescriptionMediaContentKey as String: "0xEF",
+                               kDADiskDescriptionMediaSizeKey as String: NSNumber(value: Int64(32 << 20))])]
     }
 
     func testThePartitionScanReadsTypesAndSizesAndNamesWhatIsNamed() {
@@ -126,10 +127,12 @@ final class DeviceEnumeratorTests: XCTestCase {
         XCTAssertTrue(scan.complete)
         XCTAssertEqual(scan.labels, ["Ventoy"])
         XCTAssertEqual(scan.partitions, [
-            PartitionInfo(index: 1, sizeBytes: 64 << 20, contentType: "Windows_FAT_32", volumeName: "Ventoy"),
-            PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF", volumeName: nil),
+            PartitionInfo(index: 1, sizeBytes: (32 << 30) - (33 << 20), contentType: "Windows_FAT_32",
+                          volumeName: "Ventoy", startBytes: 1 << 20),
+            PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF", volumeName: nil,
+                          startBytes: (32 << 30) - (32 << 20)),
         ])
-        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: scan.partitions))
+        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: scan.partitions, deviceSizeBytes: 32 << 30))
     }
 
     func testAnEFIPartitionWithNoNameIsNotAnIncompleteScan() {
@@ -146,17 +149,21 @@ final class DeviceEnumeratorTests: XCTestCase {
         XCTAssertEqual(missing.labels, ["Ventoy"], "what was read is kept")
 
         XCTAssertFalse(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: nil).complete)
+        // A partition whose offset could not be read cannot be placed in the layout.
+        var noBase = ventoyShapedSlices()
+        noBase[1].base = nil
+        XCTAssertFalse(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: noBase).complete)
         // A disk with no partitions at all is complete: nothing was left unread.
         XCTAssertTrue(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: []).complete)
     }
 
     func testAScanOnlyCountsTheDisksOwnSlices() {
-        let slices: [(bsdName: String, description: [String: Any]?)] = [
-            (bsdName: "disk40s1", description: [kDADiskDescriptionVolumeNameKey as String: "OTHER"]),
-            (bsdName: "disk5s1", description: nil),
-            (bsdName: "disk4", description: [kDADiskDescriptionVolumeNameKey as String: "whole"]),
-            (bsdName: "disk4s1s2", description: [kDADiskDescriptionVolumeNameKey as String: "nested"]),
-            (bsdName: "disk4s3", description: [kDADiskDescriptionVolumeNameKey as String: "Mine"]),
+        let slices: [(bsdName: String, base: Int64?, description: [String: Any]?)] = [
+            (bsdName: "disk40s1", base: 0, description: [kDADiskDescriptionVolumeNameKey as String: "OTHER"]),
+            (bsdName: "disk5s1", base: 0, description: nil),
+            (bsdName: "disk4", base: 0, description: [kDADiskDescriptionVolumeNameKey as String: "whole"]),
+            (bsdName: "disk4s1s2", base: 0, description: [kDADiskDescriptionVolumeNameKey as String: "nested"]),
+            (bsdName: "disk4s3", base: 4096, description: [kDADiskDescriptionVolumeNameKey as String: "Mine"]),
         ]
         let scan = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: slices)
         XCTAssertTrue(scan.complete)
@@ -213,13 +220,9 @@ final class DeviceEnumeratorTests: XCTestCase {
     /// The case the measurements make likely on a real stick: no EFI name, the
     /// data volume renamed, only the layout gives it away.
     func testARenamedVentoyStickIsRecognisedByItsLayoutAlone() {
-        let scan = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [
-            (bsdName: "disk4s1", description: [kDADiskDescriptionVolumeNameKey as String: "MyISOs",
-                                               kDADiskDescriptionMediaContentKey as String: "Windows_NTFS",
-                                               kDADiskDescriptionMediaSizeKey as String: NSNumber(value: Int64(4 << 30))]),
-            (bsdName: "disk4s2", description: [kDADiskDescriptionMediaContentKey as String: "0xEF",
-                                              kDADiskDescriptionMediaSizeKey as String: NSNumber(value: Int64(32 << 20))]),
-        ])
+        var slices = ventoyShapedSlices()
+        slices[0].description?[kDADiskDescriptionVolumeNameKey as String] = "MyISOs"
+        let scan = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: slices)
         let device = DeviceEnumerator.makeDevice(
             bsdName: "disk4", description: description(), hardwareID: nil, bootDiskNames: [], volumes: [],
             partitionLabels: scan.labels, partitions: scan.partitions, partitionsReadable: scan.complete)

@@ -169,6 +169,8 @@ extension AppStore {
     func reconcileFlashedContents(driveID: UUID, labels: [String],
                                   partitionLabels: [String] = [],
                                   partitions: [PartitionInfo] = [],
+                                  deviceSizeBytes: Int64 = 0,
+                                  scanComplete: Bool = true,
                                   probedVersion: VersionToken? = nil,
                                   now: Date = Date()) -> FlashedContentsOutcome {
         guard let drive = self.drive(id: driveID), drive.isFlashed,
@@ -187,19 +189,29 @@ extension AppStore {
         //
         // DiskArbitration names no EFI-type partition, so "VTOYEFI" is not seen
         // on a real stick; `partitions` carries the layout (a 32 MiB EFI
-        // partition in slot 2 behind a larger slot 1) for that case.
+        // partition at the end of the device, behind a larger partition 1) for
+        // that case, judged against `deviceSizeBytes`.
         let everyLabel = labels + partitionLabels.filter { !labels.contains($0) }
         let namedVentoy = VentoyLayout.looksLikeVentoy(volumeLabels: everyLabel)
-        if namedVentoy || VentoyLayout.looksLikeVentoy(partitions: partitions) {
+        if namedVentoy || VentoyLayout.looksLikeVentoy(partitions: partitions,
+                                                       deviceSizeBytes: deviceSizeBytes) {
             let shown = namedVentoy ? everyLabel : everyLabel + [VentoyLayout.structuralDescription]
-            setIssue(.contentsChanged(label: shown.joined(separator: ", "),
-                                      expected: entry.name), for: driveID)
+            setIssue(.ventoyLayout(label: shown.joined(separator: ", "), expected: entry.name),
+                     for: driveID)
             return .contentsChanged
         }
-        // A warning that came from a Ventoy layout stands only while the layout
-        // does, whether or not the entry has a label pattern to say otherwise.
-        if driveIssues[driveID]?.isVentoyLayout == true, !everyLabel.isEmpty {
-            setIssue(nil, for: driveID)
+        // A Ventoy warning is retained until *positive* evidence rules Ventoy out:
+        // a scan that read every partition (`scanComplete`) and found something
+        // else, named or not. A sweep that sees nothing, or only part of the
+        // device, leaves it standing; so does an empty device, which proves nothing.
+        if driveIssues[driveID]?.isVentoyLayout == true {
+            if scanComplete, !everyLabel.isEmpty || !partitions.isEmpty {
+                setIssue(nil, for: driveID)
+            } else {
+                // Still standing: this sweep cannot say, and nothing else it saw
+                // (a label that fits no record, a probe) may replace or lift it.
+                return .contentsChanged
+            }
         }
 
         let hasLabelEvidence = entry.volumeLabelPattern(forChannel: assignment.channelID) != nil
@@ -264,6 +276,8 @@ extension AppStore {
         reconcileFlashedContents(driveID: driveID, labels: device.volumeNames,
                                  partitionLabels: device.partitionLabels,
                                  partitions: device.partitions,
+                                 deviceSizeBytes: device.sizeBytes,
+                                 scanComplete: device.partitionsReadable,
                                  probedVersion: probedVersion(for: drive, device: device))
     }
 
@@ -276,7 +290,12 @@ extension AppStore {
     /// installed — that is what a flash *update* would overwrite. A registration
     /// that has never been flashed has no record to contradict, so its first
     /// flash is still offered (the confirmation names the device either way).
-    func flashOfferHold(for drive: ManagedDrive) -> FlashOfferHold? {
+    ///
+    /// `ignoringFlashInFlight` is for the engine's own re-check: a contents
+    /// warning is hidden while Isotope's flash is running because that flash
+    /// replaces the contents, but a warning that appears *after* the user
+    /// confirmed is exactly what that re-check is for.
+    func flashOfferHold(for drive: ManagedDrive, ignoringFlashInFlight: Bool = false) -> FlashOfferHold? {
         guard drive.isFlashed, let device = attachedDevice(for: drive) else { return nil }
         // A Ventoy warning that was raised stays a Ventoy hold until positive
         // non-Ventoy evidence clears it (`reconcileFlashedContents`), so one
@@ -287,7 +306,8 @@ extension AppStore {
         }
         // `visibleIssue`, not `driveIssues`: while Isotope's own flash is
         // replacing those contents the warning is moot, and so is the hold.
-        guard case .contentsChanged(let label, let expected)? = visibleIssue(for: drive),
+        let issue = ignoringFlashInFlight ? driveIssues[drive.id] : visibleIssue(for: drive)
+        guard case .contentsChanged(let label, let expected)? = issue,
               drive.singleAssignment?.installed != nil else { return nil }
         return .contentsChanged(label: label, expected: expected)
     }
@@ -413,14 +433,34 @@ extension AppStore {
         // only the engine's own gates (which include the Ventoy layout) apply.
         if plan.localFile == nil, let drive = drive(id: plan.driveID),
            let hold = flashOfferHold(for: drive) { return hold.reason }
+        // The same stick that was confirmed must still be the one behind that
+        // BSD name: a BSD name is reassigned freely, and a swap during the
+        // confirmation would otherwise erase the other stick (the engine checks
+        // again with a fresh enumeration, and a third time after the prompt).
+        if let drive = drive(id: plan.driveID) {
+            guard let current = attachedDevice(for: drive), current.bsdName == plan.device.bsdName,
+                  current.hardwareID == plan.device.hardwareID else {
+                return "“\(plan.device.displayName)” is not the device you confirmed any more. Nothing was written. Check the device and confirm again."
+            }
+        }
         let request = FlashRequest(driveID: plan.driveID, driveName: plan.driveName,
                                    assignmentID: plan.assignmentID, entryID: plan.entryID,
                                    channelID: plan.channelID, title: plan.title,
                                    release: plan.release, bsdName: plan.device.bsdName,
                                    deviceName: plan.device.displayName,
-                                   verifyAfterWrite: verify, localFile: plan.localFile)
+                                   verifyAfterWrite: verify, localFile: plan.localFile,
+                                   expectedHardwareID: plan.device.hardwareID,
+                                   expectedSizeBytes: plan.device.sizeBytes)
         Task { await engine.enqueue(request) }
         return nil
+    }
+
+    /// PRD F74: why a flash that was confirmed some time ago should no longer
+    /// go ahead, from the store's current state; nil when nothing has changed.
+    /// The engine asks at its second gate check, after the download.
+    func flashOfferWithdrawnReason(driveID: UUID) -> String? {
+        guard let drive = drive(id: driveID) else { return nil }
+        return flashOfferHold(for: drive, ignoringFlashInFlight: true)?.reason
     }
 
     // MARK: Engine callbacks

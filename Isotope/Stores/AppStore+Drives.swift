@@ -11,14 +11,16 @@ enum DriveIssue: Equatable, Sendable {
     /// PRD F40: a registered *flashed* stick whose volume label no longer looks
     /// like the image it is recorded as holding — it was re-flashed elsewhere.
     case contentsChanged(label: String, expected: String)
+    /// PRD F74: the device carries a Ventoy layout (by name or by partition
+    /// structure). `label` says what was seen. Not persisted: `driveIssues` lives
+    /// in memory and is rebuilt on every attach sweep.
+    case ventoyLayout(label: String, expected: String)
 
-    /// PRD F74: a "contents changed" warning raised because the device carries a
-    /// Ventoy layout rather than because its label stopped fitting a record.
+    /// PRD F74: the warning is about a Ventoy layout rather than a label that
+    /// stopped fitting a record.
     var isVentoyLayout: Bool {
-        guard case .contentsChanged(let label, _) = self else { return false }
-        let parts = label.components(separatedBy: ", ")
-        return VentoyLayout.looksLikeVentoy(volumeLabels: parts)
-            || parts.contains(VentoyLayout.structuralDescription)
+        if case .ventoyLayout = self { return true }
+        return false
     }
 
     var message: String {
@@ -28,11 +30,9 @@ enum DriveIssue: Equatable, Sendable {
             return "The volume “\(name)” \(identity), which does not match this registration. It was probably reformatted or replaced. Unregister this drive and register it again — no files were touched."
         case .unreadable(let detail):
             return detail
+        case .ventoyLayout(let label, let expected):
+            return "This device is now set up as a Ventoy drive (\(label)), not \(expected). Isotope will not offer to flash it, because that would erase Ventoy and everything on it. Unregister it and register it as a Ventoy drive instead — nothing on it has been touched."
         case .contentsChanged(let label, let expected):
-            // PRD F74: the stick turned into a Ventoy drive.
-            if isVentoyLayout {
-                return "This device is now set up as a Ventoy drive (“\(label)”), not \(expected). Isotope will not offer to flash it, because that would erase Ventoy and everything on it. Unregister it and register it as a Ventoy drive instead — nothing on it has been touched."
-            }
             return "This device now reports the volume “\(label)”, which does not look like \(expected). It was probably written with something else, so Isotope offers no update for it. Choose the image it should hold with Change Image (the same one is fine) or unregister it — nothing on it has been touched."
         }
     }

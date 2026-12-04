@@ -131,13 +131,21 @@ final class FlashSafetyTests: XCTestCase {
 
     func testAVentoyShapedPartitionTableIsRefusedEvenWithNoNames() {
         let mib: Int64 = 1024 * 1024
+        let size: Int64 = 32 << 30
         let ventoy = device {
-            $0.partitions = [PartitionInfo(index: 1, sizeBytes: 4096 * mib, contentType: "Windows_FAT_32"),
-                             PartitionInfo(index: 2, sizeBytes: 32 * mib, contentType: "0xEF")]
+            $0.partitions = [PartitionInfo(index: 1, sizeBytes: size - 33 * mib, contentType: "Windows_FAT_32",
+                                           startBytes: mib),
+                             PartitionInfo(index: 2, sizeBytes: 32 * mib, contentType: "0xEF",
+                                           startBytes: size - 32 * mib)]
         }
         XCTAssertTrue(ventoy.volumeLabels.isEmpty)
         XCTAssertEqual(FlashSafetyGate.evaluate(device: ventoy, isoSizeBytes: 4 << 30),
                        .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
         XCTAssertTrue(FlashSafetyGate.isEligibleForRegistration(ventoy))
+
+        // The same partitions on a device twice the size are an image on a bigger stick.
+        var bigger = ventoy
+        bigger.sizeBytes = 64 << 30
+        XCTAssertNil(FlashSafetyGate.evaluate(device: bigger, isoSizeBytes: 4 << 30))
     }
 }

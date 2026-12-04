@@ -1,0 +1,101 @@
+[
+  {
+    "file": "void-xfce-glibc-20250202.table",
+    "kind": "measured",
+    "title": "Void Linux / Xfce (glibc)",
+    "url": "https://repo-default.voidlinux.org/live/current/void-live-x86_64-20250202-xfce.iso",
+    "retrieved": "2026-12-04",
+    "imageBytes": 1446789120,
+    "note": "first 64 KiB by HTTP range request; MBR, GPT header and used GPT entries kept"
+  },
+  {
+    "file": "void-base-glibc-20250202.table",
+    "kind": "measured",
+    "title": "Void Linux / Base (glibc)",
+    "url": "https://repo-default.voidlinux.org/live/current/void-live-x86_64-20250202-base.iso",
+    "retrieved": "2026-12-04",
+    "imageBytes": 1078804480,
+    "note": "first 64 KiB by HTTP range request; MBR, GPT header and used GPT entries kept"
+  },
+  {
+    "file": "ubuntu-desktop-26.04.1.table",
+    "kind": "measured",
+    "title": "Ubuntu Desktop / LTS",
+    "url": "https://releases.ubuntu.com/26.04/ubuntu-26.04.1-desktop-amd64.iso",
+    "retrieved": "2026-12-04",
+    "imageBytes": 6482409472,
+    "note": "first 64 KiB by HTTP range request; MBR, GPT header and used GPT entries kept"
+  },
+  {
+    "file": "fedora-workstation-live-45.table",
+    "kind": "measured",
+    "title": "Fedora Workstation Live",
+    "url": "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Workstation/x86_64/iso/Fedora-Workstation-Live-45-1.4.x86_64.iso",
+    "retrieved": "2026-12-04",
+    "imageBytes": 2925092864,
+    "note": "first 64 KiB by HTTP range request; MBR, GPT header and used GPT entries kept"
+  },
+  {
+    "file": "debian-13.8.0-netinst.table",
+    "kind": "measured",
+    "title": "Debian / netinst",
+    "url": "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso",
+    "retrieved": "2026-12-04",
+    "imageBytes": 794820608,
+    "note": "first 64 KiB by HTTP range request; MBR, GPT header and used GPT entries kept"
+  },
+  {
+    "file": "arch-2026.12.01.table",
+    "kind": "measured",
+    "title": "Arch Linux",
+    "url": "https://geo.mirror.pkgbuild.com/iso/latest/archlinux-2026.12.01-x86_64.iso",
+    "retrieved": "2026-12-04",
+    "imageBytes": 1333084160,
+    "note": "first 64 KiB by HTTP range request; MBR, GPT header and used GPT entries kept"
+  },
+  {
+    "file": "clonezilla-live-3.3.5-3.table",
+    "kind": "measured",
+    "title": "Clonezilla Live",
+    "url": "https://free.nchc.org.tw/clonezilla-live/stable/clonezilla-live-3.3.5-3-amd64.iso",
+    "retrieved": "2026-12-04",
+    "imageBytes": 523239424,
+    "note": "first 64 KiB by HTTP range request; MBR, GPT header and used GPT entries kept"
+  },
+  {
+    "file": "linuxmint-22.3-cinnamon.table",
+    "kind": "measured",
+    "title": "Linux Mint Cinnamon",
+    "url": "https://mirrors.edge.kernel.org/linuxmint/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso",
+    "retrieved": "2026-12-04",
+    "imageBytes": 3091660800,
+    "note": "first 64 KiB by HTTP range request; MBR, GPT header and used GPT entries kept"
+  },
+  {
+    "file": "opensuse-tumbleweed-20261202.table",
+    "kind": "measured",
+    "title": "openSUSE Tumbleweed",
+    "url": "https://download.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-DVD-x86_64-Snapshot20261202-Media.iso",
+    "retrieved": "2026-12-04",
+    "imageBytes": 4672454656,
+    "note": "first 64 KiB by HTTP range request; MBR, GPT header and used GPT entries kept"
+  },
+  {
+    "file": "ventoy-1.1.18-mbr-32gb.table",
+    "kind": "constructed",
+    "title": "Ventoy MBR layout, 31.9 GB stick",
+    "url": null,
+    "retrieved": "2026-12-04",
+    "deviceBytes": 31914983424,
+    "note": "constructed from the documented layout (data partition from 1 MiB, 32 MiB EFI partition at the end of the device); the 32 MiB / FAT16 / VTOYEFI payload was checked against Ventoy 1.1.18 ventoy.disk.img"
+  },
+  {
+    "file": "ventoy-1.1.18-gpt-32gb.table",
+    "kind": "constructed",
+    "title": "Ventoy GPT layout, 31.9 GB stick",
+    "url": null,
+    "retrieved": "2026-12-04",
+    "deviceBytes": 31914983424,
+    "note": "constructed from the documented layout (data partition from 1 MiB, 32 MiB EFI partition at the end of the device); the 32 MiB / FAT16 / VTOYEFI payload was checked against Ventoy 1.1.18 ventoy.disk.img"
+  }
+]

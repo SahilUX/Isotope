@@ -32,76 +32,92 @@ final class VentoyLayoutTests: XCTestCase {
 
     private let mib: Int64 = 1024 * 1024
     private let espGUID = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
+    /// A 16 GiB stick.
+    private let device: Int64 = 16 * 1024 * 1024 * 1024
+
+    /// Ventoy's shape on `device`: data from 1 MiB, then a 32 MiB EFI partition
+    /// ending where the device ends.
+    private func ventoy(efiType: String = "0xEF", efiSize: Int64 = 32 * 1024 * 1024,
+                        gap: Int64 = 0, endShort: Int64 = 0) -> [PartitionInfo] {
+        let efiStart = device - efiSize - endShort
+        let dataEnd = efiStart - gap
+        return [PartitionInfo(index: 1, sizeBytes: dataEnd - mib, contentType: "Windows_FAT_32", startBytes: mib),
+                PartitionInfo(index: 2, sizeBytes: efiSize, contentType: efiType, startBytes: efiStart)]
+    }
 
     /// Measured: an MBR image with a 64 MiB FAT32 "Ventoy" slice 1 and a 32 MiB
     /// 0xEF slice 2 reports no volume name for slice 2.
     func testAnMBRVentoyLayoutIsRecognisedWithoutAnyName() {
-        let layout = [PartitionInfo(index: 1, sizeBytes: 64 * mib, contentType: "Windows_FAT_32"),
-                      PartitionInfo(index: 2, sizeBytes: 32 * mib, contentType: "0xEF")]
-        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: layout))
-        XCTAssertTrue(VentoyLayout.looksLikeVentoy(volumeLabels: [], partitions: layout))
+        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: ventoy(), deviceSizeBytes: device))
+        XCTAssertTrue(VentoyLayout.looksLikeVentoy(volumeLabels: [], partitions: ventoy(),
+                                                   deviceSizeBytes: device))
     }
 
     func testAGPTVentoyLayoutIsRecognisedWithoutAnyName() {
-        let layout = [PartitionInfo(index: 1, sizeBytes: 29_000 * mib, contentType: "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"),
-                      PartitionInfo(index: 2, sizeBytes: 32 * mib, contentType: espGUID.lowercased())]
-        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: layout))
+        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: ventoy(efiType: espGUID.lowercased()),
+                                                   deviceSizeBytes: device))
     }
 
-    func testTheWindowAroundThirtyTwoMiBIsNarrow() {
-        func layout(_ size: Int64) -> [PartitionInfo] {
-            [PartitionInfo(index: 1, sizeBytes: 4096 * mib, contentType: "Windows_FAT_32"),
-             PartitionInfo(index: 2, sizeBytes: size, contentType: "0xEF")]
+    func testTheSizeWindowAroundThirtyTwoMiBIsNarrow() {
+        for size in [32, 31, 33] as [Int64] {
+            XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: ventoy(efiSize: size * mib),
+                                                       deviceSizeBytes: device), "\(size) MiB")
         }
-        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: layout(32 * mib)))
-        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: layout(31 * mib)))
-        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: layout(33 * mib)))
-        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: layout(30 * mib)))
-        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: layout(64 * mib)))
-        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: layout(16 * mib)))
+        for size in [30, 16, 64, 109] as [Int64] {
+            XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: ventoy(efiSize: size * mib),
+                                                        deviceSizeBytes: device), "\(size) MiB")
+        }
     }
 
-    /// Illustrative hybrid-ISO shapes — an ISO in slice 1 and a small EFI
-    /// partition appended as slice 2. The sizes are round numbers of the right
-    /// order, **not measurements** of any release. They pin down that the
-    /// structural check is about slot, type, relative size and a 32 MiB size
-    /// together, so none of these matches.
-    func testHybridISOShapesAreNotVentoy() {
-        let shapes: [(String, [PartitionInfo])] = [
-            ("Debian-like, MBR, ~3 MB EFI",
-             [PartitionInfo(index: 1, sizeBytes: 650 * mib, contentType: "0x00"),
-              PartitionInfo(index: 2, sizeBytes: 3 * mib, contentType: "0xEF")]),
-            ("Ubuntu-like, GPT, ~5 MB EFI",
-             [PartitionInfo(index: 1, sizeBytes: 5800 * mib, contentType: "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"),
-              PartitionInfo(index: 2, sizeBytes: 5 * mib, contentType: espGUID)]),
-            ("Fedora-like, MBR, ~10 MB EFI",
-             [PartitionInfo(index: 1, sizeBytes: 2000 * mib, contentType: "0x00"),
-              PartitionInfo(index: 2, sizeBytes: 10 * mib, contentType: "0xEF")]),
-            ("Clonezilla-like, ~16 MB EFI",
-             [PartitionInfo(index: 1, sizeBytes: 450 * mib, contentType: "0x00"),
-              PartitionInfo(index: 2, sizeBytes: 16 * mib, contentType: "0xEF")]),
-        ]
-        for (name, layout) in shapes {
-            XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: layout), name)
-        }
+    func testTheEFIPartitionMustSitAtTheEndOfTheDevice() {
+        // Within the GPT backup table and alignment: still Ventoy.
+        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: ventoy(endShort: 1 * mib), deviceSizeBytes: device))
+        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: ventoy(endShort: 4 * mib), deviceSizeBytes: device))
+        // A layout that ends well short of the device is a dd-flashed image on a
+        // bigger stick, not a Ventoy install ("reserve space" installs are left to the names).
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: ventoy(endShort: 5 * mib), deviceSizeBytes: device))
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: ventoy(endShort: 2048 * mib), deviceSizeBytes: device))
+        // And not past the end of it.
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: ventoy(endShort: -1 * mib), deviceSizeBytes: device))
+    }
+
+    func testTheEFIPartitionMustFollowPartitionOneWithoutOverlapOrAGap() {
+        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: ventoy(gap: 1 * mib), deviceSizeBytes: device))
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: ventoy(gap: 2 * mib), deviceSizeBytes: device))
+        // Overlap: partition 1 runs on past the start of partition 2.
+        var overlap = ventoy()
+        overlap[0].sizeBytes += 8 * mib
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: overlap, deviceSizeBytes: device))
+    }
+
+    func testWithoutOffsetsOrADeviceSizeTheStructureDoesNotMatch() {
+        var noOffsets = ventoy()
+        noOffsets[1].startBytes = nil
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: noOffsets, deviceSizeBytes: device))
+        noOffsets = ventoy()
+        noOffsets[0].startBytes = nil
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: noOffsets, deviceSizeBytes: device))
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: ventoy(), deviceSizeBytes: 0))
     }
 
     func testTheStructureNeedsSlotTypeAndOrder() {
-        let data = PartitionInfo(index: 1, sizeBytes: 4096 * mib, contentType: "Windows_FAT_32")
-        let esp = PartitionInfo(index: 2, sizeBytes: 32 * mib, contentType: "0xEF")
-        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: []))
-        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: [data]))
-        // The EFI partition in slot 1, or in slot 3, is not the Ventoy shape.
-        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: [
-            PartitionInfo(index: 1, sizeBytes: 32 * mib, contentType: "0xEF"), data]))
-        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: [
-            data, PartitionInfo(index: 2, sizeBytes: 32 * mib, contentType: "Windows_FAT_32"),
-            PartitionInfo(index: 3, sizeBytes: 32 * mib, contentType: "0xEF")]))
-        // Slot 1 must be the bigger, non-EFI one.
-        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: [
-            PartitionInfo(index: 1, sizeBytes: 16 * mib, contentType: "Windows_FAT_32"), esp]))
-        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: [
-            PartitionInfo(index: 1, sizeBytes: 4096 * mib, contentType: "0xEF"), esp]))
-        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: [data, esp]))
+        let good = ventoy()
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: [], deviceSizeBytes: device))
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: [good[0]], deviceSizeBytes: device))
+        // Slot 2 not EFI-typed.
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: ventoy(efiType: "Windows_FAT_32"),
+                                                    deviceSizeBytes: device))
+        // Slot 1 EFI-typed.
+        var firstEFI = ventoy()
+        firstEFI[0].contentType = "0xEF"
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: firstEFI, deviceSizeBytes: device))
+        // The EFI partition in slot 3 is not the Ventoy shape.
+        var third = ventoy()
+        third[1].index = 3
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: third, deviceSizeBytes: device))
+        // Slot 1 must be the bigger one.
+        var small = ventoy()
+        small[0].sizeBytes = 16 * mib
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: small, deviceSizeBytes: device))
     }
 }

@@ -96,7 +96,7 @@ To get rid of an ISO, remove its assignment and choose **Remove and Delete ISO**
 
 Register a physical USB device (identified by USB vendor/product/serial, since flashing destroys the volume identity), assign one image, and Isotope re-images the whole device when a new release ships.
 
-Flashing runs a safety gate every time. The device must be external, removable, USB-attached, not the boot disk, and large enough. It then requires a confirmation naming the exact device before macOS prompts for your administrator password via Apple's `authopen`. No root daemon is installed and no privileges are stored; every flash re-prompts. After writing, the device is read back and hash-compared by default.
+Flashing runs a safety gate every time. The device must be external, removable, USB-attached, not the boot disk, and large enough. It then requires a confirmation naming the exact device before macOS prompts for your administrator password via Apple's `authopen`. No root daemon is installed and no privileges are stored; every flash re-prompts. Before the first byte, and again after the password prompt, Isotope checks that the device at that address is still the one you confirmed, and refuses if the stick was swapped. After writing, the device is read back and hash-compared by default.
 
 To identify what's already on a flashed stick, Isotope reads its volume label and, where available, a small marker file such as `/.disk/info`. No admin rights, no raw reads.
 
@@ -220,7 +220,7 @@ No telemetry. The app talks only to the ISO sources in the catalog, their checks
 
 ## Status
 
-The shape is settled and the guts are tested. 313 unit tests in `IsotopeCore`, 311 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 320 unit tests in `IsotopeCore`, 321 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

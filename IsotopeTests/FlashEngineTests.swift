@@ -301,8 +301,10 @@ final class FlashEngineTests: XCTestCase {
     func testAVentoyShapedPartitionTableWithNoNamesIsRefusedAtTheWriteTimeCheck() async throws {
         let (store, drive) = await makeStore()
         let io = FakeFlashDeviceIO(description: device {
-            $0.partitions = [PartitionInfo(index: 1, sizeBytes: 4 << 30, contentType: "Windows_FAT_32"),
-                             PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF")]
+            $0.partitions = [PartitionInfo(index: 1, sizeBytes: (32 << 30) - (33 << 20),
+                                           contentType: "Windows_FAT_32", startBytes: 1 << 20),
+                             PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF",
+                                           startBytes: (32 << 30) - (32 << 20))]
         })
         let engine = makeEngine(store: store, io: io)
 
@@ -311,6 +313,103 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertTrue(io.written.isEmpty)
         XCTAssertEqual(io.unmountCount, 0)
         XCTAssertTrue(store.operations.first?.errorMessage?.contains("Ventoy") == true)
+    }
+
+    // MARK: - The confirmed stick is the stick written (PRD F74)
+
+    private let confirmedStick = HardwareID(vendorID: 0x0781, productID: 0x5583, serialNumber: "SERIAL-1")
+    private let otherStick = HardwareID(vendorID: 0x0781, productID: 0x5583, serialNumber: "SERIAL-2")
+
+    private func confirmedRequest(drive: ManagedDrive) -> FlashRequest {
+        var confirmed = request(drive: drive, verify: false)
+        confirmed.expectedHardwareID = confirmedStick
+        confirmed.expectedSizeBytes = 32 << 30
+        return confirmed
+    }
+
+    private func stick(_ id: HardwareID) -> FlashDeviceDescription {
+        device { $0.hardwareID = id }
+    }
+
+    func testTheConfirmedStickIsFlashedWhenNothingChanged() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: stick(confirmedStick))
+        await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
+
+        XCTAssertEqual(io.written, try Data(contentsOf: isoURL))
+        XCTAssertEqual(store.operations.first?.phase, .completed)
+        XCTAssertGreaterThanOrEqual(io.describeCount, 3, "before the download, before the unmount, after the prompt")
+    }
+
+    /// (a) The stick behind the BSD name changes between the confirmation and
+    /// the second gate check (during the download).
+    func testASwapBeforeTheSecondGateCheckIsRefusedWithNothingWritten() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: nil)
+        let (a, b) = (stick(confirmedStick), stick(otherStick))
+        io.set(descriptionByCall: { $0 <= 1 ? a : b })
+        await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
+
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertEqual(io.unmountCount, 0)
+        XCTAssertEqual(io.writeOpenCount, 0)
+        XCTAssertTrue(store.operations.first?.errorMessage?.contains("no longer") == true)
+        XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
+    }
+
+    /// (b) The swap happens while the administrator prompt is open: the
+    /// descriptor it returns is for the other stick, so it is closed unused.
+    func testASwapDuringTheAuthorisationPromptIsRefusedAndTheDescriptorClosed() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: nil)
+        let (a, b) = (stick(confirmedStick), stick(otherStick))
+        io.set(descriptionByCall: { $0 <= 2 ? a : b })
+        await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
+
+        XCTAssertEqual(io.writeOpenCount, 1, "the prompt was answered")
+        XCTAssertTrue(io.written.isEmpty, "but not one byte went to the other stick")
+        XCTAssertTrue(io.aborted, "and the descriptor was closed")
+        XCTAssertFalse(io.finished)
+        XCTAssertTrue(store.operations.first?.errorMessage?.contains("no longer") == true)
+        XCTAssertNil(store.drive(id: drive.id)?.flashFailure, "nothing was written, so nothing is half-written")
+    }
+
+    func testAStickThatReportsNoIdentityAtAllIsNotTakenForTheConfirmedOne() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: device())   // no hardware ID
+        await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertEqual(io.unmountCount, 0)
+    }
+
+    /// The contents of the drive changed (or it became a Ventoy drive) while the
+    /// download ran: the offer the user confirmed is withdrawn at the second check.
+    func testAnOfferWithdrawnDuringTheDownloadIsRefusedBeforeTheUnmount() async throws {
+        let (store, drive) = await makeStore()
+        var recorded = try XCTUnwrap(store.drive(id: drive.id))
+        recorded.assignments[0].installed = InstalledISO(fileName: "x", version: VersionToken.parse("2026.01.01"),
+                                                         placedByApp: false)
+        store.updateDrive(recorded)
+        var attached = DeviceEnumerator.makeDevice(
+            bsdName: "disk4",
+            description: [kDADiskDescriptionDeviceVendorKey as String: "SanDisk ",
+                          kDADiskDescriptionDeviceModelKey as String: "Cruzer Blade",
+                          kDADiskDescriptionDeviceInternalKey as String: false,
+                          kDADiskDescriptionMediaRemovableKey as String: true,
+                          kDADiskDescriptionDeviceProtocolKey as String: "USB",
+                          kDADiskDescriptionMediaWholeKey as String: true,
+                          kDADiskDescriptionMediaSizeKey as String: NSNumber(value: 32 << 30)],
+            hardwareID: confirmedStick, bootDiskNames: [], volumes: [])
+        attached.volumeNames = ["DT50"]
+        store.attachedDevices = [attached]
+        store.setIssue(.contentsChanged(label: "DT50", expected: "Arch Linux"), for: drive.id)
+
+        let io = FakeFlashDeviceIO(description: stick(confirmedStick))
+        await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
+
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertEqual(io.unmountCount, 0)
+        XCTAssertTrue(store.operations.first?.errorMessage?.contains("Nothing was written") == true)
     }
 
     func testADetachedDeviceFailsWithoutWriting() async throws {

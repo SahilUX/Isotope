@@ -45,7 +45,7 @@ final class FlashedAnnouncementTests: XCTestCase {
     /// `labels` are the mounted volumes; `partitions` the names the system gives
     /// partitions before (or without) mounting them.
     private func device(labels: [String], partitions: [String] = [],
-                        layout: [PartitionInfo] = []) -> FlashDevice {
+                        layout: [PartitionInfo] = [], readable: Bool = true) -> FlashDevice {
         var stick = FlashDevice(bsdName: "disk4", displayName: "SanDisk Cruzer Blade", sizeBytes: 32 << 30,
                                 isWholeDisk: true, isExternal: true, isRemovableOrEjectable: true,
                                 isUSB: true, isBootDisk: false,
@@ -54,6 +54,7 @@ final class FlashedAnnouncementTests: XCTestCase {
                                 volumeNames: labels, volumeUUIDs: ["VOL-1"])
         stick.partitionLabels = partitions
         stick.partitions = layout
+        stick.partitionsReadable = readable
         return stick
     }
 
@@ -131,13 +132,34 @@ final class FlashedAnnouncementTests: XCTestCase {
         let monitor = DriveMonitor(store: store)
         monitor.labelGracePeriod = 30
 
-        let shape = [PartitionInfo(index: 1, sizeBytes: 4 << 30, contentType: "Windows_NTFS"),
-                     PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF")]
+        let shape = [PartitionInfo(index: 1, sizeBytes: (32 << 30) - (33 << 20), contentType: "Windows_NTFS",
+                                   startBytes: 1 << 20),
+                     PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF",
+                                   startBytes: (32 << 30) - (32 << 20))]
         monitor.applyDevices([device(labels: [], layout: shape)])
         XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
         XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
         try await settle()
         XCTAssertTrue(recorder.driveNotices.isEmpty)
+    }
+
+    /// A partial scan is not settled evidence: the mounted label is there, but a
+    /// partition the system lists cannot be described yet, so the wait goes on.
+    func testAPartialScanKeepsTheWaitGoing() async throws {
+        let (store, drive, recorder) = try await makeStore()
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 30
+
+        monitor.applyDevices([device(labels: ["3.3.3-37-amd64"], readable: false)])
+        XCTAssertTrue(monitor.isAwaitingLabels(drive.id))
+        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        try await settle()
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+
+        monitor.applyDevices([device(labels: ["3.3.3-37-amd64"], readable: true)])
+        XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
+        let posted = await waitUntil { recorder.driveNotices.count == 1 }
+        XCTAssertTrue(posted)
     }
 
     func testAStickThatTurnsOutToBeVentoyIsNeverAnnounced() async throws {

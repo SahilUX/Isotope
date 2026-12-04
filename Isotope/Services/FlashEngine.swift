@@ -10,6 +10,12 @@ enum FlashError: LocalizedError, Equatable {
     /// The confirmation the engine was handed is not from this session any more
     /// (PRD F31: never flash without a fresh confirmation).
     case confirmationExpired
+    /// PRD F74: the device behind the BSD name is not the one the user
+    /// confirmed (it was swapped, or the name was reassigned).
+    case deviceChanged(deviceName: String)
+    /// PRD F74: the flash offer was withdrawn after the confirmation (the
+    /// device's contents changed, or it is a Ventoy drive).
+    case offerWithdrawn(String)
     case notFlashable(entryName: String)
     case noDownloadURL(entryName: String)
     case downloadFailed(String)
@@ -30,6 +36,10 @@ enum FlashError: LocalizedError, Equatable {
             return "“\(name)” is not attached. Plug the device in and try again."
         case .confirmationExpired:
             return "The confirmation for this flash has expired. Confirm it again — nothing was written."
+        case .deviceChanged(let name):
+            return "The device at this address is no longer “\(name)”, the one you confirmed. It was probably swapped, so nothing was written. Confirm again with the device you mean."
+        case .offerWithdrawn(let reason):
+            return "\(reason) Nothing was written."
         case .notFlashable(let entryName):
             return "\(entryName) cannot be written to a flashed drive: a plain image copy of it does not produce a bootable device."
         case .noDownloadURL(let entryName):
@@ -61,7 +71,8 @@ enum FlashError: LocalizedError, Equatable {
         switch self {
         case .deviceVanished, .writeFailed, .verificationMismatch, .verificationFailed, .cancelled:
             return true
-        case .gate, .deviceNotFound, .confirmationExpired, .notFlashable, .noDownloadURL,
+        case .gate, .deviceNotFound, .confirmationExpired, .deviceChanged, .offerWithdrawn,
+             .notFlashable, .noDownloadURL,
              .downloadFailed, .checksumMismatch, .unmountFailed, .authorization:
             return false
         }
@@ -89,6 +100,12 @@ struct FlashRequest: Sendable, Identifiable {
     /// PRD F31: the engine refuses a confirmation that is not from this session.
     var confirmedAt: Date = Date()
     var localFile: URL? = nil
+    /// PRD F74: the identity of the device the user confirmed. The engine
+    /// refuses to write unless the device behind `bsdName` still has it, at the
+    /// gates, again at the second gate check, and again after the authorisation
+    /// prompt returns. Nil only for callers that predate it.
+    var expectedHardwareID: HardwareID? = nil
+    var expectedSizeBytes: Int64? = nil
 }
 
 /// What a finished flash writes back to the drive record.
@@ -274,8 +291,9 @@ actor FlashEngine {
         if flag.isSet { throw FlashError.cancelled }
 
         // 3 — gates again, now that the real image size is known and the
-        //     download has given the user time to unplug things.
-        try await checkGates(request, isoSizeBytes: local.sizeBytes)
+        //     download has given the user time to unplug things, swap sticks or
+        //     let the drive's contents change (PRD F74).
+        try await checkGates(request, isoSizeBytes: local.sizeBytes, recheckOffer: true)
 
         // 4 — unmount, then write.
         do {
@@ -290,6 +308,15 @@ actor FlashEngine {
             handle = try await io.openForWriting(bsdName: request.bsdName)
         } catch let error as AuthopenError {
             throw FlashError.authorization(error)
+        }
+        // The authorisation prompt can sit open for as long as the user likes, and
+        // the descriptor it hands back is for whatever is at that node *now*: look
+        // at the device once more before the first byte goes anywhere (PRD F74).
+        do {
+            try await checkDevice(request, isoSizeBytes: local.sizeBytes)
+        } catch {
+            handle.abort()
+            throw error
         }
         let digest = try await writeImage(local: local, handle: handle,
                                           operationID: request.id, deviceName: request.deviceName,
@@ -317,7 +344,8 @@ actor FlashEngine {
 
     /// PRD F29/F31: the gates run against the device's *current* state, every
     /// time, never against what registration recorded.
-    private func checkGates(_ request: FlashRequest, isoSizeBytes: Int64?) async throws {
+    private func checkGates(_ request: FlashRequest, isoSizeBytes: Int64?,
+                            recheckOffer: Bool = false) async throws {
         if let source = request.localFile {
             guard await store.localFlashTargetIsCurrent(driveID: request.driveID, bsdName: request.bsdName) else {
                 throw FlashError.confirmationExpired
@@ -325,9 +353,24 @@ actor FlashEngine {
             guard await store.localFlashSourceIsSafe(source, bsdName: request.bsdName) else {
                 throw FlashError.downloadFailed("The image is on the USB device being erased. Move it to your Mac first.")
             }
+        } else if recheckOffer, let reason = await store.flashOfferWithdrawnReason(driveID: request.driveID) {
+            throw FlashError.offerWithdrawn(reason)
         }
+        try await checkDevice(request, isoSizeBytes: isoSizeBytes)
+    }
+
+    /// A fresh look at the device behind the BSD name: it must still be the one
+    /// the user confirmed (PRD F27 identity), and still pass every gate.
+    private func checkDevice(_ request: FlashRequest, isoSizeBytes: Int64?) async throws {
         guard let description = await io.describe(bsdName: request.bsdName) else {
             throw FlashError.deviceNotFound(driveName: request.deviceName)
+        }
+        if let expected = request.expectedHardwareID {
+            guard let actual = description.hardwareID,
+                  expected.matches(actual, sizeBytes: request.expectedSizeBytes,
+                                   candidateSizeBytes: description.sizeBytes) else {
+                throw FlashError.deviceChanged(deviceName: request.deviceName)
+            }
         }
         if let failure = FlashSafetyGate.evaluate(device: description, isoSizeBytes: isoSizeBytes) {
             throw FlashError.gate(failure)

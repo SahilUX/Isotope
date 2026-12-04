@@ -261,7 +261,11 @@ final class DriveMonitor {
         // What the non-Ventoy contents check can use is a *mounted* volume's
         // name, and the partitions show up (with names) before the mount, so
         // their names do not count; a Ventoy layout is known as soon as it shows.
-        return !device.volumeNames.isEmpty || device.looksLikeVentoy
+        //
+        // And only once every partition was read: a partial scan (a partition the
+        // system lists but cannot describe yet) is not settled evidence either
+        // way, so the wait goes on and the grace timer re-reads the device.
+        return device.partitionsReadable && (!device.volumeNames.isEmpty || device.looksLikeVentoy)
     }
 
     /// Whether `driveID` is still waiting for its device to say what it holds.
@@ -312,6 +316,8 @@ final class DriveMonitor {
         store.reconcileFlashedContents(driveID: drive.id, labels: device.volumeNames,
                                        partitionLabels: device.partitionLabels,
                                        partitions: device.partitions,
+                                       deviceSizeBytes: device.sizeBytes,
+                                       scanComplete: device.partitionsReadable,
                                        probedVersion: store.probedVersion(for: drive, device: device))
     }
 

@@ -30,12 +30,16 @@ public struct FlashDeviceDescription: Hashable, Sendable {
     /// The device's partitions with their types and sizes (PRD F74), for the
     /// structural half of the Ventoy check. Empty when none were read.
     public var partitions: [PartitionInfo]
+    /// The USB identity of the device as enumerated now (PRD F27), so a gate
+    /// evaluated at write time can tell that the stick behind a BSD name is
+    /// still the one the user confirmed. Nil when it could not be read.
+    public var hardwareID: HardwareID?
 
     public init(bsdName: String, displayName: String, sizeBytes: Int64,
                 isAttached: Bool = true, isWholeDisk: Bool = true, isExternal: Bool = true,
                 isRemovableOrEjectable: Bool = true, isUSB: Bool = true, isBootDisk: Bool = false,
                 volumeLabels: [String] = [], partitionsReadable: Bool = true,
-                partitions: [PartitionInfo] = []) {
+                partitions: [PartitionInfo] = [], hardwareID: HardwareID? = nil) {
         self.bsdName = bsdName
         self.displayName = displayName
         self.sizeBytes = sizeBytes
@@ -48,6 +52,7 @@ public struct FlashDeviceDescription: Hashable, Sendable {
         self.volumeLabels = volumeLabels
         self.partitionsReadable = partitionsReadable
         self.partitions = partitions
+        self.hardwareID = hardwareID
     }
 }
 
@@ -84,7 +89,7 @@ public enum FlashGateFailure: Hashable, Sendable {
         case .ventoyLayout(let name):
             return "“\(name)” is set up as a Ventoy drive. Flashing an image would erase Ventoy and everything on it, so Isotope will not offer it. Register it as a Ventoy drive instead, or erase it in Disk Utility first if you really mean to reuse it."
         case .partitionsUnreadable(let name):
-            return "Isotope could not read all of the partitions on “\(name)” yet, so it cannot tell whether it is a Ventoy drive. Wait a moment and try again."
+            return "Isotope could not read all of the partitions on “\(name)” yet, so it cannot tell whether it is a Ventoy drive. Wait a moment, press Rescan on the drive page, and try again."
         case .tooSmall(let name, let deviceBytes, let requiredBytes):
             let have = ByteCountFormatter.string(fromByteCount: deviceBytes, countStyle: .file)
             let need = ByteCountFormatter.string(fromByteCount: requiredBytes, countStyle: .file)
@@ -107,7 +112,9 @@ public enum FlashSafetyGate {
         if !device.isExternal { return .notExternal(deviceName: device.displayName) }
         if !device.isRemovableOrEjectable { return .notRemovable(deviceName: device.displayName) }
         if !device.isUSB { return .notUSB(deviceName: device.displayName) }
-        if VentoyLayout.looksLikeVentoy(volumeLabels: device.volumeLabels, partitions: device.partitions) {
+        if VentoyLayout.looksLikeVentoy(volumeLabels: device.volumeLabels,
+                                        partitions: device.partitions,
+                                        deviceSizeBytes: device.sizeBytes) {
             return .ventoyLayout(deviceName: device.displayName)
         }
         if !device.partitionsReadable { return .partitionsUnreadable(deviceName: device.displayName) }

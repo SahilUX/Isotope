@@ -45,6 +45,7 @@ final class FlashedContentsChangedTests: XCTestCase {
     }
 
     private func device(labels: [String], partitions: [String] = [], layout: [PartitionInfo] = [],
+                        readable: Bool = true,
                         bsdName: String = "disk4", serial: String? = "SERIAL-1") -> FlashDevice {
         var stick = FlashDevice(bsdName: bsdName, displayName: "SanDisk Cruzer Blade", sizeBytes: 32 << 30,
                     isWholeDisk: true, isExternal: true, isRemovableOrEjectable: true, isUSB: true,
@@ -53,6 +54,7 @@ final class FlashedContentsChangedTests: XCTestCase {
                     volumeNames: labels, volumeUUIDs: ["VOL-1"])
         stick.partitionLabels = partitions
         stick.partitions = layout
+        stick.partitionsReadable = readable
         return stick
     }
 
@@ -71,7 +73,9 @@ final class FlashedContentsChangedTests: XCTestCase {
         store.attachedDevices = [stick]
         store.reconcileFlashedContents(driveID: drive.id, labels: stick.volumeNames,
                                        partitionLabels: stick.partitionLabels,
-                                       partitions: stick.partitions)
+                                       partitions: stick.partitions,
+                                       deviceSizeBytes: stick.sizeBytes,
+                                       scanComplete: stick.partitionsReadable)
     }
 
     private func offersFlash(_ drive: ManagedDrive, in store: AppStore) -> Bool {
@@ -153,8 +157,8 @@ final class FlashedContentsChangedTests: XCTestCase {
         attach(device(labels: ventoyLabels), to: drive, in: store)
 
         let current = try XCTUnwrap(store.drive(id: drive.id))
-        guard case .contentsChanged(let label, let expected)? = store.driveIssues[drive.id] else {
-            return XCTFail("expected a contents-changed issue, got \(String(describing: store.driveIssues[drive.id]))")
+        guard case .ventoyLayout(let label, let expected)? = store.driveIssues[drive.id] else {
+            return XCTFail("expected a Ventoy-layout issue, got \(String(describing: store.driveIssues[drive.id]))")
         }
         XCTAssertTrue(label.contains("Ventoy"))
         XCTAssertEqual(expected, "Clonezilla Live")
@@ -510,8 +514,12 @@ final class FlashedContentsChangedTests: XCTestCase {
 
     // MARK: - A Ventoy hold is not lost to a quiet sweep
 
-    private let ventoyShape = [PartitionInfo(index: 1, sizeBytes: 4 << 30, contentType: "Windows_NTFS", volumeName: "MyISOs"),
-                               PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF")]
+    /// Ventoy's shape on the 32 GiB test stick: data from 1 MiB, then a 32 MiB EFI
+    /// partition at the very end.
+    private let ventoyShape = [
+        PartitionInfo(index: 1, sizeBytes: (32 << 30) - (33 << 20), contentType: "Windows_NTFS",
+                      volumeName: "MyISOs", startBytes: 1 << 20),
+        PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF", startBytes: (32 << 30) - (32 << 20))]
 
     func testAVentoyHoldSurvivesASweepThatSeesNoLabels() async throws {
         let store = await makeStore()
@@ -580,6 +588,8 @@ final class FlashedContentsChangedTests: XCTestCase {
 
         XCTAssertEqual(store.flashOfferHold(for: drive), .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
         let issue = try XCTUnwrap(store.driveIssues[drive.id])
+        guard case .ventoyLayout(let seen, _) = issue else { return XCTFail("expected a Ventoy-layout issue") }
+        XCTAssertTrue(seen.contains(VentoyLayout.structuralDescription))
         XCTAssertTrue(issue.isVentoyLayout)
         XCTAssertTrue(issue.message.contains("Ventoy"))
         XCTAssertFalse(offersFlash(drive, in: store))
@@ -592,11 +602,88 @@ final class FlashedContentsChangedTests: XCTestCase {
     func testAHybridImageLayoutIsNotMistakenForVentoy() async throws {
         let store = await makeStore()
         let drive = try registeredClonezilla(in: store)
-        let hybrid = [PartitionInfo(index: 1, sizeBytes: 450 << 20, contentType: "0x00"),
-                      PartitionInfo(index: 2, sizeBytes: 16 << 20, contentType: "0xEF")]
+        // Void's shape: a 32 MiB 0xEF partition starting inside the ISO's own partition.
+        let hybrid = [PartitionInfo(index: 1, sizeBytes: 1_446 << 20, contentType: "0x00", startBytes: 0),
+                      PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF", startBytes: 156 * 512)]
         attach(device(labels: ["3.3.3-37-amd64"], layout: hybrid), to: drive, in: store)
         XCTAssertNil(store.driveIssues[drive.id])
         XCTAssertNil(store.flashOfferHold(for: drive))
         XCTAssertTrue(offersFlash(drive, in: store))
+    }
+
+    // MARK: - A partial scan is not evidence (PRD F74)
+
+    func testAPartialScanDoesNotLiftARetainedVentoyHold() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ["MyISOs"], partitions: ["MyISOs"], layout: ventoyShape), to: drive, in: store)
+        XCTAssertEqual(store.flashOfferHold(for: drive), .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+
+        // Next sweep: the renamed data partition reads fine, but the EFI partition
+        // cannot be described yet. The data partition alone looks like anything.
+        let partial = device(labels: ["MyISOs"], partitions: ["MyISOs"], layout: [ventoyShape[0]], readable: false)
+        attach(partial, to: drive, in: store)
+        XCTAssertEqual(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))),
+                       .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+        XCTAssertNotNil(store.driveIssues[drive.id])
+        XCTAssertFalse(offersFlash(try XCTUnwrap(store.drive(id: drive.id)), in: store))
+
+        // The complete scan that follows shows Ventoy again and the hold stands.
+        attach(device(labels: ["MyISOs"], partitions: ["MyISOs"], layout: ventoyShape), to: drive, in: store)
+        XCTAssertNotNil(store.flashOfferHold(for: drive))
+    }
+
+    // MARK: - Complete structural evidence clears the hold (PRD F74)
+
+    func testACompleteUnnamedNonVentoyLayoutLiftsTheRetainedHold() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+        XCTAssertNotNil(store.driveIssues[drive.id])
+
+        // Re-imaged with something that mounts nothing and names nothing, but whose
+        // partitions were all described and are not Ventoy's shape.
+        let hybrid = [PartitionInfo(index: 1, sizeBytes: 450 << 20, contentType: "0x00", startBytes: 64 * 512),
+                      PartitionInfo(index: 2, sizeBytes: 5 << 20, contentType: "0xEF", startBytes: 450 << 20)]
+        attach(device(labels: [], layout: hybrid), to: drive, in: store)
+
+        XCTAssertNil(store.driveIssues[drive.id])
+        XCTAssertNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
+        XCTAssertTrue(offersFlash(try XCTUnwrap(store.drive(id: drive.id)), in: store))
+    }
+
+    func testAnEmptyOrPartialLayoutProvesNothing() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+
+        attach(device(labels: [], layout: []), to: drive, in: store)           // nothing at all
+        XCTAssertNotNil(store.flashOfferHold(for: drive))
+        let hybrid = [PartitionInfo(index: 1, sizeBytes: 450 << 20, contentType: "0x00", startBytes: 64 * 512)]
+        attach(device(labels: [], layout: hybrid, readable: false), to: drive, in: store)   // incomplete
+        XCTAssertNotNil(store.flashOfferHold(for: drive))
+    }
+
+    // MARK: - The same stick is the stick that starts (PRD F74)
+
+    func testAStartAfterTheStickWasSwappedIsRefusedWithAReason() async throws {
+        let store = await makeStore()
+        store.flashEngine = FlashEngine(store: store,
+                                        downloads: FakeISOProvider(behaviour: .failure(DownloadError.httpStatus(500, host: "example.test"))),
+                                        io: FakeFlashDeviceIO(description: nil), hashing: store.hashing)
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ["3.3.3-37-amd64"]), to: drive, in: store)
+        let plan = try XCTUnwrap(store.flashPlan(driveID: drive.id))
+
+        // Someone else's stick of the same model comes up at the same BSD name.
+        store.attachedDevices = [device(labels: ["3.3.3-37-amd64"], serial: "SERIAL-2")]
+        let reason = try XCTUnwrap(store.startFlash(plan, verify: false))
+        XCTAssertTrue(reason.contains("not the device you confirmed"), reason)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(store.operations.isEmpty)
+
+        // The confirmed stick back at a different BSD name is not the one confirmed either.
+        store.attachedDevices = [device(labels: ["3.3.3-37-amd64"], bsdName: "disk9")]
+        XCTAssertNotNil(store.startFlash(plan, verify: false))
     }
 }

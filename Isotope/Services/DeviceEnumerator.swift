@@ -49,7 +49,8 @@ struct FlashDevice: Identifiable, Hashable, Sendable {
 
     /// Whether the labels or the partition layout say this is a Ventoy drive.
     var looksLikeVentoy: Bool {
-        VentoyLayout.looksLikeVentoy(volumeLabels: allVolumeLabels, partitions: partitions)
+        VentoyLayout.looksLikeVentoy(volumeLabels: allVolumeLabels, partitions: partitions,
+                                     deviceSizeBytes: sizeBytes)
     }
 
     /// Whether the partition scan is worth doing: a device that already fails
@@ -78,7 +79,8 @@ struct FlashDevice: Identifiable, Hashable, Sendable {
                                isUSB: isUSB, isBootDisk: isBootDisk,
                                volumeLabels: allVolumeLabels,
                                partitionsReadable: partitionsReadable,
-                               partitions: partitions)
+                               partitions: partitions,
+                               hardwareID: hardwareID)
     }
 
     var isEligibleForRegistration: Bool {
@@ -174,9 +176,10 @@ final class DeviceEnumerator {
                                          bootDiskNames: boot,
                                          volumes: volumes[bsdName] ?? [])
             if device.qualifiesForPartitionScan {
-                let slices = sliceNames?.filter { Self.wholeDiskName(forDeviceNode: $0) == bsdName }
-                    .map { name in
-                        (bsdName: name, description: DADiskCreateFromBSDName(kCFAllocatorDefault, session, name)
+                let slices = sliceNames?.filter { Self.wholeDiskName(forDeviceNode: $0.bsdName) == bsdName }
+                    .map { slice in
+                        (bsdName: slice.bsdName, base: slice.base,
+                         description: DADiskCreateFromBSDName(kCFAllocatorDefault, session, slice.bsdName)
                             .flatMap { DADiskCopyDescription($0) as? [String: Any] })
                     }
                 let scan = Self.partitionScan(wholeDisk: bsdName, slices: slices)
@@ -299,14 +302,16 @@ final class DeviceEnumerator {
     /// falling back to the mounted names alone. A described partition with no
     /// name is fine. Split out so a test can hand it dictionaries.
     nonisolated static func partitionScan(wholeDisk: String,
-                                          slices: [(bsdName: String, description: [String: Any]?)]?)
+                                          slices: [(bsdName: String, base: Int64?, description: [String: Any]?)]?)
         -> PartitionScan {
         guard let slices else { return PartitionScan(complete: false) }
         var scan = PartitionScan()
         for slice in slices {
             guard wholeDiskName(forDeviceNode: slice.bsdName) == wholeDisk, slice.bsdName != wholeDisk
             else { continue }
-            guard let description = slice.description else {
+            // No description, or no offset: the partition cannot be placed, so the
+            // layout cannot be judged, and the write-time check must not guess.
+            guard let description = slice.description, slice.base != nil else {
                 scan.complete = false
                 continue
             }
@@ -317,7 +322,7 @@ final class DeviceEnumerator {
                 scan.partitions.append(PartitionInfo(
                     index: index, sizeBytes: size,
                     contentType: description[kDADiskDescriptionMediaContentKey as String] as? String,
-                    volumeName: label))
+                    volumeName: label, startBytes: slice.base))
             }
         }
         scan.partitions.sort { $0.index < $1.index }
@@ -368,25 +373,28 @@ final class DeviceEnumerator {
     }
 
     /// BSD names of the partitions ("disk4s1", "disk4s2", …) from the IOKit
-    /// media registry.
+    /// media registry, each with its byte offset from the start of the device
+    /// (the media's "Base" property, which DiskArbitration does not report).
     /// Nil when the registry could not be queried, which is not the same as a
     /// disk with no partitions.
-    nonisolated private static func sliceBSDNames() -> [String]? {
+    nonisolated private static func sliceBSDNames() -> [(bsdName: String, base: Int64?)]? {
         guard let matching = IOServiceMatching(kIOMediaClass) as NSMutableDictionary? else { return nil }
         matching[kIOMediaWholeKey] = false
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS
         else { return nil }
         defer { IOObjectRelease(iterator) }
-        var names: [String] = []
+        var slices: [(bsdName: String, base: Int64?)] = []
         while case let service = IOIteratorNext(iterator), service != 0 {
             defer { IOObjectRelease(service) }
             guard let name = IORegistryEntryCreateCFProperty(service, kIOBSDNameKey as CFString,
                                                              kCFAllocatorDefault, 0)?
                 .takeRetainedValue() as? String else { continue }
-            names.append(name)
+            let base = (IORegistryEntryCreateCFProperty(service, "Base" as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? NSNumber)?.int64Value
+            slices.append((name, base))
         }
-        return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        return slices.sorted { $0.bsdName.localizedStandardCompare($1.bsdName) == .orderedAscending }
     }
 
     /// `statfs.f_mntfromname`, e.g. "/dev/disk4s1".
