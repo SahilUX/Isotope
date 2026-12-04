@@ -71,7 +71,7 @@ final class WindowsBuildDetectionTests: XCTestCase {
                                             downloadPage: URL(string: "https://microsoft.invalid/w11")!,
                                             // The real catalog's pattern, revision
                                             // suffix and all (PRD F48).
-                                            fileNamePattern: #"^Win11_(\d{2}H\d)_[A-Za-z]+_x64(?:_?v\d+)?\.iso$"#))],
+                                            fileNamePattern: #"^Win11_(\d{2}H\d)_[A-Za-z]+_(?:x64(?:_?v\d+)?|Custom)\.iso$"#))],
                      isBuiltIn: false)
     }
 
@@ -215,17 +215,18 @@ final class WindowsBuildDetectionTests: XCTestCase {
     private func makeBuildBehindDrive() async throws -> (AppStore, UUID, UUID) {
         let (url, info) = volume("/Volumes/VENTOY", uuid: "UUID-W")
         let store = makeStore(volumes: [url: info],
-                              listing: ["Win11_25H2_English_x64v2.iso"],
-                              builds: ["Win11_25H2_English_x64v2.iso": "26200.8037"])
+                              listing: ["Win11_25H2_English_Custom.iso"],
+                              builds: ["Win11_25H2_English_Custom.iso": "26200.8037"])
         await store.loadAtLaunch()
         store.addCustomEntry(windowsEntry)
         let drive = try store.registerDrive(at: url)
         store.addAssignment(entryID: "windows-11", channelID: "default", to: drive.id)
-        // PRD F70: the build is the only signal here — Microsoft's connector
-        // did not answer, so there is no media revision to compare and a newer
-        // build is the one hint that newer media might exist.
+        // PRD F70: the build is the only signal here — the file is not named
+        // the way Microsoft names its media, so there is no installed revision
+        // to compare against the served one, and a newer build is the one hint
+        // that newer media might exist.
         store.setRelease(Release(version: .parse("25H2")!, fileName: "",
-                                 build: "26200.9168", mediaRevision: nil),
+                                 build: "26200.9168", mediaRevision: 2),
                          for: ReleaseKey(entryID: "windows-11", channelID: "default"))
         store.scanAndReconcile(driveID: drive.id)
         _ = await waitForBuild(on: store, driveID: drive.id)
@@ -247,10 +248,10 @@ final class WindowsBuildDetectionTests: XCTestCase {
         XCTAssertTrue(item.needsManualDownload)
         // And the sheet is told to say what the download will really get them.
         XCTAssertTrue(item.isBuildOnlyDifference)
-        XCTAssertEqual(item.fromVersion, "25H2 v2 (build 26200.8037)")
-        // No revision came back from Microsoft in this fixture, so the latest
-        // side names the release and the build and claims no issue.
-        XCTAssertEqual(item.toVersion, "25H2 (build 26200.9168)")
+        // The installed file claims no issue (not named the way Microsoft names
+        // its media); the latest side names the served v2.
+        XCTAssertEqual(item.fromVersion, "25H2 (build 26200.8037)")
+        XCTAssertEqual(item.toVersion, "25H2 v2 (build 26200.9168)")
     }
 
     func testHoldingTheServedMediaIsUpToDateEvenWithAnOlderBuild() async throws {

@@ -2322,7 +2322,7 @@
           "buildPattern": ">{version}<[\\s\\S]{0,3000}?\\b(\\d{5}\\.\\d{1,5})\\b",
           "mediaCatalog": {
             "url": "https://www.microsoft.com/software-download-connector/api",
-            "productEditionID": "3321",
+            "productEditionID": "3813",
             "language": "English",
             "profile": "606624d44113"
           }
