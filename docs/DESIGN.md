@@ -234,7 +234,7 @@ Refusals are structural, not stylistic: a non-WIM magic, a compressed XML resour
 ### Model
 - `InstalledISO.build: String?` — the build the image on the drive recorded inside itself; `displayVersion` renders "25H2 (build 26200.6584)". Optional, so `drives.json` written before this loads unchanged.
 - `Release.build: String?` replaces the stored `displayDetail`, which becomes computed. Structured because it is now compared, not just printed; a stale `release-cache.json` simply loses the detail until the next check.
-- `Staleness.buildBehind`, with `needsUpdate == false` and `isCurrent == true`. The build comparison only runs once the release comparison came out level, and only when both sides have a `.semantic` build — feature release and build number remain different namespaces (F43).
+- `Staleness.buildBehind`, with `needsUpdate == false` and `isCurrent == true`. The build comparison only runs once the release comparison came out level, only when both sides have a `.semantic` build, and (F70) only when the latest release carries a media revision (no served revision, e.g. Windows 11 26H2, means no build advisory) — feature release and build number remain different namespaces (F43).
 
 ### Scheduling
 `refreshWindowsBuilds(driveID:)` runs after `scanAndReconcile` and after a placement. It filters to `kind == .windows` assignments with an installed file and no recorded build, skips any (assignment, file) already attempted (`AppStore.windowsBuildAttempts`), and does the mount in a detached utility-priority task. The write back to the drive re-checks that the file it read is still the installed one — an unplug or an update between mount and answer must not stamp a build onto a different ISO.

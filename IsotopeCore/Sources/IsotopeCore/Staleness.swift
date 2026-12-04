@@ -65,12 +65,24 @@ public extension Staleness {
         // reporting that gap as a state of the row means reporting it forever,
         // beside a button that re-downloads the identical file.
         //
-        // The build is only worth raising where the revision cannot answer:
-        // media that is not named the way Microsoft names it, so there is no
-        // revision to compare and a newer build is the only hint that newer
-        // media might exist.
+        // The build is only worth raising where the revision cannot answer on
+        // the installed side: media that is not named the way Microsoft names
+        // it, so there is no revision to compare and a newer build is the only
+        // hint that newer media might exist. (It needs a served revision to
+        // compare against; see below.)
         if let installedRevision, let latestRevision = latest?.mediaRevision,
            installedRevision >= latestRevision {
+            return base
+        }
+        // PRD F70, when the connector yields no revision at all. That is not
+        // only a failed call: a product edition whose display name carries no
+        // feature release (Windows 11 26H2's `Windows 11 Client - Build …`)
+        // never will. Without a served revision there is nothing to say the
+        // media was reissued, and the build inside any ISO trails the serviced
+        // build exactly as above, so a freshly downloaded image would read
+        // "Newer build shipped" beside a button that fetches it again. The
+        // build stays on the version line as information.
+        if let latest, case .windowsRelease = latest.version, latest.mediaRevision == nil {
             return base
         }
         // PRD F43 addendum: only once the releases are level does the build

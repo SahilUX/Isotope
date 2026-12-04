@@ -296,6 +296,8 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 
   The rule is now: **the media revision answers the question wherever it can.** Same release, same revision → up to date, full stop. The build is only raised where the revision cannot answer — media not named the way Microsoft names it, or a connector call that did not come back — because there a newer build is the one hint that newer media might exist. `buildBehind` survives for exactly that case.
 
+  One more case the revision cannot answer, and the build must not either: **no revision is served at all**. Windows 11 26H2's product edition (3813) names a build (`Windows 11 Client - Build 26300.9457`), not a release, so the connector yields no revision, and a freshly downloaded `Win11_26H2_English_x64.iso` (build 26300.9457) trails release health (26300.10075) by design. Where the latest Windows release carries no media revision, the build comparison is skipped and a level release is up to date; the build stays on the version line. A served revision restores the behaviour above (Windows 10, and any edition whose name carries a release).
+
   The build gap has not been hidden: it is still on the version line, and the up-to-date tick now carries a tooltip saying which build the media holds, which build is current, and that the difference ships through Windows Update.
 
   This is a correction to F46, which introduced `buildBehind` as an advisory, and to F54, which then gave it a button. Both were reasonable in isolation; together they produced a row that nagged forever about something no download could fix.
