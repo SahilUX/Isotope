@@ -183,6 +183,8 @@ Asked directly: can Windows be handled like Linux, without the manual download? 
 
   A newer revision is therefore a **plain update** (`.stale`), not the advisory F46 introduced. Unlike a servicing build, a reissue is genuinely downloadable today. Precedence, highest first: feature release → media revision → servicing build. Where the file is not named the way Microsoft names its media, no revision is claimed, and nothing is inferred.
 
+  Microsoft renumbers the product edition id when a new feature release replaces the old one, and the old id keeps answering with the old release (3321 still says `25H2__V2`; Windows 11 26H2 is 3813). A media identity that names an *older* release than the download page is therefore ignored, revision included, and the page's release stands. The same or a newer release is used as before. A display name with no feature release in it (3813 answers `Windows 11 Client - Build 26300.9457`) yields no identity either, and the page's release stands with no revision.
+
 - **F49** **Opt-in automatic download, honest about its odds.** The sibling call that mints a real download link (`GetProductDownloadLinksBySku`) is guarded: it answers `"Sentinel marked this request as rejected"` to anything that does not look like a browser session. That is measured, not assumed. It refused a correctly sequenced, correctly headed request from an ordinary residential connection, twice, during development.
 
   So Isotope can *try*, behind a setting that is **off by default**. On, the hand-off sheet attempts the resolve and says which of the two things happened: "Microsoft answered — downloading …" or "Microsoft refused the automated request", with the manual steps right there underneath. A link that does come back carries its SHA-256, so a resolved download is verified like any other; the manual path is unchanged and remains the supported one.
@@ -292,7 +294,13 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 
   So the advisory could never clear, on any Windows row, ever — next to a button that would re-download the identical file, which on the reporting user's stick is a fourteen-minute round trip. That is worse than saying nothing.
 
-  The rule is now: **the media revision answers the question wherever it can.** Same release, same revision → up to date, full stop. The build is only raised where the revision cannot answer — media not named the way Microsoft names it, or a connector call that did not come back — because there a newer build is the one hint that newer media might exist. `buildBehind` survives for exactly that case.
+  The rule is now: **the media revision answers the question wherever it can.** Same release, same revision → up to date, full stop. The build is raised only where the revision cannot answer *on the installed side*: media not named the way Microsoft names it, while the latest side has a served revision to stand beside. There a newer build is the one hint that newer media might exist, and `buildBehind` survives for exactly that case.
+
+  The build is never raised when **no revision is served at all**. Windows 11 26H2's product edition (3813) names a build (`Windows 11 Client - Build 26300.9457`), not a release, so the connector yields no revision, and a freshly downloaded `Win11_26H2_English_x64.iso` (build 26300.9457) trails release health (26300.10075) by design. Where the latest Windows release carries no media revision, the build comparison is skipped and a level release is up to date; the build stays on the version line.
+
+  Two consequences, accepted on purpose:
+  - While an edition's SKU names only a build (Windows 11 26H2, edition 3813), a media reissue (a "v2") cannot be detected, and the app says up to date.
+  - A transient connector failure for an edition that does serve revisions (Windows 10) also yields no revision, so a "Newer build shipped" row drops to up to date until the next successful check.
 
   The build gap has not been hidden: it is still on the version line, and the up-to-date tick now carries a tooltip saying which build the media holds, which build is current, and that the difference ships through Windows Update.
 

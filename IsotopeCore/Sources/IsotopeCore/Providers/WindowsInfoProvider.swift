@@ -48,7 +48,14 @@ public struct WindowsInfoProvider: VersionProvider {
         // PRD F48: what Microsoft is *serving* beats what the page prose says —
         // it names the same release and adds the media revision. Best-effort:
         // a refusal or a format change leaves the scraped release standing.
-        let media = await mediaIdentity(catalog: mediaCatalog)
+        //
+        // One guard: an identity for an *older* release than the page names is
+        // a product edition id Microsoft has since renumbered (the old id keeps
+        // answering with the previous release). It is ignored whole, revision
+        // included, so a stale id degrades to the page's release instead of
+        // pinning the app to the wrong one. The same or a newer release stands.
+        var media = await mediaIdentity(catalog: mediaCatalog)
+        if let identity = media, identity.release < best.version { media = nil }
         let version = media?.release ?? best.version
 
         // fileName stays empty and isoURL nil: the download is manual (PRD §5.4).
