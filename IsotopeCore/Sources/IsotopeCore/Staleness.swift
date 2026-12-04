@@ -74,14 +74,19 @@ public extension Staleness {
            installedRevision >= latestRevision {
             return base
         }
-        // PRD F70, when the connector yields no revision at all. That is not
-        // only a failed call: a product edition whose display name carries no
-        // feature release (Windows 11 26H2's `Windows 11 Client - Build …`)
-        // never will. Without a served revision there is nothing to say the
-        // media was reissued, and the build inside any ISO trails the serviced
-        // build exactly as above, so a freshly downloaded image would read
-        // "Newer build shipped" beside a button that fetches it again. The
-        // build stays on the version line as information.
+        // PRD F70, when no revision is served. That is not only a failed call:
+        // a product edition whose display name carries no feature release
+        // (Windows 11 26H2's `Windows 11 Client - Build …`) never yields one.
+        // Without a served revision nothing says the media was reissued, and
+        // the build inside any ISO trails the serviced build exactly as above,
+        // so a freshly downloaded image would read "Newer build shipped" beside
+        // a button that fetches it again. The build stays on the version line.
+        //
+        // The trade-off, taken on purpose: while an edition's SKU names only a
+        // build, a media reissue (a "v2") cannot be detected and the row says
+        // up to date; and a transient connector failure for an edition that
+        // does serve revisions (Windows 10) also drops a "Newer build shipped"
+        // row to up to date until the next successful check.
         if let latest, case .windowsRelease = latest.version, latest.mediaRevision == nil {
             return base
         }

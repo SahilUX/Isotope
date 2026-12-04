@@ -294,9 +294,13 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 
   So the advisory could never clear, on any Windows row, ever — next to a button that would re-download the identical file, which on the reporting user's stick is a fourteen-minute round trip. That is worse than saying nothing.
 
-  The rule is now: **the media revision answers the question wherever it can.** Same release, same revision → up to date, full stop. The build is only raised where the revision cannot answer — media not named the way Microsoft names it, or a connector call that did not come back — because there a newer build is the one hint that newer media might exist. `buildBehind` survives for exactly that case.
+  The rule is now: **the media revision answers the question wherever it can.** Same release, same revision → up to date, full stop. The build is raised only where the revision cannot answer *on the installed side*: media not named the way Microsoft names it, while the latest side has a served revision to stand beside. There a newer build is the one hint that newer media might exist, and `buildBehind` survives for exactly that case.
 
-  One more case the revision cannot answer, and the build must not either: **no revision is served at all**. Windows 11 26H2's product edition (3813) names a build (`Windows 11 Client - Build 26300.9457`), not a release, so the connector yields no revision, and a freshly downloaded `Win11_26H2_English_x64.iso` (build 26300.9457) trails release health (26300.10075) by design. Where the latest Windows release carries no media revision, the build comparison is skipped and a level release is up to date; the build stays on the version line. A served revision restores the behaviour above (Windows 10, and any edition whose name carries a release).
+  The build is never raised when **no revision is served at all**. Windows 11 26H2's product edition (3813) names a build (`Windows 11 Client - Build 26300.9457`), not a release, so the connector yields no revision, and a freshly downloaded `Win11_26H2_English_x64.iso` (build 26300.9457) trails release health (26300.10075) by design. Where the latest Windows release carries no media revision, the build comparison is skipped and a level release is up to date; the build stays on the version line.
+
+  Two consequences, accepted on purpose:
+  - While an edition's SKU names only a build (Windows 11 26H2, edition 3813), a media reissue (a "v2") cannot be detected, and the app says up to date.
+  - A transient connector failure for an edition that does serve revisions (Windows 10) also yields no revision, so a "Newer build shipped" row drops to up to date until the next successful check.
 
   The build gap has not been hidden: it is still on the version line, and the up-to-date tick now carries a tooltip saying which build the media holds, which build is current, and that the difference ships through Windows Update.
 
