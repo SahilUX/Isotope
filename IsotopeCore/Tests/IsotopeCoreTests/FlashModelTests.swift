@@ -79,6 +79,34 @@ final class FlashModelTests: XCTestCase {
         XCTAssertTrue(registered.matches(candidate, sizeBytes: nil, candidateSizeBytes: 64 << 30))
     }
 
+    /// PRD F74: the stick that was *confirmed* is held to a stricter standard than
+    /// the one that is merely tracked.
+    func testAConfirmedSerialMustBeReportedAgain() {
+        let confirmed = HardwareID(vendorID: 1, productID: 2, serialNumber: "AAA")
+        let size: Int64 = 32 << 30
+        XCTAssertTrue(confirmed.confirmsSameDevice(HardwareID(vendorID: 1, productID: 2, serialNumber: "aaa"),
+                                                   sizeBytes: size, candidateSizeBytes: size))
+        XCTAssertFalse(confirmed.confirmsSameDevice(HardwareID(vendorID: 1, productID: 2, serialNumber: "BBB"),
+                                                    sizeBytes: size, candidateSizeBytes: size))
+        // The tracking match would accept this one; the confirmation must not.
+        let silent = HardwareID(vendorID: 1, productID: 2)
+        XCTAssertTrue(confirmed.matches(silent, sizeBytes: size, candidateSizeBytes: size))
+        XCTAssertFalse(confirmed.confirmsSameDevice(silent, sizeBytes: size, candidateSizeBytes: size))
+        XCTAssertFalse(confirmed.confirmsSameDevice(silent))
+        XCTAssertFalse(confirmed.confirmsSameDevice(HardwareID(vendorID: 9, productID: 2, serialNumber: "AAA")))
+    }
+
+    func testAConfirmedIdentityWithoutASerialKeepsTheWeakMatch() {
+        let confirmed = HardwareID(vendorID: 1, productID: 2)
+        let size: Int64 = 32 << 30
+        XCTAssertTrue(confirmed.confirmsSameDevice(HardwareID(vendorID: 1, productID: 2),
+                                                   sizeBytes: size, candidateSizeBytes: size))
+        XCTAssertFalse(confirmed.confirmsSameDevice(HardwareID(vendorID: 1, productID: 2),
+                                                    sizeBytes: size, candidateSizeBytes: 64 << 30))
+        XCTAssertTrue(confirmed.confirmsSameDevice(HardwareID(vendorID: 1, productID: 2, serialNumber: "NEW"),
+                                                   sizeBytes: size, candidateSizeBytes: size))
+    }
+
     func testBlankSerialIsTreatedAsAbsent() {
         let id = HardwareID(vendorID: 1, productID: 2, serialNumber: "   ")
         XCTAssertNil(id.serialNumber)

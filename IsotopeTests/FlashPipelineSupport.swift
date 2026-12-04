@@ -14,6 +14,9 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
 
     private let lock = NSLock()
     private var _description: FlashDeviceDescription?
+    /// What `describe` answers on its nth call (1-based), for a stick that is
+    /// swapped at a chosen moment. Overrides the plain description when set.
+    private var _descriptionByCall: (@Sendable (Int) -> FlashDeviceDescription?)?
     private var _openBehaviour: OpenBehaviour = .succeed
     /// Fails the write once this many bytes have landed (device pulled out).
     private var _vanishAfterBytes: Int64?
@@ -26,6 +29,7 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
     private(set) var writeOpenCount = 0
     private(set) var readOpenCount = 0
     private(set) var ejectCount = 0
+    private(set) var remountCount = 0
     private(set) var describeCount = 0
     private(set) var finished = false
     private(set) var aborted = false
@@ -37,6 +41,9 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
     // MARK: Knobs
 
     func set(description: FlashDeviceDescription?) { lock.withLock { _description = description } }
+    func set(descriptionByCall: @escaping @Sendable (Int) -> FlashDeviceDescription?) {
+        lock.withLock { _descriptionByCall = descriptionByCall }
+    }
     func set(openBehaviour: OpenBehaviour) { lock.withLock { _openBehaviour = openBehaviour } }
     func vanish(afterBytes: Int64) { lock.withLock { _vanishAfterBytes = afterBytes } }
     func corruptReadBack() { lock.withLock { _corruptReadBack = true } }
@@ -47,6 +54,7 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
     func describe(bsdName: String) async -> FlashDeviceDescription? {
         lock.withLock {
             describeCount += 1
+            if let byCall = _descriptionByCall { return byCall(describeCount) }
             return _description
         }
     }
@@ -73,7 +81,12 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
         return Reader(bytes: readBackBytes())
     }
 
-    func remount(bsdName: String) async -> RemountedVolume { lock.withLock { _remounted } }
+    func remount(bsdName: String) async -> RemountedVolume {
+        lock.withLock {
+            remountCount += 1
+            return _remounted
+        }
+    }
 
     func eject(bsdName: String) async throws { lock.withLock { ejectCount += 1 } }
 

@@ -39,8 +39,8 @@ struct FlashConfirmationSheet: View {
                     LabeledContent("Size", value: ByteCountFormatter.string(
                         fromByteCount: plan.deviceSizeBytes, countStyle: .file))
                     LabeledContent("Device node", value: plan.device.blockDevicePath)
-                    if !plan.device.volumeNames.isEmpty {
-                        LabeledContent("Currently holds", value: plan.device.volumeNames.joined(separator: ", "))
+                    if !plan.device.allVolumeLabels.isEmpty {
+                        LabeledContent("Currently holds", value: plan.device.allVolumeLabels.joined(separator: ", "))
                     }
                     Divider()
                     LabeledContent("Image", value: "\(plan.title) \(plan.toVersion)")
@@ -70,6 +70,11 @@ struct FlashConfirmationSheet: View {
 
             if let failure = plan.gateFailure {
                 Label(failure.reason, systemImage: "hand.raised.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let hold = plan.hold {
+                Label(hold.reason, systemImage: "hand.raised.fill")
                     .font(.callout)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
