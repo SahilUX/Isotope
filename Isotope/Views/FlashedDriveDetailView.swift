@@ -137,8 +137,9 @@ struct FlashedDriveDetailView: View {
                         .foregroundStyle(.secondary)
                 }
                 HStack {
-                    if hold != nil {
-                        Label("Contents changed", systemImage: "exclamationmark.triangle.fill")
+                    if let hold {
+                        Label(hold.isVentoyLayout ? "Ventoy drive" : "Contents changed",
+                              systemImage: "exclamationmark.triangle.fill")
                             .font(.caption).foregroundStyle(.orange)
                     } else {
                         statusLabel(staleness)

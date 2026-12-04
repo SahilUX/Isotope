@@ -157,19 +157,44 @@ final class DeviceEnumeratorTests: XCTestCase {
         XCTAssertTrue(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: []).complete)
     }
 
-    /// The whole disk appears before its partitions do. A disk that reports a
-    /// partition scheme but lists none has not shown them yet; a disk with no
-    /// scheme at all is blank.
-    func testABlankDiskIsCompleteButOneWhosePartitionsHaveNotAppearedIsNot() {
-        XCTAssertTrue(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [], wholeDiskContent: nil).complete)
-        XCTAssertTrue(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [], wholeDiskContent: "").complete)
-        for scheme in ["GUID_partition_scheme", "FDisk_partition_scheme", "Apple_partition_scheme"] {
-            XCTAssertFalse(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [], wholeDiskContent: scheme).complete,
-                           scheme)
-            // Once the slices are listed the scheme is no cause for doubt.
-            XCTAssertTrue(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: ventoyShapedSlices(),
-                                                         wholeDiskContent: scheme).complete, scheme)
+    /// Measured on disk images, `IOServiceGetBusyState` of the whole-disk media is
+    /// 1–2 for a few milliseconds while its partitions are probed and published
+    /// and 0 afterwards (mounted or not). An idle disk that lists no partitions
+    /// is blank whatever scheme it reports (an empty GPT reports its scheme with
+    /// no slices and is idle), and that is a complete scan. A busy disk is not.
+    func testASettledEmptyDiskIsBlankAndComplete() {
+        let blank = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [], wholeDiskBusy: false)
+        XCTAssertTrue(blank.complete)
+        XCTAssertTrue(blank.partitions.isEmpty)
+        XCTAssertTrue(blank.labels.isEmpty)
+    }
+
+    func testABusyDiskIsIncompleteWhateverItHasListedSoFar() {
+        XCTAssertFalse(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [], wholeDiskBusy: true).complete)
+        // Only the data slice has appeared; the EFI slice is still being published.
+        let first = Array(ventoyShapedSlices().prefix(1))
+        let partial = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: first, wholeDiskBusy: true)
+        XCTAssertFalse(partial.complete)
+        XCTAssertEqual(partial.labels, ["Ventoy"], "what was read is kept")
+        // Once idle, the same slices are a complete scan (of a non-Ventoy layout by structure).
+        let settled = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: first, wholeDiskBusy: false)
+        XCTAssertTrue(settled.complete)
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: settled.partitions, deviceSizeBytes: 32 << 30))
+    }
+
+    func testASliceMissingAnyFieldKeepsTheScanIncomplete() {
+        for missing in [kDADiskDescriptionMediaSizeKey, kDADiskDescriptionMediaContentKey] {
+            var slices = ventoyShapedSlices()
+            slices[1].description?.removeValue(forKey: missing as String)
+            XCTAssertFalse(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: slices).complete,
+                           "\(missing)")
         }
+    }
+
+    private func whole(_ name: String) -> [String: Any] {
+        [kDADiskDescriptionVolumeNameKey as String: name,
+         kDADiskDescriptionMediaContentKey as String: "Windows_FAT_32",
+         kDADiskDescriptionMediaSizeKey as String: NSNumber(value: Int64(1 << 20))]
     }
 
     func testAScanOnlyCountsTheDisksOwnSlices() {
@@ -177,8 +202,8 @@ final class DeviceEnumeratorTests: XCTestCase {
             (bsdName: "disk40s1", base: 0, description: [kDADiskDescriptionVolumeNameKey as String: "OTHER"]),
             (bsdName: "disk5s1", base: 0, description: nil),
             (bsdName: "disk4", base: 0, description: [kDADiskDescriptionVolumeNameKey as String: "whole"]),
-            (bsdName: "disk4s1s2", base: 0, description: [kDADiskDescriptionVolumeNameKey as String: "nested"]),
-            (bsdName: "disk4s3", base: 4096, description: [kDADiskDescriptionVolumeNameKey as String: "Mine"]),
+            (bsdName: "disk4s1s2", base: 0, description: whole("nested")),
+            (bsdName: "disk4s3", base: 4096, description: whole("Mine")),
         ]
         let scan = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: slices)
         XCTAssertTrue(scan.complete)

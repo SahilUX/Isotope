@@ -22,6 +22,10 @@ final class DriveMonitor {
     /// Newly attached flashed drives whose device has not reported a label yet
     /// (PRD F74), and the timers that stop waiting for one.
     private var awaitingLabels: Set<UUID> = []
+    /// Attached drives whose notice was skipped because the wait ran out while
+    /// the scan was still incomplete. A later complete sweep (a mount, a Rescan)
+    /// resolves them; detaching forgets them.
+    private var unannounced: Set<UUID> = []
     private var labelGraceTasks: [UUID: Task<Void, Never>] = [:]
 
     /// How long a newly attached flashed drive may stay unannounced while its
@@ -83,6 +87,7 @@ final class DriveMonitor {
         for task in labelGraceTasks.values { task.cancel() }
         labelGraceTasks = [:]
         awaitingLabels = []
+        unannounced = []
         devices.stop()
     }
 
@@ -235,6 +240,7 @@ final class DriveMonitor {
         let newlyAttached = attachedNow.subtracting(attachedDriveIDs)
         attachedDriveIDs = attachedNow
         for driveID in awaitingLabels.subtracting(attachedNow) { stopAwaitingLabels(driveID) }
+        unannounced.formIntersection(attachedNow)
 
         // PRD F16, unchanged semantics: check this drive's entries if the cache
         // has gone stale, then announce whatever is stale afterwards.
@@ -255,6 +261,13 @@ final class DriveMonitor {
         }
         for driveID in awaitingLabels.subtracting(newlyAttached) where hasLabels(driveID) {
             stopAwaitingLabels(driveID)
+            announceFlashedDrive(driveID: driveID)
+        }
+        // A drive whose wait ran out on an incomplete scan gets its answer as soon
+        // as a sweep finds the device complete and talking (or not at all, if it
+        // turns out to be a Ventoy drive: `announceUpdates` skips held drives).
+        for driveID in unannounced where hasLabels(driveID) {
+            unannounced.remove(driveID)
             announceFlashedDrive(driveID: driveID)
         }
     }
@@ -298,6 +311,7 @@ final class DriveMonitor {
                     awaitLabels(driveID, extensionsLeft: remaining - 1)
                 } else {
                     stopAwaitingLabels(driveID)
+                    unannounced.insert(driveID)
                 }
                 return
             }

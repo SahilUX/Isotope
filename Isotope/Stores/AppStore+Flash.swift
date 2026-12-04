@@ -59,6 +59,11 @@ enum FlashOfferHold: Equatable, Sendable {
         }
     }
 
+    var isVentoyLayout: Bool {
+        if case .ventoyLayout = self { return true }
+        return false
+    }
+
     /// What the user can do about it.
     var guidance: String {
         switch self {

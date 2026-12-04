@@ -47,11 +47,6 @@ public struct HardwareID: Codable, Hashable, Sendable {
         return "\(ids) · serial \(serialNumber)"
     }
 
-    /// Does `candidate` describe the same physical stick as this registration?
-    ///
-    /// With serials on both sides the answer is exact. Without, vendor+product
-    /// must agree and — when both capacities are known — match, which is the
-    /// documented weak heuristic (DESIGN §9).
     /// Whether `candidate` is the very device `self` was confirmed as (PRD F74),
     /// as opposed to one `matches` would merely accept for tracking. Stricter in
     /// one way: when the confirmed identity carried a serial, the candidate must
@@ -69,6 +64,11 @@ public struct HardwareID: Codable, Hashable, Sendable {
         return matches(candidate, sizeBytes: sizeBytes, candidateSizeBytes: candidateSizeBytes)
     }
 
+    /// Does `candidate` describe the same physical stick as this registration?
+    ///
+    /// With serials on both sides the answer is exact. Without, vendor+product
+    /// must agree and — when both capacities are known — match, which is the
+    /// documented weak heuristic (DESIGN §9).
     public func matches(_ candidate: HardwareID,
                         sizeBytes: Int64? = nil,
                         candidateSizeBytes: Int64? = nil) -> Bool {

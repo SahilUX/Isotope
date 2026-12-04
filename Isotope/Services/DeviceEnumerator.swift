@@ -171,7 +171,7 @@ final class DeviceEnumerator {
         let boot = Self.bootDiskNames(session: session)
         let volumes = Self.mountedVolumesByWholeDisk()
         let sliceNames = Self.sliceBSDNames()
-        return Self.wholeDiskBSDNames().compactMap { bsdName in
+        return Self.wholeDiskMedia().compactMap { (bsdName, busy) in
             guard let disk = DADiskCreateFromBSDName(kCFAllocatorDefault, session, bsdName),
                   let description = DADiskCopyDescription(disk) as? [String: Any] else { return nil }
             var device = Self.makeDevice(bsdName: bsdName,
@@ -186,9 +186,7 @@ final class DeviceEnumerator {
                          description: DADiskCreateFromBSDName(kCFAllocatorDefault, session, slice.bsdName)
                             .flatMap { DADiskCopyDescription($0) as? [String: Any] })
                     }
-                let scan = Self.partitionScan(
-                    wholeDisk: bsdName, slices: slices,
-                    wholeDiskContent: description[kDADiskDescriptionMediaContentKey as String] as? String)
+                let scan = Self.partitionScan(wholeDisk: bsdName, slices: slices, wholeDiskBusy: busy)
                 device.partitionLabels = scan.labels
                 device.partitions = scan.partitions
                 device.partitionsReadable = scan.complete
@@ -302,49 +300,48 @@ final class DeviceEnumerator {
         var complete = true
     }
 
-    /// Builds the scan for one whole disk from its slices' descriptions. A nil
-    /// `slices` means the registry listing failed; a slice with a nil
-    /// description is one the system lists but cannot describe (yet). Either
-    /// makes the scan incomplete, so the engine's check refuses instead of
-    /// falling back to the mounted names alone. A described partition with no
-    /// name is fine. Split out so a test can hand it dictionaries.
+    /// Builds the scan for one whole disk from its slices' descriptions.
     ///
-    /// `wholeDiskContent` is what the whole disk reports about its partition
-    /// scheme. A disk that reports a scheme but lists no partitions has not
-    /// shown its partitions yet (they appear after the whole disk does), which is
-    /// not the same as a blank disk, so that scan is incomplete.
+    /// The scan is complete only when the whole disk has *settled* and every
+    /// partition can be placed and typed:
+    /// - `wholeDiskBusy`: the whole disk's IOMedia reports a busy state while its
+    ///   partitions are still being probed and published (measured on disk
+    ///   images: 1–2 for a few milliseconds after the whole disk appears, 0
+    ///   afterwards, also while a volume on it is mounted), and a disk read in
+    ///   that window may be missing slices, the Ventoy EFI partition among them;
+    /// - a listing that failed (`slices` nil), or a slice without a description,
+    ///   an offset, a size or a content type, cannot be judged.
+    /// A disk that is idle and lists no partitions is blank, whatever partition
+    /// scheme it reports, and that is a complete scan: it cannot be Ventoy. A
+    /// described partition with no name is fine. Split out so a test can hand it
+    /// dictionaries.
     nonisolated static func partitionScan(wholeDisk: String,
                                           slices: [(bsdName: String, base: Int64?, description: [String: Any]?)]?,
-                                          wholeDiskContent: String? = nil)
+                                          wholeDiskBusy: Bool = false)
         -> PartitionScan {
         guard let slices else { return PartitionScan(complete: false) }
         var scan = PartitionScan()
+        if wholeDiskBusy { scan.complete = false }
         for slice in slices {
             guard wholeDiskName(forDeviceNode: slice.bsdName) == wholeDisk, slice.bsdName != wholeDisk
             else { continue }
-            // No description, or no offset: the partition cannot be placed, so the
-            // layout cannot be judged, and the write-time check must not guess.
-            guard let description = slice.description, slice.base != nil else {
+            guard let description = slice.description, slice.base != nil,
+                  let size = (description[kDADiskDescriptionMediaSizeKey as String] as? NSNumber)?.int64Value,
+                  let contentType = description[kDADiskDescriptionMediaContentKey as String] as? String else {
                 scan.complete = false
+                // What was read is kept: a name is still evidence.
+                if let description = slice.description, let label = partitionLabel(from: description),
+                   !scan.labels.contains(label) { scan.labels.append(label) }
                 continue
             }
             let label = partitionLabel(from: description)
             if let label, !scan.labels.contains(label) { scan.labels.append(label) }
             if let index = sliceIndex(of: slice.bsdName) {
-                let size = (description[kDADiskDescriptionMediaSizeKey as String] as? NSNumber)?.int64Value ?? 0
-                scan.partitions.append(PartitionInfo(
-                    index: index, sizeBytes: size,
-                    contentType: description[kDADiskDescriptionMediaContentKey as String] as? String,
-                    volumeName: label, startBytes: slice.base))
+                scan.partitions.append(PartitionInfo(index: index, sizeBytes: size, contentType: contentType,
+                                                     volumeName: label, startBytes: slice.base))
             }
         }
         scan.partitions.sort { $0.index < $1.index }
-        let hasScheme = wholeDiskContent?.lowercased().contains("partition_scheme") == true
-            || wholeDiskContent?.lowercased().contains("partition_map") == true
-        if hasScheme, !slices.contains(where: { wholeDiskName(forDeviceNode: $0.bsdName) == wholeDisk
-                                                 && $0.bsdName != wholeDisk }) {
-            scan.complete = false
-        }
         return scan
     }
 
@@ -453,22 +450,27 @@ final class DeviceEnumerator {
     }
 
     /// Whole-disk BSD names from the IOKit media registry ("disk0", "disk4", …).
-    nonisolated private static func wholeDiskBSDNames() -> [String] {
+    nonisolated private static func wholeDiskMedia() -> [(bsdName: String, busy: Bool)] {
         guard let matching = IOServiceMatching(kIOMediaClass) as NSMutableDictionary? else { return [] }
         matching[kIOMediaWholeKey] = true
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS
         else { return [] }
         defer { IOObjectRelease(iterator) }
-        var names: [String] = []
+        var media: [(bsdName: String, busy: Bool)] = []
         while case let service = IOIteratorNext(iterator), service != 0 {
             defer { IOObjectRelease(service) }
             guard let name = IORegistryEntryCreateCFProperty(service, kIOBSDNameKey as CFString,
                                                              kCFAllocatorDefault, 0)?
                 .takeRetainedValue() as? String else { continue }
-            names.append(name)
+            // PRD F74: still busy (its partitions are being probed or published)
+            // means the partition list may be incomplete. If the state cannot be
+            // read, assume the worse.
+            var busyCount: UInt32 = 0
+            let busy = IOServiceGetBusyState(service, &busyCount) != KERN_SUCCESS || busyCount > 0
+            media.append((name, busy))
         }
-        return names
+        return media
     }
 
     /// USB vendor/product/serial for the media's parent device (PRD F27).

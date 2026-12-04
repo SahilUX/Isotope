@@ -294,6 +294,48 @@ final class FlashedAnnouncementTests: XCTestCase {
         XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
     }
 
+    /// Giving up on the timer must not give up on the notice: a later sweep that
+    /// finds the device complete and matching announces it, once.
+    func testANoticeSkippedWhenTheWaitRanOutIsResolvedByALaterCompleteSweep() async throws {
+        let (store, drive, recorder) = try await makeStore()
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 0.02
+        monitor.labelGraceExtensions = 1
+        monitor.deviceSource = { [self.device(labels: [], readable: false)] }
+
+        monitor.applyDevices([device(labels: [], readable: false)])
+        let gaveUp = await waitUntil { !monitor.isAwaitingLabels(drive.id) }
+        XCTAssertTrue(gaveUp)
+        try await settle()
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+
+        // The drive was never unplugged. A mount brings a complete, matching scan.
+        monitor.applyDevices([device(labels: ["3.3.3-37-amd64"], partitions: ["3.3.3-37-amd64"],
+                                     layout: [], readable: true)])
+        let posted = await waitUntil { recorder.driveNotices.count == 1 }
+        XCTAssertTrue(posted)
+        // And only once: the next sweep has nothing left to resolve.
+        monitor.applyDevices([device(labels: ["3.3.3-37-amd64"])])
+        try await settle()
+        XCTAssertEqual(recorder.driveNotices.count, 1)
+    }
+
+    func testANoticeSkippedOnAnIncompleteScanIsForgottenWhenTheDriveIsUnplugged() async throws {
+        let (store, drive, recorder) = try await makeStore()
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 0.02
+        monitor.labelGraceExtensions = 0
+        monitor.deviceSource = { [self.device(labels: [], readable: false)] }
+
+        monitor.applyDevices([device(labels: [], readable: false)])
+        let gaveUp = await waitUntil { !monitor.isAwaitingLabels(drive.id) }
+        XCTAssertTrue(gaveUp)
+        monitor.applyDevices([])                                   // unplugged
+        monitor.applyDevices([device(labels: ["Ventoy"])])         // plugged back in as Ventoy
+        try await settle()
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+    }
+
     // MARK: - A sweep during Isotope's own write adds nothing to history (PRD F74)
 
     private func beginFlash(_ store: AppStore, drive: ManagedDrive) -> UUID {

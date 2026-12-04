@@ -307,8 +307,13 @@ actor FlashEngine {
         let handle: FlashDeviceWriting
         do {
             handle = try await io.openForWriting(bsdName: request.bsdName)
-        } catch let error as AuthopenError {
-            throw FlashError.authorization(error)
+        } catch {
+            // The device was unmounted for the write and nothing was written (the
+            // prompt was cancelled, or the open failed): put it back as it was
+            // found, best effort.
+            _ = await io.remount(bsdName: request.bsdName)
+            if let authorization = error as? AuthopenError { throw FlashError.authorization(authorization) }
+            throw error
         }
         // The authorisation prompt can sit open for as long as the user likes, and
         // the descriptor it hands back is for whatever is at that node *now*: look

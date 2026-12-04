@@ -381,6 +381,21 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertEqual(io.unmountCount, 0)
     }
 
+    /// The prompt was cancelled: nothing was written, and the stick that was
+    /// unmounted for the write is put back as it was found.
+    func testACancelledPromptRemountsTheStick() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: stick(confirmedStick))
+        io.set(openBehaviour: .authorizationCancelled)
+        await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
+
+        XCTAssertEqual(io.unmountCount, 1)
+        XCTAssertEqual(io.writeOpenCount, 1)
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertEqual(io.remountCount, 1)
+        XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
+    }
+
     /// The confirmed stick reported a serial; one that reports none is not it, even
     /// though the tracking match would take it for the same model and capacity.
     private let silentStick = HardwareID(vendorID: 0x0781, productID: 0x5583)

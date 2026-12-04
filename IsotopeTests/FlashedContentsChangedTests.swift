@@ -697,7 +697,9 @@ final class FlashedContentsChangedTests: XCTestCase {
         attach(device(labels: ventoyLabels), to: drive, in: store)
         XCTAssertNotNil(store.flashOfferHold(for: drive))
 
-        // Erased to nothing (`diskutil eraseDisk free`): scanned, complete, no partitions.
+        // Erased to nothing (a partition scheme with no partitions, as after
+        // `diskutil eraseDisk free`, which still reports its scheme): the whole
+        // device was read, it was idle, and it lists no partitions.
         attach(device(labels: [], layout: [], scanned: true), to: drive, in: store)
         XCTAssertNil(store.driveIssues[drive.id])
         XCTAssertNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
