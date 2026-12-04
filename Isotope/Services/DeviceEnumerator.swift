@@ -44,6 +44,10 @@ struct FlashDevice: Identifiable, Hashable, Sendable {
     /// list itself could not be read: a Ventoy layout cannot then be ruled out,
     /// and the engine's write-time check refuses rather than guess.
     var partitionsReadable: Bool = true
+    /// True when the partition scan actually ran for this device. A scan that
+    /// ran, read everything and found no partitions at all is evidence (a blank
+    /// device); a device that was never scanned says nothing.
+    var partitionsScanned: Bool = false
 
     var id: String { bsdName }
 
@@ -182,10 +186,13 @@ final class DeviceEnumerator {
                          description: DADiskCreateFromBSDName(kCFAllocatorDefault, session, slice.bsdName)
                             .flatMap { DADiskCopyDescription($0) as? [String: Any] })
                     }
-                let scan = Self.partitionScan(wholeDisk: bsdName, slices: slices)
+                let scan = Self.partitionScan(
+                    wholeDisk: bsdName, slices: slices,
+                    wholeDiskContent: description[kDADiskDescriptionMediaContentKey as String] as? String)
                 device.partitionLabels = scan.labels
                 device.partitions = scan.partitions
                 device.partitionsReadable = scan.complete
+                device.partitionsScanned = true
             }
             return device
         }
@@ -301,8 +308,14 @@ final class DeviceEnumerator {
     /// makes the scan incomplete, so the engine's check refuses instead of
     /// falling back to the mounted names alone. A described partition with no
     /// name is fine. Split out so a test can hand it dictionaries.
+    ///
+    /// `wholeDiskContent` is what the whole disk reports about its partition
+    /// scheme. A disk that reports a scheme but lists no partitions has not
+    /// shown its partitions yet (they appear after the whole disk does), which is
+    /// not the same as a blank disk, so that scan is incomplete.
     nonisolated static func partitionScan(wholeDisk: String,
-                                          slices: [(bsdName: String, base: Int64?, description: [String: Any]?)]?)
+                                          slices: [(bsdName: String, base: Int64?, description: [String: Any]?)]?,
+                                          wholeDiskContent: String? = nil)
         -> PartitionScan {
         guard let slices else { return PartitionScan(complete: false) }
         var scan = PartitionScan()
@@ -326,6 +339,12 @@ final class DeviceEnumerator {
             }
         }
         scan.partitions.sort { $0.index < $1.index }
+        let hasScheme = wholeDiskContent?.lowercased().contains("partition_scheme") == true
+            || wholeDiskContent?.lowercased().contains("partition_map") == true
+        if hasScheme, !slices.contains(where: { wholeDiskName(forDeviceNode: $0.bsdName) == wholeDisk
+                                                 && $0.bsdName != wholeDisk }) {
+            scan.complete = false
+        }
         return scan
     }
 

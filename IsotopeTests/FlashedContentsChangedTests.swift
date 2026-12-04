@@ -45,7 +45,7 @@ final class FlashedContentsChangedTests: XCTestCase {
     }
 
     private func device(labels: [String], partitions: [String] = [], layout: [PartitionInfo] = [],
-                        readable: Bool = true,
+                        readable: Bool = true, scanned: Bool = false,
                         bsdName: String = "disk4", serial: String? = "SERIAL-1") -> FlashDevice {
         var stick = FlashDevice(bsdName: bsdName, displayName: "SanDisk Cruzer Blade", sizeBytes: 32 << 30,
                     isWholeDisk: true, isExternal: true, isRemovableOrEjectable: true, isUSB: true,
@@ -55,6 +55,7 @@ final class FlashedContentsChangedTests: XCTestCase {
         stick.partitionLabels = partitions
         stick.partitions = layout
         stick.partitionsReadable = readable
+        stick.partitionsScanned = scanned
         return stick
     }
 
@@ -75,7 +76,8 @@ final class FlashedContentsChangedTests: XCTestCase {
                                        partitionLabels: stick.partitionLabels,
                                        partitions: stick.partitions,
                                        deviceSizeBytes: stick.sizeBytes,
-                                       scanComplete: stick.partitionsReadable)
+                                       scanComplete: stick.partitionsReadable,
+                                       scanned: stick.partitionsScanned)
     }
 
     private func offersFlash(_ drive: ManagedDrive, in store: AppStore) -> Bool {
@@ -684,6 +686,91 @@ final class FlashedContentsChangedTests: XCTestCase {
 
         // The confirmed stick back at a different BSD name is not the one confirmed either.
         store.attachedDevices = [device(labels: ["3.3.3-37-amd64"], bsdName: "disk9")]
+        XCTAssertNotNil(store.startFlash(plan, verify: false))
+    }
+
+    // MARK: - A blank device is evidence once the whole device was read (PRD F74)
+
+    func testACompleteScanOfABlankDeviceLiftsTheRetainedHold() async throws {
+        let store = await makeStore()
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+        XCTAssertNotNil(store.flashOfferHold(for: drive))
+
+        // Erased to nothing (`diskutil eraseDisk free`): scanned, complete, no partitions.
+        attach(device(labels: [], layout: [], scanned: true), to: drive, in: store)
+        XCTAssertNil(store.driveIssues[drive.id])
+        XCTAssertNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
+
+        // A device that was never scanned, or whose scan was partial, proves nothing.
+        attach(device(labels: ventoyLabels), to: drive, in: store)
+        attach(device(labels: [], layout: [], readable: false, scanned: true), to: drive, in: store)
+        XCTAssertNotNil(store.flashOfferHold(for: drive))
+        attach(device(labels: [], layout: [], scanned: false), to: drive, in: store)
+        XCTAssertNotNil(store.flashOfferHold(for: drive))
+    }
+
+    // MARK: - Local-file flashes carry the same identity check (PRD F74)
+
+    private func localFile() throws -> LocalFile {
+        try LocalFile(url: TestFiles.write(root.appendingPathComponent("local.iso"), size: 4096))
+    }
+
+    private func enableEngine(_ store: AppStore) {
+        store.flashEngine = FlashEngine(
+            store: store,
+            downloads: FakeISOProvider(behaviour: .failure(DownloadError.httpStatus(500, host: "example.test"))),
+            io: FakeFlashDeviceIO(description: nil), hashing: store.hashing)
+    }
+
+    func testALocalFlashRefusedAtStartSaysWhy() async throws {
+        let store = await makeStore()
+        enableEngine(store)
+        // Two sticks of the same model that report no serial: the weak identity
+        // cannot tell them apart, so the registration resolves to the first.
+        let first = device(labels: ["UNTITLED"], bsdName: "disk4", serial: nil)
+        let second = device(labels: ["UNTITLED"], bsdName: "disk9", serial: nil)
+        store.attachedDevices = [first, second]
+        _ = try store.registerFlashedDrive(device: first, entryID: "clonezilla-live", channelID: "default")
+
+        let plan = try store.localFlashPlan(try localFile(), device: second)
+        XCTAssertThrowsError(try store.startLocalFlash(plan, verify: false)) { error in
+            guard case LocalFileError.refused(let reason)? = error as? LocalFileError else {
+                return XCTFail("expected a refusal with a reason, got \(error)")
+            }
+            XCTAssertTrue(reason.contains("not the device you confirmed"), reason)
+            XCTAssertEqual(error.localizedDescription, reason, "the sheet shows the reason")
+        }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(store.operations.isEmpty)
+    }
+
+    func testALocalFlashThatCannotBeConfirmedLeavesNoRegistrationBehind() async throws {
+        let store = await makeStore()
+        enableEngine(store)
+        let first = device(labels: ["UNTITLED"], bsdName: "disk4", serial: nil)
+        let second = device(labels: ["UNTITLED"], bsdName: "disk9", serial: nil)
+        store.attachedDevices = [first, second]
+        let plan = try store.localFlashPlan(try localFile(), device: second)
+        XCTAssertTrue(store.drives.isEmpty)
+
+        XCTAssertThrowsError(try store.startLocalFlash(plan, verify: false)) { error in
+            guard case LocalFileError.refused? = error as? LocalFileError else {
+                return XCTFail("expected a refusal, got \(error)")
+            }
+        }
+        XCTAssertTrue(store.drives.isEmpty, "nothing is registered by a flash that did not start")
+    }
+
+    func testAStartWhoseConfirmedSerialHasGoneIsRefused() async throws {
+        let store = await makeStore()
+        enableEngine(store)
+        let drive = try registeredClonezilla(in: store)
+        attach(device(labels: ["3.3.3-37-amd64"]), to: drive, in: store)
+        let plan = try XCTUnwrap(store.flashPlan(driveID: drive.id))
+
+        // Same model, same size, same address, but the serial is no longer reported.
+        store.attachedDevices = [device(labels: ["3.3.3-37-amd64"], serial: nil)]
         XCTAssertNotNil(store.startFlash(plan, verify: false))
     }
 }

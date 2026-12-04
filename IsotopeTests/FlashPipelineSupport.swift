@@ -29,6 +29,7 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
     private(set) var writeOpenCount = 0
     private(set) var readOpenCount = 0
     private(set) var ejectCount = 0
+    private(set) var remountCount = 0
     private(set) var describeCount = 0
     private(set) var finished = false
     private(set) var aborted = false
@@ -80,7 +81,12 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
         return Reader(bytes: readBackBytes())
     }
 
-    func remount(bsdName: String) async -> RemountedVolume { lock.withLock { _remounted } }
+    func remount(bsdName: String) async -> RemountedVolume {
+        lock.withLock {
+            remountCount += 1
+            return _remounted
+        }
+    }
 
     func eject(bsdName: String) async throws { lock.withLock { ejectCount += 1 } }
 

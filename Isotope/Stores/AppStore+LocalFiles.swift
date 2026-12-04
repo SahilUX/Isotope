@@ -74,12 +74,24 @@ extension AppStore {
             throw LocalFileError.sourceOnDestination
         }
         var confirmed = plan
+        var registeredHere: ManagedDrive?
         if let drive = drive(id: plan.driveID) {
             guard !hasOperationsInFlight(drive) else { throw LocalFileError.busy }
+            if let reason = flashStartRefusal(plan) { throw LocalFileError.refused(reason) }
         } else {
+            // Ask the identity question before registering anything, so a refusal
+            // leaves no registration behind.
+            guard let hardwareID = device.hardwareID else { throw LocalFileError.unavailableDrive }
+            let probe = flashedDriveRecord(device: device, hardwareID: hardwareID,
+                                           entryID: plan.entryID, channelID: plan.channelID)
+            if let reason = flashIdentityRefusal(plan, for: probe) { throw LocalFileError.refused(reason) }
             let drive = try registerFlashedDrive(device: device, entryID: plan.entryID, channelID: plan.channelID)
+            registeredHere = drive
             confirmed.driveID = drive.id
         }
-        startFlash(confirmed, verify: verify)
+        if let reason = startFlash(confirmed, verify: verify) {
+            if let registeredHere { unregisterDrive(id: registeredHere.id) }
+            throw LocalFileError.refused(reason)
+        }
     }
 }

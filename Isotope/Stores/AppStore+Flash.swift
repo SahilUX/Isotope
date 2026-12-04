@@ -171,12 +171,20 @@ extension AppStore {
                                   partitions: [PartitionInfo] = [],
                                   deviceSizeBytes: Int64 = 0,
                                   scanComplete: Bool = true,
+                                  scanned: Bool = false,
                                   probedVersion: VersionToken? = nil,
                                   now: Date = Date()) -> FlashedContentsOutcome {
         guard let drive = self.drive(id: driveID), drive.isFlashed,
               let assignment = drive.singleAssignment,
               let entry = entry(id: assignment.entryID)
         else { return .noEvidence }
+
+        // While Isotope itself is writing, verifying or finishing a flash, the
+        // device is mid-change: the mount its own `remount` provokes would look
+        // like a stick re-imaged elsewhere and write a history line that says
+        // Isotope did not write it, moments before the real one. The download
+        // phase is not skipped: the engine's second gate check relies on it.
+        if flashContentsAreBeingWritten(driveID: driveID) { return .noEvidence }
 
         // PRD F74: a Ventoy layout is positive evidence on its own, whatever
         // the entry's label pattern says (or whether it has one), and nothing a
@@ -202,10 +210,11 @@ extension AppStore {
         }
         // A Ventoy warning is retained until *positive* evidence rules Ventoy out:
         // a scan that read every partition (`scanComplete`) and found something
-        // else, named or not. A sweep that sees nothing, or only part of the
-        // device, leaves it standing; so does an empty device, which proves nothing.
+        // else, named or not, or a scan that read the whole device and found it
+        // blank (`scanned` with no partitions). A sweep that sees nothing, only
+        // part of the device, or a device that was never scanned leaves it standing.
         if driveIssues[driveID]?.isVentoyLayout == true {
-            if scanComplete, !everyLabel.isEmpty || !partitions.isEmpty {
+            if scanComplete, !everyLabel.isEmpty || !partitions.isEmpty || scanned {
                 setIssue(nil, for: driveID)
             } else {
                 // Still standing: this sweep cannot say, and nothing else it saw
@@ -269,6 +278,19 @@ extension AppStore {
         return VolumeContentProbe.version(probes: probes, volumes: device.volumeMountPoints)
     }
 
+    /// PRD F74: whether Isotope itself is in the middle of replacing the
+    /// device's contents (writing, reading back, or finishing), as opposed to
+    /// downloading the image or waiting for the confirmation to be used.
+    func flashContentsAreBeingWritten(driveID: UUID) -> Bool {
+        operations.contains { operation in
+            guard operation.driveID == driveID else { return false }
+            switch operation.phase {
+            case .flashing, .verifyingDevice, .finishing: return true
+            default: return false
+            }
+        }
+    }
+
     /// Re-runs the attach-time check against the device as it is attached right
     /// now, for when the record changed rather than the stick.
     func recheckFlashedContents(driveID: UUID) {
@@ -278,6 +300,7 @@ extension AppStore {
                                  partitions: device.partitions,
                                  deviceSizeBytes: device.sizeBytes,
                                  scanComplete: device.partitionsReadable,
+                                 scanned: device.partitionsScanned,
                                  probedVersion: probedVersion(for: drive, device: device))
     }
 
@@ -329,6 +352,16 @@ extension AppStore {
         }) {
             throw FlashRegistrationError.alreadyRegistered(existing.displayName)
         }
+        let drive = flashedDriveRecord(device: device, hardwareID: hardwareID, entryID: entryID,
+                                       channelID: channelID, detected: detected)
+        addDrive(drive)
+        return drive
+    }
+
+    /// The record registration would store for `device`, without storing it, so
+    /// a caller can ask the identity questions before anything is registered.
+    func flashedDriveRecord(device: FlashDevice, hardwareID: HardwareID, entryID: String,
+                            channelID: String, detected: VolumeLabelMatch? = nil) -> ManagedDrive {
         // PRD F40: when the stick's label already identifies this image, record
         // it as installed rather than starting the drive at "never flashed".
         // `placedByApp: false` — Isotope did not write it, it only recognised it.
@@ -336,18 +369,16 @@ extension AppStore {
             guard match.entryID == entryID else { return nil }
             return InstalledISO(fileName: match.label, version: match.version, placedByApp: false)
         }
-        let drive = ManagedDrive(volumeUUID: device.volumeUUIDs.first ?? "",
-                                 displayName: device.displayName,
-                                 bookmark: Data(),           // PRD F28: no folder, no bookmark
-                                 assignments: [Assignment(entryID: entryID, channelID: channelID,
-                                                          installed: installed)],
-                                 lastSeenAt: Date(),
-                                 capacityBytes: device.sizeBytes,
-                                 kind: .flashed,
-                                 hardwareID: hardwareID,
-                                 lastBSDName: device.bsdName)
-        addDrive(drive)
-        return drive
+        return ManagedDrive(volumeUUID: device.volumeUUIDs.first ?? "",
+                            displayName: device.displayName,
+                            bookmark: Data(),           // PRD F28: no folder, no bookmark
+                            assignments: [Assignment(entryID: entryID, channelID: channelID,
+                                                     installed: installed)],
+                            lastSeenAt: Date(),
+                            capacityBytes: device.sizeBytes,
+                            kind: .flashed,
+                            hardwareID: hardwareID,
+                            lastBSDName: device.bsdName)
     }
 
     /// PRD F26: a flashed drive holds one image, so changing it replaces the
@@ -424,9 +455,29 @@ extension AppStore {
     /// there is no engine to queue it on).
     @discardableResult
     func startFlash(_ plan: FlashPlan, verify: Bool) -> String? {
+        if let reason = flashStartRefusal(plan) { return reason }
+        guard let engine = flashEngine else { return nil }
+        // Without a USB identity there is nothing to hold the stick to.
+        guard let hardwareID = plan.device.hardwareID else {
+            return "“\(plan.device.displayName)” does not report a USB identity, so Isotope cannot tell it from another device at the same address. Nothing was written."
+        }
+        let request = FlashRequest(driveID: plan.driveID, driveName: plan.driveName,
+                                   assignmentID: plan.assignmentID, entryID: plan.entryID,
+                                   channelID: plan.channelID, title: plan.title,
+                                   release: plan.release, bsdName: plan.device.bsdName,
+                                   deviceName: plan.device.displayName,
+                                   verifyAfterWrite: verify, localFile: plan.localFile,
+                                   expectedHardwareID: hardwareID,
+                                   expectedSizeBytes: plan.device.sizeBytes)
+        Task { await engine.enqueue(request) }
+        return nil
+    }
+
+    /// Why a confirmed plan may no longer start, from the plan and the store's
+    /// current state; nil when it may. Has no side effects.
+    func flashStartRefusal(_ plan: FlashPlan) -> String? {
         if let failure = plan.gateFailure { return failure.reason }
         if let hold = plan.hold { return hold.reason }
-        guard let engine = flashEngine else { return nil }
         // PRD F74: the plan is a display object that may be minutes old, and the
         // stick may have been swapped or re-labelled since it was built. A
         // local-file flash is the user naming both the file and the device, so
@@ -438,20 +489,18 @@ extension AppStore {
         // confirmation would otherwise erase the other stick (the engine checks
         // again with a fresh enumeration, and a third time after the prompt).
         if let drive = drive(id: plan.driveID) {
-            guard let current = attachedDevice(for: drive), current.bsdName == plan.device.bsdName,
-                  current.hardwareID == plan.device.hardwareID else {
-                return "“\(plan.device.displayName)” is not the device you confirmed any more. Nothing was written. Check the device and confirm again."
-            }
+            return flashIdentityRefusal(plan, for: drive)
         }
-        let request = FlashRequest(driveID: plan.driveID, driveName: plan.driveName,
-                                   assignmentID: plan.assignmentID, entryID: plan.entryID,
-                                   channelID: plan.channelID, title: plan.title,
-                                   release: plan.release, bsdName: plan.device.bsdName,
-                                   deviceName: plan.device.displayName,
-                                   verifyAfterWrite: verify, localFile: plan.localFile,
-                                   expectedHardwareID: plan.device.hardwareID,
-                                   expectedSizeBytes: plan.device.sizeBytes)
-        Task { await engine.enqueue(request) }
+        return nil
+    }
+
+    /// Whether `drive`, as the store sees it attached right now, is the device
+    /// at the plan's BSD name with the plan's identity.
+    func flashIdentityRefusal(_ plan: FlashPlan, for drive: ManagedDrive) -> String? {
+        guard let current = attachedDevice(for: drive), current.bsdName == plan.device.bsdName,
+              current.hardwareID == plan.device.hardwareID else {
+            return "“\(plan.device.displayName)” is not the device you confirmed any more. Nothing was written. Check the device and confirm again."
+        }
         return nil
     }
 

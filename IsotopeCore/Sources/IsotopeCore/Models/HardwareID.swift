@@ -52,6 +52,23 @@ public struct HardwareID: Codable, Hashable, Sendable {
     /// With serials on both sides the answer is exact. Without, vendor+product
     /// must agree and — when both capacities are known — match, which is the
     /// documented weak heuristic (DESIGN §9).
+    /// Whether `candidate` is the very device `self` was confirmed as (PRD F74),
+    /// as opposed to one `matches` would merely accept for tracking. Stricter in
+    /// one way: when the confirmed identity carried a serial, the candidate must
+    /// report the same serial. A stick that reports none is not the stick that
+    /// did, however alike the model and capacity. Only a confirmed identity
+    /// without a serial falls back to the weak model-and-capacity match.
+    public func confirmsSameDevice(_ candidate: HardwareID,
+                                   sizeBytes: Int64? = nil,
+                                   candidateSizeBytes: Int64? = nil) -> Bool {
+        guard vendorID == candidate.vendorID, productID == candidate.productID else { return false }
+        if let mine = serialNumber {
+            guard let theirs = candidate.serialNumber else { return false }
+            return mine.caseInsensitiveCompare(theirs) == .orderedSame
+        }
+        return matches(candidate, sizeBytes: sizeBytes, candidateSizeBytes: candidateSizeBytes)
+    }
+
     public func matches(_ candidate: HardwareID,
                         sizeBytes: Int64? = nil,
                         candidateSizeBytes: Int64? = nil) -> Bool {

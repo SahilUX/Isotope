@@ -248,4 +248,97 @@ final class FlashedAnnouncementTests: XCTestCase {
         XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
         XCTAssertNotNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
     }
+
+    // MARK: - The grace timer does not announce on an incomplete scan
+
+    func testAnIncompleteScanAtExpiryIsNotAnnouncedAndTheWaitContinues() async throws {
+        let (store, drive, recorder) = try await makeStore()
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 0.03
+        var reads = 0
+        monitor.deviceSource = {
+            reads += 1
+            // Two expiries see a half-read device; the third sees the whole of it.
+            return reads <= 2 ? [self.device(labels: [], readable: false)]
+                              : [self.device(labels: ["Ventoy"], partitions: ["Ventoy"])]
+        }
+
+        monitor.applyDevices([device(labels: [], readable: false)])
+        let finished = await waitUntil { !monitor.isAwaitingLabels(drive.id) }
+        XCTAssertTrue(finished)
+        XCTAssertGreaterThanOrEqual(reads, 3, "it kept waiting while the scan was incomplete")
+        try await settle()
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertNotNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
+    }
+
+    func testAScanThatNeverCompletesIsGivenUpOnWithoutAnnouncing() async throws {
+        let (store, drive, recorder) = try await makeStore()
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 0.02
+        monitor.labelGraceExtensions = 2
+        var reads = 0
+        monitor.deviceSource = {
+            reads += 1
+            return [self.device(labels: [], readable: false)]
+        }
+
+        monitor.applyDevices([device(labels: [], readable: false)])
+        let finished = await waitUntil { !monitor.isAwaitingLabels(drive.id) }
+        XCTAssertTrue(finished)
+        XCTAssertEqual(reads, 3, "the first period and two extensions, then it stops")
+        try await settle()
+        XCTAssertEqual(reads, 3, "and nothing keeps polling")
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+    }
+
+    // MARK: - A sweep during Isotope's own write adds nothing to history (PRD F74)
+
+    private func beginFlash(_ store: AppStore, drive: ManagedDrive) -> UUID {
+        let request = FlashRequest(
+            driveID: drive.id, driveName: drive.displayName, assignmentID: drive.assignments[0].id,
+            entryID: "clonezilla-live", channelID: "default", title: "Clonezilla Live",
+            release: Release(version: VersionToken.parse("3.3.5-3")!,
+                             isoURL: URL(string: "https://example.invalid/c.iso")!,
+                             fileName: "c.iso", sizeBytes: 1 << 30),
+            bsdName: "disk4", deviceName: "SanDisk Cruzer Blade", verifyAfterWrite: false,
+            expectedHardwareID: drive.hardwareID!, expectedSizeBytes: 32 << 30)
+        store.beginFlashOperation(for: request)
+        return request.id
+    }
+
+    func testAMountSweepWhileTheFlashIsWritingWritesNoFalseHistoryLine() async throws {
+        let (store, drive, _) = try await makeStore()
+        var recorded = try XCTUnwrap(store.drive(id: drive.id))
+        recorded.assignments[0].installed = InstalledISO(fileName: "3.3.3-37-amd64",
+                                                         version: VersionToken.parse("3.3.3-37"), placedByApp: true)
+        store.updateDrive(recorded)
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 30
+        let operation = beginFlash(store, drive: recorded)
+
+        // Control: while the image is still downloading, the sweep works as before
+        // (the engine's second gate check needs it to).
+        store.updateOperationPhase(id: operation, phase: .downloading, totalBytes: nil)
+        monitor.applyDevices([device(labels: ["3.3.4-1-amd64"])])
+        XCTAssertEqual(store.history.count, 1)
+        XCTAssertEqual(store.drive(id: drive.id)?.assignments[0].installed?.version, VersionToken.parse("3.3.4-1"))
+
+        // Once the write begins, the new image's own mount is not "re-imaged elsewhere".
+        var reset = try XCTUnwrap(store.drive(id: drive.id))
+        reset.assignments[0].installed = InstalledISO(fileName: "x", version: VersionToken.parse("3.3.3-37"),
+                                                      placedByApp: true)
+        store.updateDrive(reset)
+        let before = store.history.count
+        for phase in [UpdateOperationState.Phase.flashing, .verifyingDevice, .finishing] {
+            store.updateOperationPhase(id: operation, phase: phase, totalBytes: 1 << 30)
+            monitor.applyDevices([device(labels: ["3.3.5-3-amd64"])])
+            XCTAssertEqual(store.history.count, before, "\(phase)")
+            let installed = try XCTUnwrap(store.drive(id: drive.id)?.assignments[0].installed)
+            XCTAssertEqual(installed.version, VersionToken.parse("3.3.3-37"), "\(phase)")
+            XCTAssertTrue(installed.placedByApp, "\(phase)")
+        }
+    }
 }

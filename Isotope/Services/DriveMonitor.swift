@@ -28,6 +28,10 @@ final class DriveMonitor {
     /// device reports no label at all (a freshly flashed Linux image often
     /// mounts nothing).
     var labelGracePeriod: TimeInterval = 5
+    /// How many more grace periods a drive whose scan is still incomplete at
+    /// expiry is given, so a device that never completes it cannot keep a
+    /// timer alive for ever.
+    var labelGraceExtensions = 3
 
     /// DESIGN §4.3: on mount, only re-check a drive's entries if the cached
     /// releases are older than this.
@@ -271,10 +275,11 @@ final class DriveMonitor {
     /// Whether `driveID` is still waiting for its device to say what it holds.
     func isAwaitingLabels(_ driveID: UUID) -> Bool { awaitingLabels.contains(driveID) }
 
-    private func awaitLabels(_ driveID: UUID) {
+    private func awaitLabels(_ driveID: UUID, extensionsLeft: Int? = nil) {
         awaitingLabels.insert(driveID)
         labelGraceTasks[driveID]?.cancel()
         let grace = labelGracePeriod
+        let remaining = extensionsLeft ?? labelGraceExtensions
         labelGraceTasks[driveID] = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
             guard !Task.isCancelled, let self, awaitingLabels.contains(driveID) else { return }
@@ -283,6 +288,19 @@ final class DriveMonitor {
             // appeared) before deciding that it really has nothing to say.
             refreshDevices()
             guard awaitingLabels.contains(driveID) else { return }
+            // A scan that is still incomplete is not a reason to announce: the
+            // partition that cannot be read yet may be the one that says "Ventoy".
+            // Wait another period, a bounded number of times, and then stay quiet
+            // (the drive page still shows the update; only the notice is skipped).
+            if let drive = store.drive(id: driveID), let device = store.attachedDevice(for: drive),
+               !device.partitionsReadable {
+                if remaining > 0 {
+                    awaitLabels(driveID, extensionsLeft: remaining - 1)
+                } else {
+                    stopAwaitingLabels(driveID)
+                }
+                return
+            }
             stopAwaitingLabels(driveID)
             announceFlashedDrive(driveID: driveID)
         }
@@ -318,6 +336,7 @@ final class DriveMonitor {
                                        partitions: device.partitions,
                                        deviceSizeBytes: device.sizeBytes,
                                        scanComplete: device.partitionsReadable,
+                                       scanned: device.partitionsScanned,
                                        probedVersion: store.probedVersion(for: drive, device: device))
     }
 

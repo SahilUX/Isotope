@@ -103,9 +103,10 @@ struct FlashRequest: Sendable, Identifiable {
     /// PRD F74: the identity of the device the user confirmed. The engine
     /// refuses to write unless the device behind `bsdName` still has it, at the
     /// gates, again at the second gate check, and again after the authorisation
-    /// prompt returns. Nil only for callers that predate it.
-    var expectedHardwareID: HardwareID? = nil
-    var expectedSizeBytes: Int64? = nil
+    /// prompt returns. If the confirmed identity had a serial, the device must
+    /// report the same one (`HardwareID.confirmsSameDevice`).
+    var expectedHardwareID: HardwareID
+    var expectedSizeBytes: Int64
 }
 
 /// What a finished flash writes back to the drive record.
@@ -316,6 +317,13 @@ actor FlashEngine {
             try await checkDevice(request, isoSizeBytes: local.sizeBytes)
         } catch {
             handle.abort()
+            // The device was unmounted for the write. If it is still the stick the
+            // user confirmed (a transient refusal, such as an unreadable partition
+            // table), leave it as it was found; a different stick is not ours to touch.
+            switch error as? FlashError {
+            case .deviceChanged?, .deviceNotFound?: break
+            default: _ = await io.remount(bsdName: request.bsdName)
+            }
             throw error
         }
         let digest = try await writeImage(local: local, handle: handle,
@@ -365,12 +373,10 @@ actor FlashEngine {
         guard let description = await io.describe(bsdName: request.bsdName) else {
             throw FlashError.deviceNotFound(driveName: request.deviceName)
         }
-        if let expected = request.expectedHardwareID {
-            guard let actual = description.hardwareID,
-                  expected.matches(actual, sizeBytes: request.expectedSizeBytes,
-                                   candidateSizeBytes: description.sizeBytes) else {
-                throw FlashError.deviceChanged(deviceName: request.deviceName)
-            }
+        guard let actual = description.hardwareID,
+              request.expectedHardwareID.confirmsSameDevice(actual, sizeBytes: request.expectedSizeBytes,
+                                                            candidateSizeBytes: description.sizeBytes) else {
+            throw FlashError.deviceChanged(deviceName: request.deviceName)
         }
         if let failure = FlashSafetyGate.evaluate(device: description, isoSizeBytes: isoSizeBytes) {
             throw FlashError.gate(failure)

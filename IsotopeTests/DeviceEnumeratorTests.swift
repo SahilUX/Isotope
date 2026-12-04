@@ -157,6 +157,21 @@ final class DeviceEnumeratorTests: XCTestCase {
         XCTAssertTrue(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: []).complete)
     }
 
+    /// The whole disk appears before its partitions do. A disk that reports a
+    /// partition scheme but lists none has not shown them yet; a disk with no
+    /// scheme at all is blank.
+    func testABlankDiskIsCompleteButOneWhosePartitionsHaveNotAppearedIsNot() {
+        XCTAssertTrue(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [], wholeDiskContent: nil).complete)
+        XCTAssertTrue(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [], wholeDiskContent: "").complete)
+        for scheme in ["GUID_partition_scheme", "FDisk_partition_scheme", "Apple_partition_scheme"] {
+            XCTAssertFalse(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [], wholeDiskContent: scheme).complete,
+                           scheme)
+            // Once the slices are listed the scheme is no cause for doubt.
+            XCTAssertTrue(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: ventoyShapedSlices(),
+                                                         wholeDiskContent: scheme).complete, scheme)
+        }
+    }
+
     func testAScanOnlyCountsTheDisksOwnSlices() {
         let slices: [(bsdName: String, base: Int64?, description: [String: Any]?)] = [
             (bsdName: "disk40s1", base: 0, description: [kDADiskDescriptionVolumeNameKey as String: "OTHER"]),

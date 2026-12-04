@@ -89,7 +89,7 @@ public enum FlashGateFailure: Hashable, Sendable {
         case .ventoyLayout(let name):
             return "“\(name)” is set up as a Ventoy drive. Flashing an image would erase Ventoy and everything on it, so Isotope will not offer it. Register it as a Ventoy drive instead, or erase it in Disk Utility first if you really mean to reuse it."
         case .partitionsUnreadable(let name):
-            return "Isotope could not read all of the partitions on “\(name)” yet, so it cannot tell whether it is a Ventoy drive. Wait a moment, press Rescan on the drive page, and try again."
+            return "Isotope could not read all of the partitions on “\(name)” yet, so it cannot tell whether it is a Ventoy drive. Wait a moment and try again. If it is already registered, Rescan on its drive page reads it again."
         case .tooSmall(let name, let deviceBytes, let requiredBytes):
             let have = ByteCountFormatter.string(fromByteCount: deviceBytes, countStyle: .file)
             let need = ByteCountFormatter.string(fromByteCount: requiredBytes, countStyle: .file)

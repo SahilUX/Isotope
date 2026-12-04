@@ -100,7 +100,7 @@ Flashing runs a safety gate every time. The device must be external, removable, 
 
 To identify what's already on a flashed stick, Isotope reads its volume label and, where available, a small marker file such as `/.disk/info`. No admin rights, no raw reads.
 
-If a registered stick later holds something else (it was re-imaged elsewhere, or erased and set up as a Ventoy drive), the drive page says **Contents changed** and offers no flash. A stick laid out as a Ventoy drive is never offered one at all, even when macOS has not mounted its partitions or its data volume has been renamed. To flash it anyway after changing what it holds, choose **Change Image** (the same image again is fine), or unregister it.
+If a registered stick later holds something else (it was re-imaged elsewhere, or erased and set up as a Ventoy drive), the drive page says **Contents changed** and offers no flash. A stick laid out as a Ventoy drive is never offered one at all, even when macOS has not mounted its partitions. Isotope recognises it by the "Ventoy" and "VTOYEFI" names and by Ventoy's partition layout (a 32 MiB EFI partition at the end of the device), so a renamed data volume is still caught; the exception is a Ventoy install that reserved free space at the end of the disk, which is recognised by its names only. A changed-contents stick can be flashed again after you choose **Change Image** (the same image again is fine) or unregister it. **Change Image does not lift the Ventoy hold**: register the stick as a Ventoy drive, or erase it in Disk Utility first.
 
 ---
 
@@ -220,7 +220,7 @@ No telemetry. The app talks only to the ISO sources in the catalog, their checks
 
 ## Status
 
-The shape is settled and the guts are tested. 320 unit tests in `IsotopeCore`, 321 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 322 unit tests in `IsotopeCore`, 332 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 
