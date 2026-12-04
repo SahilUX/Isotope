@@ -234,7 +234,7 @@ Refusals are structural, not stylistic: a non-WIM magic, a compressed XML resour
 ### Model
 - `InstalledISO.build: String?` — the build the image on the drive recorded inside itself; `displayVersion` renders "25H2 (build 26200.6584)". Optional, so `drives.json` written before this loads unchanged.
 - `Release.build: String?` replaces the stored `displayDetail`, which becomes computed. Structured because it is now compared, not just printed; a stale `release-cache.json` simply loses the detail until the next check.
-- `Staleness.buildBehind`, with `needsUpdate == false` and `isCurrent == true`. The build comparison only runs once the release comparison came out level, and only when both sides have a `.semantic` build — feature release and build number remain different namespaces (F43).
+- `Staleness.buildBehind`, with `needsUpdate == false` and `isCurrent == true`. The build comparison only runs once the release comparison came out level, only when both sides have a `.semantic` build, and (F70) only when the latest release carries a media revision (no served revision, e.g. Windows 11 26H2, means no build advisory) — feature release and build number remain different namespaces (F43).
 
 ### Scheduling
 `refreshWindowsBuilds(driveID:)` runs after `scanAndReconcile` and after a placement. It filters to `kind == .windows` assignments with an installed file and no recorded build, skips any (assignment, file) already attempted (`AppStore.windowsBuildAttempts`), and does the mount in a detached utility-priority task. The write back to the drive re-checks that the file it read is still the installed one — an unplug or an update between mount and answer must not stamp a build onto a different ISO.
@@ -253,7 +253,7 @@ Refusals are structural, not stylistic: a non-WIM magic, a compressed XML resour
 
 ### Core
 - **`WindowsMediaName`** — the release/revision pair out of a `ProductDisplayName` (`Windows 11 25H2__V2`, `Windows 10 22H2_v1` — the separator differs by product) and the revision out of a filename (`…_x64v2.iso` → 2, no suffix → 1, anything not Microsoft-shaped → nil). The release pattern deliberately uses a lookbehind rather than `\b`: an underscore is a word character, so `\b` would refuse to match `25H2__V2` at all.
-- **`WindowsMediaCatalog`** — `url`, `productEditionID` (3321 / 2618, renumbered every feature release, hence data), `language`, `profile`. Builds the request and reads the SKU response. Attached to `ProviderConfig.windowsManual` as `mediaCatalog`.
+- **`WindowsMediaCatalog`** — `url`, `productEditionID` (3813 / 2618, renumbered with a feature release, hence data), `language`, `profile`. Builds the request and reads the SKU response. Attached to `ProviderConfig.windowsManual` as `mediaCatalog`.
 - **`Release.mediaRevision`**, `Release.displayRelease` ("25H2 v2"), `InstalledISO.mediaRevision` derived from the filename. `Staleness` compares revisions only after the releases come out level, and returns `.stale` — the build check that follows still yields `.buildBehind`.
 - **`CoalescingHTTPClient`** — actor wrapping any `HTTPClient`; in-flight coalescing plus a 120 s success-only memory, keyed by (method, URL, headers). `VersionResolver(http:coalescing:)` wraps by default; provider tests that count requests pass `coalescing: false`.
 
