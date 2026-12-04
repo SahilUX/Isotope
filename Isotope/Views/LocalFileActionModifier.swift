@@ -35,7 +35,12 @@ struct LocalFileActionModifier: ViewModifier {
             }
             .sheet(item: $flashPlan) { plan in
                 FlashConfirmationSheet(plan: plan, verifyByDefault: store.settings.flashVerification) { verify in
-                    perform { try store.startLocalFlash(plan, verify: verify) }
+                    do {
+                        try store.startLocalFlash(plan, verify: verify)
+                        return nil
+                    } catch {
+                        return error.localizedDescription
+                    }
                 }
             }
             .sheet(item: $copyFile) { file in

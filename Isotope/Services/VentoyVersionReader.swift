@@ -23,18 +23,27 @@ protocol VentoyVersionProbing: Sendable {
     func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity, gate: VentoyReadGate) -> VentoyVersionReading
 }
 
+/// The disk the reader found, as DiskArbitration and IOKit describe it right now
+/// (not the store's cached device list): what the store needs to recognise the
+/// same stick again after a replug.
+struct VentoyHeldDisk: Equatable, Sendable {
+    var bsdName: String
+    var hardwareID: HardwareID?
+    var sizeBytes: Int64?
+}
+
 /// The reader's one call back to the store (PRD F75, DESIGN §22). The store
 /// reserves the physical disk before the reader starts, and keeps it through the
 /// administrator prompt, the open, the read and the close, releasing it when the
 /// reader returns. The reader tells the store which disk it found, before
 /// anything is opened, so the store can check that disk's own state.
 struct VentoyReadGate: Sendable {
-    /// Called once the reader knows the whole disk ("disk4") and has accepted
-    /// the partition, before `authopen` is launched. Re-checks, on the main
-    /// actor, that the drive is still connected and idle, that nothing is being
-    /// admitted on that disk and that no other read holds it; returns nil to go
-    /// on, or why not (then nothing is opened).
-    var begin: @Sendable (_ wholeDisk: String) -> String?
+    /// Called once the reader knows the disk and has accepted the partition,
+    /// before `authopen` is launched. Re-checks, on the main actor, that the
+    /// drive is still connected and idle, that nothing is being admitted on that
+    /// disk and that no other read holds it; returns nil to go on, or why not
+    /// (then nothing is opened).
+    var begin: @Sendable (_ disk: VentoyHeldDisk) -> String?
 
     /// No reservation: for a reader used outside the store.
     static let none = VentoyReadGate(begin: { _ in nil })
@@ -117,9 +126,14 @@ enum VentoyOpenError: LocalizedError, Equatable {
 
 /// `authopen` for the descriptor, `pread` for the bytes.
 struct LiveVentoyPartitionOpener: VentoyPartitionOpening {
-    /// Takes the device path only. Defaults to the real `authopen`; a test hands
-    /// in a closure that returns a descriptor for a temporary file.
-    var authopen: @Sendable (String) throws -> Int32 = { try AuthopenClient.openReadOnly(devicePath: $0) }
+    /// Takes the device path and the prompt timeout. Defaults to the real
+    /// `authopen`; a test hands in a closure that returns a descriptor for a
+    /// temporary file, or one that never answers.
+    var authopen: @Sendable (String, TimeInterval) throws -> Int32 = {
+        try AuthopenClient.openReadOnly(devicePath: $0, timeout: $1)
+    }
+    /// How long to wait for the administrator prompt to be answered.
+    var promptTimeout: TimeInterval = AuthopenClient.readOnlyPromptTimeout
 
     /// "disk4s2" and nothing else: a whole disk, a different slice shape or a
     /// path never reaches `authopen`.
@@ -133,7 +147,7 @@ struct LiveVentoyPartitionOpener: VentoyPartitionOpening {
             throw VentoyOpenError.notAPartitionName(partitionBSDName)
         }
         do {
-            return RawPartitionHandle(descriptor: try authopen(path))
+            return RawPartitionHandle(descriptor: try authopen(path, promptTimeout))
         } catch let error as AuthopenError {
             // AuthopenError's own texts talk about writing; this is a read.
             switch error {
@@ -149,6 +163,8 @@ struct LiveVentoyPartitionOpener: VentoyPartitionOpening {
                 throw VentoyOpenError.failed("macOS handed Isotope no handle for the partition. Try again.")
             case .notReadOnly:
                 throw VentoyOpenError.failed("macOS handed Isotope a partition handle that could write, so Isotope closed it unused.")
+            case .timedOut:
+                throw VentoyOpenError.failed("The administrator prompt was not answered in time, so Isotope stopped waiting. Nothing was read; press Check Ventoy version to try again.")
             }
         }
     }
@@ -225,8 +241,9 @@ struct VentoyVersionReader: VentoyVersionProbing {
 
         // 2. The store checks this disk's own state and keeps it reserved from
         // here until this function returns, prompt included.
-        let wholeDisk = before.wholeDisk.bsdName
-        if let busy = gate.begin(wholeDisk) { return unknown(busy) }
+        let held = VentoyHeldDisk(bsdName: before.wholeDisk.bsdName, hardwareID: before.wholeDisk.hardwareID,
+                                  sizeBytes: before.partition.disk.sizeBytes)
+        if let busy = gate.begin(held) { return unknown(busy) }
 
         // 3. Open it read-only: the one administrator prompt. The descriptor is
         // closed as soon as the bytes are in, whatever happens.

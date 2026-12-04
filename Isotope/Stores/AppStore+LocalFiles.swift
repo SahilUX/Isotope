@@ -77,7 +77,8 @@ extension AppStore {
         }
         var confirmed = plan
         // PRD F75: before anything is registered, so a refusal leaves nothing behind.
-        if ventoyReadRefusal(wholeDisk: device.bsdName, hardwareID: device.hardwareID) != nil {
+        if ventoyReadRefusal(wholeDisk: device.bsdName, hardwareID: device.hardwareID,
+                             sizeBytes: device.sizeBytes) != nil {
             throw LocalFileError.busy
         }
         if let drive = drive(id: plan.driveID) {
@@ -86,6 +87,6 @@ extension AppStore {
             let drive = try registerFlashedDrive(device: device, entryID: plan.entryID, channelID: plan.channelID)
             confirmed.driveID = drive.id
         }
-        startFlash(confirmed, verify: verify)
+        if startFlash(confirmed, verify: verify) != nil { throw LocalFileError.busy }
     }
 }

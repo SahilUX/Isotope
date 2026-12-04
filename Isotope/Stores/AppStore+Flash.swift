@@ -268,8 +268,11 @@ extension AppStore {
 
     /// PRD F30: this is only ever called from the confirmation dialog's own
     /// button. There is no code path that flashes without it.
-    func startFlash(_ plan: FlashPlan, verify: Bool) {
-        guard plan.canFlash else { return }
+    /// Returns why the flash was not started (a Ventoy read has the disk), or nil
+    /// when it was handed on. The refusal is also recorded in Activity.
+    @discardableResult
+    func startFlash(_ plan: FlashPlan, verify: Bool) -> String? {
+        guard plan.canFlash else { return nil }
         let request = FlashRequest(driveID: plan.driveID, driveName: plan.driveName,
                                    assignmentID: plan.assignmentID, entryID: plan.entryID,
                                    channelID: plan.channelID, title: plan.title,
@@ -277,9 +280,11 @@ extension AppStore {
                                    deviceName: plan.device.displayName,
                                    verifyAfterWrite: verify, localFile: plan.localFile)
         // PRD F75: the check and the admission are one synchronous step.
-        guard admitFlash(request, hardwareID: plan.device.hardwareID) else { return }
+        if let refusal = admitFlash(request, hardwareID: plan.device.hardwareID,
+                                    sizeBytes: plan.device.sizeBytes) { return refusal }
         let engine = flashEngine
         launchAdmitted([request.id], work: engine.map { engine in { await engine.enqueue(request) } })
+        return nil
     }
 
     // MARK: Engine callbacks

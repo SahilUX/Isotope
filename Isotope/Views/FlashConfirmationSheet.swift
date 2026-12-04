@@ -7,13 +7,16 @@ import SwiftUI
 struct FlashConfirmationSheet: View {
     @Environment(\.dismiss) private var dismiss
     let plan: FlashPlan
-    let onConfirm: (Bool) -> Void
+    /// Starts the flash. Returns why it was not started (nil when it was), and
+    /// the sheet then stays open and says so.
+    let onConfirm: (Bool) -> String?
 
     /// Starts at the Settings default (`AppSettings.flashVerification`); the
     /// toggle here changes this one flash, not the setting.
     @State private var verify: Bool
+    @State private var refusal: String?
 
-    init(plan: FlashPlan, verifyByDefault: Bool, onConfirm: @escaping (Bool) -> Void) {
+    init(plan: FlashPlan, verifyByDefault: Bool, onConfirm: @escaping (Bool) -> String?) {
         self.plan = plan
         self.onConfirm = onConfirm
         _verify = State(initialValue: verifyByDefault)
@@ -75,6 +78,14 @@ struct FlashConfirmationSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if let refusal {
+                Label("Not started: \(refusal). Nothing was written; try again once that is done.",
+                      systemImage: "hand.raised.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             Toggle("Verify the device after writing", isOn: $verify)
             Text(plan.localFile == nil
                  ? "macOS will ask for an administrator password once the download finishes — that is when the write begins."
@@ -88,8 +99,11 @@ struct FlashConfirmationSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Erase and Flash") {
-                    onConfirm(verify)
-                    dismiss()
+                    if let reason = onConfirm(verify) {
+                        refusal = reason
+                    } else {
+                        dismiss()
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)

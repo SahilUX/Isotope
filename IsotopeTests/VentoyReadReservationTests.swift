@@ -37,15 +37,20 @@ final class VentoyReadReservationTests: XCTestCase {
         private var cancelled = false
         private var gateBeforeBegin: Bool
         let disk: String
+        /// What the reader's own description of the disk says: nil when IOKit gave none.
+        let identity: HardwareID?
+        let size: Int64?
 
-        init(disk: String = "disk4", waitsBeforeBegin: Bool = false) {
+        init(disk: String = "disk4", waitsBeforeBegin: Bool = false, identity: HardwareID? = nil, size: Int64? = nil) {
             self.disk = disk
             self.gateBeforeBegin = waitsBeforeBegin
+            self.identity = identity
+            self.size = size
         }
 
         func readVersion(volumeURL: URL, expected: VentoyExpectedIdentity, gate: VentoyReadGate) -> VentoyVersionReading {
             if gateBeforeBegin { beforeBegin.wait() }
-            let result = gate.begin(disk)
+            let result = gate.begin(VentoyHeldDisk(bsdName: disk, hardwareID: identity, sizeBytes: size))
             lock.withLock { refusalValue = .some(result) }
             if let result { return .unknown(result) }
             promptOpen.wait()                                    // the administrator prompt
@@ -90,8 +95,9 @@ final class VentoyReadReservationTests: XCTestCase {
                    availableBytes: 32_000_000_000, isReadOnly: false, isRemovable: true)
     }
 
-    private func device(_ bsd: String, volumeUUIDs: [String], serial: String, vendor: Int) -> FlashDevice {
-        FlashDevice(bsdName: bsd, displayName: "Stick \(bsd)", sizeBytes: 64 << 30, isWholeDisk: true,
+    private func device(_ bsd: String, volumeUUIDs: [String], serial: String?, vendor: Int,
+                        size: Int64 = 64 << 30) -> FlashDevice {
+        FlashDevice(bsdName: bsd, displayName: "Stick \(bsd)", sizeBytes: size, isWholeDisk: true,
                     isExternal: true, isRemovableOrEjectable: true, isUSB: true, isBootDisk: false,
                     hardwareID: HardwareID(vendorID: vendor, productID: 1, serialNumber: serial),
                     volumeNames: [], volumeUUIDs: volumeUUIDs)
@@ -178,7 +184,8 @@ final class VentoyReadReservationTests: XCTestCase {
         store.startUpdates(plan(for: drive))
         XCTAssertEqual(refusedStarts(store), before + 1, "update refused", file: file, line: line)
         let twin = try XCTUnwrap(store.drives.first { $0.isFlashed }, file: file, line: line)
-        store.startFlash(flashPlan(drive: twin, device: mine), verify: false)
+        XCTAssertEqual(store.startFlash(flashPlan(drive: twin, device: mine), verify: false),
+                       AppStore.ventoyReadHoldReason, "the sheet is told why", file: file, line: line)
         XCTAssertEqual(refusedStarts(store), before + 2, "flash refused", file: file, line: line)
         XCTAssertTrue(store.hasOperationsInFlight(twin), file: file, line: line)
         XCTAssertFalse(store.canEject(twin), file: file, line: line)
@@ -222,7 +229,7 @@ final class VentoyReadReservationTests: XCTestCase {
         XCTAssertFalse(store.hasOperationsInFlight(twin))
         let before = refusedStarts(store)
         store.startUpdates(plan(for: drive))
-        store.startFlash(flashPlan(drive: twin, device: mine), verify: false)
+        XCTAssertNil(store.startFlash(flashPlan(drive: twin, device: mine), verify: false))
         XCTAssertEqual(refusedStarts(store), before, "nothing more was refused")
         XCTAssertTrue(store.admittedOperations.isEmpty, "no marker is left behind when there is no engine")
     }
@@ -263,6 +270,136 @@ final class VentoyReadReservationTests: XCTestCase {
 
         reader.answerPrompt(); reader.finishReading.signal()
         await task.value
+    }
+
+    // MARK: - Which stick is held
+
+    func testIdenticalSticksOnOtherDisksAreIndependent() async throws {
+        let reader = StagedReader(identity: HardwareID(vendorID: 3, productID: 1, serialNumber: nil), size: 64 << 30)
+        let (store, drive) = try await makeStore(reader: reader)
+        // Same model, no serial, same capacity, a different disk.
+        let held = device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: nil, vendor: 3)
+        let twinModel = device("disk9", volumeUUIDs: ["OTHER"], serial: nil, vendor: 3)
+        store.attachedDevices = [held, twinModel]
+        let other = try store.registerFlashedDrive(device: twinModel, entryID: "x", channelID: "y")
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        await waitUntil { reader.hasBegun }
+
+        XCTAssertTrue(store.hasOperationsInFlight(drive))
+        XCTAssertFalse(store.hasOperationsInFlight(other), "an identical stick on another disk is not held")
+        XCTAssertTrue(store.canEject(other))
+        XCTAssertNil(store.ventoyReadRefusal(wholeDisk: "disk9", hardwareID: twinModel.hardwareID,
+                                             sizeBytes: twinModel.sizeBytes))
+        XCTAssertNil(store.startFlash(flashPlan(drive: other, device: twinModel), verify: false))
+        XCTAssertNotNil(store.ventoyReadRefusal(wholeDisk: "disk4", hardwareID: held.hardwareID, sizeBytes: held.sizeBytes))
+
+        reader.cancelPrompt()
+        await task.value
+    }
+
+    func testAReplugNeedsASerialAndTheSameCapacityToBeTheHeldStick() async throws {
+        let id = HardwareID(vendorID: 3, productID: 1, serialNumber: "SER")
+        let reader = StagedReader(identity: id, size: 64 << 30)
+        let (store, drive) = try await makeStore(reader: reader)
+        store.attachedDevices = [device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: "SER", vendor: 3)]
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        await waitUntil { reader.hasBegun }
+        store.markDisconnected(volumeUUID: drive.volumeUUID)
+        store.attachedDevices = []                                    // disk4 is gone
+
+        // The same stick under a new name.
+        XCTAssertNotNil(store.ventoyReadRefusal(wholeDisk: "disk7", hardwareID: id, sizeBytes: 64 << 30))
+        // The same model and serial but another capacity: a different stick.
+        XCTAssertNil(store.ventoyReadRefusal(wholeDisk: "disk7", hardwareID: id, sizeBytes: 32 << 30))
+        // The same model, capacity and no serial: not provably the same.
+        XCTAssertNil(store.ventoyReadRefusal(
+            wholeDisk: "disk7", hardwareID: HardwareID(vendorID: 3, productID: 1, serialNumber: nil), sizeBytes: 64 << 30))
+        // Another serial.
+        XCTAssertNil(store.ventoyReadRefusal(
+            wholeDisk: "disk7", hardwareID: HardwareID(vendorID: 3, productID: 1, serialNumber: "OTHER"), sizeBytes: 64 << 30))
+
+        reader.cancelPrompt()
+        await task.value
+    }
+
+    func testTheReadersOwnIdentityIsKeptWhenTheCachedDeviceListHasNone() async throws {
+        let id = HardwareID(vendorID: 3, productID: 1, serialNumber: "SER")
+        let reader = StagedReader(identity: id, size: 64 << 30)
+        let (store, drive) = try await makeStore(reader: reader)
+        store.attachedDevices = []                                    // the device list has not caught up
+        let twin = try store.registerFlashedDrive(
+            device: device("disk4", volumeUUIDs: ["TWIN"], serial: "SER", vendor: 3), entryID: "x", channelID: "y")
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        await waitUntil { reader.hasBegun }
+        let hold = try XCTUnwrap(store.ventoyReadHolds.values.first)
+        XCTAssertEqual(hold.wholeDisk, "disk4")
+        XCTAssertEqual(hold.hardwareID, id, "taken from the reader's own description")
+        XCTAssertEqual(hold.sizeBytes, 64 << 30)
+
+        store.markDisconnected(volumeUUID: drive.volumeUUID)
+        let replugged = device("disk7", volumeUUIDs: ["TWIN"], serial: "SER", vendor: 3)
+        store.attachedDevices = [replugged]
+        XCTAssertNotNil(store.startFlash(flashPlan(drive: twin, device: replugged), verify: false),
+                        "a flash admission to the replugged stick is refused")
+        let unrelated = device("disk9", volumeUUIDs: ["U"], serial: "OTHER", vendor: 3)
+        XCTAssertNil(store.ventoyReadRefusal(wholeDisk: "disk9", hardwareID: unrelated.hardwareID, sizeBytes: unrelated.sizeBytes))
+
+        reader.cancelPrompt()
+        await task.value
+    }
+
+    func testAKnownIdentityIsNeverReplacedByNothing() async throws {
+        let reader = StagedReader(identity: nil, size: nil)           // IOKit gave the reader no identity
+        let (store, drive) = try await makeStore(reader: reader)
+        let known = device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: "SER", vendor: 3)
+        store.attachedDevices = [known]
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        await waitUntil { reader.hasBegun }
+        XCTAssertEqual(store.ventoyReadHolds.values.first?.hardwareID, known.hardwareID)
+        XCTAssertEqual(store.ventoyReadHolds.values.first?.sizeBytes, known.sizeBytes)
+        reader.cancelPrompt()
+        await task.value
+    }
+
+    func testWhenNoIdentityCanBeEstablishedAStickThatCannotBeNamedStaysBlocked() async throws {
+        let reader = StagedReader(identity: nil, size: nil)
+        let (store, drive) = try await makeStore(reader: reader)
+        store.attachedDevices = []
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        await waitUntil { reader.hasBegun }
+        store.markDisconnected(volumeUUID: drive.volumeUUID)
+
+        // Fail closed for a registration whose disk cannot be told apart from the held one...
+        let unnamed = try store.registerFlashedDrive(
+            device: device("disk6", volumeUUIDs: ["W"], serial: "W", vendor: 5), entryID: "x", channelID: "y")
+        store.attachedDevices = []
+        XCTAssertTrue(store.hasOperationsInFlight(unnamed))
+        // ...but not for a clearly different attached disk.
+        let attached = device("disk9", volumeUUIDs: ["U"], serial: "OTHER", vendor: 3)
+        store.attachedDevices = [attached]
+        XCTAssertNil(store.ventoyReadRefusal(wholeDisk: "disk9", hardwareID: attached.hardwareID, sizeBytes: attached.sizeBytes))
+
+        reader.cancelPrompt()
+        await task.value
+    }
+
+    // MARK: - An unanswered prompt gives up
+
+    func testAnUnansweredPromptTimesOutAndReleasesTheHold() async throws {
+        let opener = LiveVentoyPartitionOpener(authopen: { _, timeout in
+            Thread.sleep(forTimeInterval: timeout)            // nobody answers
+            throw AuthopenError.timedOut
+        }, promptTimeout: 0.05)
+        let (store, drive) = try await makeStore(reader: realReader(opener: opener))
+        let started = Date()
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        XCTAssertTrue(store.hasOperationsInFlight(drive))
+        await task.value
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+        XCTAssertTrue(store.ventoyReadHolds.isEmpty, "the hold is released when the prompt gives up")
+        XCTAssertFalse(store.hasOperationsInFlight(drive))
+        guard case .unknown(let reason)? = store.ventoyVersion(for: drive) else { return XCTFail("expected unknown") }
+        XCTAssertTrue(reason.contains("not answered in time"), reason)
     }
 
     // MARK: - Every way out releases the hold
@@ -342,9 +479,11 @@ final class VentoyReadReservationTests: XCTestCase {
         let before = refusedStarts(store)
         store.startFlash(flashPlan(drive: twin, device: replugged), verify: false)
         XCTAssertEqual(refusedStarts(store), before + 1, "a flash is refused until the reader returns")
-        XCTAssertNotNil(store.ventoyReadRefusal(wholeDisk: "disk7", hardwareID: replugged.hardwareID))
+        XCTAssertNotNil(store.ventoyReadRefusal(wholeDisk: "disk7", hardwareID: replugged.hardwareID,
+                                                sizeBytes: replugged.sizeBytes))
         XCTAssertNil(store.ventoyReadRefusal(wholeDisk: "disk9",
-                                             hardwareID: HardwareID(vendorID: 9, productID: 9, serialNumber: "Z")))
+                                             hardwareID: HardwareID(vendorID: 9, productID: 9, serialNumber: "Z"),
+                                             sizeBytes: 64 << 30))
 
         reader.cancelPrompt()                 // the orphaned prompt is cancelled
         await task.value

@@ -13,6 +13,9 @@ enum AuthopenError: LocalizedError, Equatable {
     /// A descriptor that was asked for read-only came back with a write mode.
     /// Only `openReadOnly` raises it, and it closes the descriptor first.
     case notReadOnly
+    /// The administrator prompt was left unanswered for longer than the read-only
+    /// path waits (the flash path never times out). Only `openReadOnly` raises it.
+    case timedOut
 
     var errorDescription: String? {
         switch self {
@@ -28,6 +31,8 @@ enum AuthopenError: LocalizedError, Equatable {
             return "macOS authorised the write but handed Isotope no device handle. Try again."
         case .notReadOnly:
             return "macOS handed Isotope a device handle that could write, so Isotope closed it unused."
+        case .timedOut:
+            return "The administrator prompt was not answered in time, so Isotope stopped waiting for it."
         }
     }
 }
@@ -124,11 +129,16 @@ enum AuthopenClient {
         return flags >= 0 && (flags & O_ACCMODE) == O_RDONLY
     }
 
+    /// How long the read-only path waits for the prompt to be answered. The user
+    /// can ask again; a prompt left alone must not hold the drive until quit.
+    static let readOnlyPromptTimeout: TimeInterval = 180
+
     /// Opens a raw device read-only. There is no flags parameter: a caller
     /// that only needs to read cannot ask for more, and a descriptor that comes
-    /// back with a write mode anyway is closed unused.
-    static func openReadOnly(devicePath: String) throws -> Int32 {
-        let descriptor = try open(devicePath: devicePath, flags: readOnlyFlags)
+    /// back with a write mode anyway is closed unused. Unlike the flash path it
+    /// gives up on an unanswered prompt after `timeout` and terminates `authopen`.
+    static func openReadOnly(devicePath: String, timeout: TimeInterval = readOnlyPromptTimeout) throws -> Int32 {
+        let descriptor = try open(devicePath: devicePath, flags: readOnlyFlags, timeout: timeout)
         guard isReadOnly(descriptor: descriptor) else {
             close(descriptor)
             throw AuthopenError.notReadOnly
@@ -136,11 +146,27 @@ enum AuthopenClient {
         return descriptor
     }
 
+    /// Waits until `socket` is readable or at end of file, for at most `timeout`
+    /// seconds. True when something (a descriptor, or the end of the stream
+    /// because authopen exited) can be received without blocking.
+    static func waitReadable(socket: Int32, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { return false }
+            var item = pollfd(fd: socket, events: Int16(POLLIN), revents: 0)
+            let result = poll(&item, 1, Int32(min(remaining * 1000, 1000)))
+            if result > 0 { return item.revents != 0 }
+            if result < 0 && errno != EINTR { return false }
+        }
+    }
+
     // MARK: - The real thing (manual integration only)
 
     /// Spawns authopen, shows the admin prompt, and returns the open descriptor.
     /// The caller owns the descriptor and must `close()` it.
-    static func open(devicePath: String, flags: Int32) throws -> Int32 {
+    /// `timeout` is nil for a flash: the prompt then waits as long as the user does.
+    static func open(devicePath: String, flags: Int32, timeout: TimeInterval? = nil) throws -> Int32 {
         guard devicePath.hasPrefix("/dev/"), FileManager.default.fileExists(atPath: devicePath) else {
             throw AuthopenError.invalidDevicePath(devicePath)
         }
@@ -171,6 +197,12 @@ enum AuthopenClient {
         // The child owns its copy now; keeping ours open would hide its exit.
         close(remote)
 
+        if let timeout, !waitReadable(socket: local, timeout: timeout) {
+            // Nobody answered the prompt: stop authopen (which dismisses it) and give up.
+            process.terminate()
+            process.waitUntilExit()
+            throw AuthopenError.timedOut
+        }
         let descriptor = receiveDescriptor(from: local)
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {

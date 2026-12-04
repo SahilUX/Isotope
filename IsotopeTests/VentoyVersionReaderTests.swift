@@ -309,7 +309,7 @@ final class VentoyVersionReaderTests: XCTestCase {
 
     private func gate(_ events: LockedBox<[String]>, refusing reason: String? = nil) -> VentoyReadGate {
         VentoyReadGate(begin: { disk in
-            events.mutate { $0.append("begin:\(disk)") }
+            events.mutate { $0.append("begin:\(disk.bsdName)") }
             return reason
         })
     }
@@ -418,7 +418,7 @@ final class VentoyOpenerTests: XCTestCase {
         let image = VTOYEFITestImage.make(grubConfig: VTOYEFITestImage.grubConfig("1.1.18"))
         try image.write(to: file)
         let requested = LockedBox<[String]>([])
-        let opener = LiveVentoyPartitionOpener(authopen: { path in
+        let opener = LiveVentoyPartitionOpener(authopen: { path, _ in
             requested.mutate { $0.append(path) }
             return Darwin.open(file.path, O_RDONLY)
         })
@@ -452,9 +452,9 @@ final class VentoyOpenerTests: XCTestCase {
 
     func testAnAuthopenFailureBecomesAReadSpecificError() {
         let failures: [AuthopenError] = [.authorizationCancelled, .toolMissing, .invalidDevicePath("/dev/rdisk4s2"),
-                                         .spawnFailed("boom"), .noDescriptorReceived, .notReadOnly]
+                                         .spawnFailed("boom"), .noDescriptorReceived, .notReadOnly, .timedOut]
         for failure in failures {
-            let opener = LiveVentoyPartitionOpener(authopen: { _ in throw failure })
+            let opener = LiveVentoyPartitionOpener(authopen: { _, _ in throw failure })
             XCTAssertThrowsError(try opener.openReadOnly(partitionBSDName: "disk4s2")) { error in
                 guard case .failed(let message)? = error as? VentoyOpenError else { return XCTFail("\(error)") }
                 XCTAssertFalse(message.isEmpty)
@@ -464,7 +464,7 @@ final class VentoyOpenerTests: XCTestCase {
                 XCTAssertFalse(message.lowercased().contains("authorised the write"), message)
             }
         }
-        let opener = LiveVentoyPartitionOpener(authopen: { _ in throw AuthopenError.authorizationCancelled })
+        let opener = LiveVentoyPartitionOpener(authopen: { _, _ in throw AuthopenError.authorizationCancelled })
         XCTAssertThrowsError(try opener.openReadOnly(partitionBSDName: "disk4s2")) { error in
             XCTAssertEqual(error as? VentoyOpenError, .failed("Isotope was not given permission to read the partition."))
         }
@@ -478,6 +478,34 @@ final class VentoyOpenerTests: XCTestCase {
         XCTAssertEqual(AuthopenClient.readOnlyFlags & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND), 0)
         XCTAssertEqual(AuthopenClient.arguments(devicePath: "/dev/rdisk4s2", flags: AuthopenClient.readOnlyFlags),
                        ["-stdoutpipe", "-o", "0", "/dev/rdisk4s2"])
+    }
+
+    func testTheReadOnlyPromptWaitGivesUpButSeesAnAnswerOrAnExit() {
+        var pair: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair), 0)
+        defer { close(pair[0]); close(pair[1]) }
+        let started = Date()
+        XCTAssertFalse(AuthopenClient.waitReadable(socket: pair[0], timeout: 0.15), "nothing sent: times out")
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), 0.1)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        XCTAssertEqual(write(pair[1], "x", 1), 1)
+        XCTAssertTrue(AuthopenClient.waitReadable(socket: pair[0], timeout: 1), "a descriptor (or byte) arrived")
+        var byte: UInt8 = 0
+        XCTAssertEqual(read(pair[0], &byte, 1), 1)
+        close(pair[1])
+        XCTAssertTrue(AuthopenClient.waitReadable(socket: pair[0], timeout: 1), "authopen exited without answering")
+        pair[1] = -1
+    }
+
+    func testTheFlashPathStillWaitsAsLongAsTheUserDoes() {
+        // `open` has no timeout unless asked: the flash call sites pass none.
+        XCTAssertEqual(AuthopenClient.readOnlyPromptTimeout, 180)
+        let source = try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Isotope/Services/FlashDeviceIO.swift"), encoding: .utf8)
+        if let source {
+            XCTAssertTrue(source.contains("AuthopenClient.open(devicePath: path, flags: O_WRONLY)"))
+            XCTAssertFalse(source.contains("timeout"))
+        }
     }
 
     func testAWritableDescriptorIsNotReadOnly() throws {
