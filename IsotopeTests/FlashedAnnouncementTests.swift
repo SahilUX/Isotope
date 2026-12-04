@@ -320,6 +320,51 @@ final class FlashedAnnouncementTests: XCTestCase {
         XCTAssertEqual(recorder.driveNotices.count, 1)
     }
 
+    /// A device that never mounts anything has no label to wait for: a complete
+    /// scan is enough to resolve a skipped notice (and a Ventoy drive is still
+    /// kept quiet by the hold).
+    func testANoticeSkippedOnAnIncompleteScanIsResolvedByACompleteScanWithNoLabels() async throws {
+        let (store, drive, recorder) = try await makeStore()
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 0.02
+        monitor.labelGraceExtensions = 0
+        monitor.deviceSource = { [self.device(labels: [], readable: false)] }
+
+        monitor.applyDevices([device(labels: [], readable: false)])
+        let gaveUp = await waitUntil { monitor.isUnannounced(drive.id) }
+        XCTAssertTrue(gaveUp)
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+
+        // Rescan: nothing mounted, no names, but every partition was read and it is a plain image.
+        let image = [PartitionInfo(index: 1, sizeBytes: 450 << 20, contentType: "0x00", startBytes: 64 * 512)]
+        monitor.applyDevices([device(labels: [], layout: image, readable: true)])
+        XCTAssertFalse(monitor.isUnannounced(drive.id))
+        let posted = await waitUntil { recorder.driveNotices.count == 1 }
+        XCTAssertTrue(posted)
+        monitor.applyDevices([device(labels: [], layout: image, readable: true)])
+        try await settle()
+        XCTAssertEqual(recorder.driveNotices.count, 1)
+    }
+
+    func testASkippedNoticeIsNotResolvedForAVentoyDrive() async throws {
+        let (store, drive, recorder) = try await makeStore()
+        let monitor = DriveMonitor(store: store)
+        monitor.labelGracePeriod = 0.02
+        monitor.labelGraceExtensions = 0
+        monitor.deviceSource = { [self.device(labels: [], readable: false)] }
+        monitor.applyDevices([device(labels: [], readable: false)])
+        let gaveUp = await waitUntil { monitor.isUnannounced(drive.id) }
+        XCTAssertTrue(gaveUp)
+
+        monitor.applyDevices([device(labels: [], partitions: ["Ventoy"], readable: true)])
+        XCTAssertFalse(monitor.isUnannounced(drive.id))
+        try await settle()
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+    }
+
+    /// Unplug forgets a skipped notice: the same stick plugged back in is a new
+    /// attach, waits as one, and is announced once when a complete matching scan arrives.
     func testANoticeSkippedOnAnIncompleteScanIsForgottenWhenTheDriveIsUnplugged() async throws {
         let (store, drive, recorder) = try await makeStore()
         let monitor = DriveMonitor(store: store)
@@ -328,12 +373,25 @@ final class FlashedAnnouncementTests: XCTestCase {
         monitor.deviceSource = { [self.device(labels: [], readable: false)] }
 
         monitor.applyDevices([device(labels: [], readable: false)])
-        let gaveUp = await waitUntil { !monitor.isAwaitingLabels(drive.id) }
+        let gaveUp = await waitUntil { monitor.isUnannounced(drive.id) }
         XCTAssertTrue(gaveUp)
         monitor.applyDevices([])                                   // unplugged
-        monitor.applyDevices([device(labels: ["Ventoy"])])         // plugged back in as Ventoy
+        XCTAssertFalse(monitor.isUnannounced(drive.id))
+        XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
+
+        monitor.labelGracePeriod = 30
+        monitor.applyDevices([device(labels: [], readable: false)])  // plugged back in, still half-read
+        XCTAssertTrue(monitor.isAwaitingLabels(drive.id), "a new attach waits as one")
         try await settle()
         XCTAssertTrue(recorder.driveNotices.isEmpty)
+
+        monitor.applyDevices([device(labels: ["3.3.3-37-amd64"])])   // the complete, matching scan
+        let posted = await waitUntil { recorder.driveNotices.count == 1 }
+        XCTAssertTrue(posted)
+        monitor.applyDevices([device(labels: ["3.3.3-37-amd64"])])
+        try await settle()
+        XCTAssertEqual(recorder.driveNotices.count, 1)
+        XCTAssertFalse(monitor.isUnannounced(drive.id))
     }
 
     // MARK: - A sweep during Isotope's own write adds nothing to history (PRD F74)

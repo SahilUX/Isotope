@@ -396,6 +396,24 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
     }
 
+    /// The prompt is cancelled after the stick was swapped or pulled: what is at
+    /// that address now is not ours to remount.
+    func testACancelledPromptDoesNotRemountASwappedOrVanishedStick() async throws {
+        for replacement in [stick(otherStick), nil] as [FlashDeviceDescription?] {
+            let (store, drive) = await makeStore()
+            let io = FakeFlashDeviceIO(description: nil)
+            let confirmed = stick(confirmedStick)
+            // Calls 1 and 2 are the gates; call 3 is the look before deciding to remount.
+            io.set(descriptionByCall: { $0 <= 2 ? confirmed : replacement })
+            io.set(openBehaviour: .authorizationCancelled)
+            await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
+
+            XCTAssertEqual(io.unmountCount, 1)
+            XCTAssertEqual(io.remountCount, 0, replacement == nil ? "vanished" : "swapped")
+            XCTAssertTrue(io.written.isEmpty)
+        }
+    }
+
     /// The confirmed stick reported a serial; one that reports none is not it, even
     /// though the tracking match would take it for the same model and capacity.
     private let silentStick = HardwareID(vendorID: 0x0781, productID: 0x5583)

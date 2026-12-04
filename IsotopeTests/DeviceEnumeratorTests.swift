@@ -182,6 +182,71 @@ final class DeviceEnumeratorTests: XCTestCase {
         XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: settled.partitions, deviceSizeBytes: 32 << 30))
     }
 
+    // MARK: - Busy state on both sides of the listing (PRD F74)
+
+    private typealias Media = DeviceEnumerator.WholeDiskMedia
+
+    private func busy(in snapshot: (disks: [(bsdName: String, busy: Bool)], slices: [(bsdName: String, base: Int64?)]?),
+                      _ name: String = "disk4") -> Bool? {
+        snapshot.disks.first { $0.bsdName == name }?.busy
+    }
+
+    func testADiskThatStaysIdleAndTheSameIsSettled() {
+        let media = [Media(bsdName: "disk4", busy: false, registryID: 7)]
+        let snapshot = DeviceEnumerator.settledSnapshot(listMedia: { media }, listSlices: { [("disk4s1", 0)] })
+        XCTAssertEqual(busy(in: snapshot), false)
+        XCTAssertEqual(snapshot.slices?.count, 1)
+    }
+
+    /// A slice published between the two reads: the listing was taken first, so it
+    /// is stale, and only a busy state read *after* it can say so.
+    func testAPublicationBetweenTheReadsMakesTheDiskBusy() {
+        var state = Media(bsdName: "disk4", busy: false, registryID: 7)
+        let snapshot = DeviceEnumerator.settledSnapshot(
+            listMedia: { [state] },
+            listSlices: {
+                let listed: [(bsdName: String, base: Int64?)] = [("disk4s1", 0)]
+                state.busy = true            // the EFI slice is being published right now
+                return listed
+            })
+        XCTAssertEqual(busy(in: snapshot), true)
+        // And the scan that follows is incomplete, whatever the listing holds.
+        XCTAssertFalse(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [],
+                                                      wholeDiskBusy: busy(in: snapshot) ?? true).complete)
+    }
+
+    func testADiskThatWasBusyBeforeTheListingIsBusy() {
+        var state = Media(bsdName: "disk4", busy: true, registryID: 7)
+        let snapshot = DeviceEnumerator.settledSnapshot(
+            listMedia: { [state] }, listSlices: { state.busy = false; return [] })
+        XCTAssertEqual(busy(in: snapshot), true)
+    }
+
+    func testADiskThatAppearedDuringTheListingIsBusy() {
+        var present = false
+        let snapshot = DeviceEnumerator.settledSnapshot(
+            listMedia: { present ? [Media(bsdName: "disk4", busy: false, registryID: 7)] : [] },
+            listSlices: { present = true; return [] })
+        XCTAssertEqual(busy(in: snapshot), true)
+    }
+
+    func testADifferentMediaBehindTheSameNameIsNotSettled() {
+        var registryID: UInt64 = 7
+        let snapshot = DeviceEnumerator.settledSnapshot(
+            listMedia: { [Media(bsdName: "disk4", busy: false, registryID: registryID)] },
+            listSlices: { registryID = 8; return [] })
+        XCTAssertEqual(busy(in: snapshot), true)
+    }
+
+    func testEachDiskIsJudgedOnItsOwn() {
+        var other = Media(bsdName: "disk9", busy: false, registryID: 9)
+        let snapshot = DeviceEnumerator.settledSnapshot(
+            listMedia: { [Media(bsdName: "disk4", busy: false, registryID: 7), other] },
+            listSlices: { other.busy = true; return [] })
+        XCTAssertEqual(busy(in: snapshot, "disk4"), false)
+        XCTAssertEqual(busy(in: snapshot, "disk9"), true)
+    }
+
     func testASliceMissingAnyFieldKeepsTheScanIncomplete() {
         for missing in [kDADiskDescriptionMediaSizeKey, kDADiskDescriptionMediaContentKey] {
             var slices = ventoyShapedSlices()

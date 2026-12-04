@@ -310,8 +310,11 @@ actor FlashEngine {
         } catch {
             // The device was unmounted for the write and nothing was written (the
             // prompt was cancelled, or the open failed): put it back as it was
-            // found, best effort.
-            _ = await io.remount(bsdName: request.bsdName)
+            // found, best effort, but only if it is still the stick that was
+            // confirmed; a swapped or vanished one is not ours to touch.
+            if await isStillTheConfirmedStick(request) {
+                _ = await io.remount(bsdName: request.bsdName)
+            }
             if let authorization = error as? AuthopenError { throw FlashError.authorization(authorization) }
             throw error
         }
@@ -370,6 +373,13 @@ actor FlashEngine {
             throw FlashError.offerWithdrawn(reason)
         }
         try await checkDevice(request, isoSizeBytes: isoSizeBytes)
+    }
+
+    private func isStillTheConfirmedStick(_ request: FlashRequest) async -> Bool {
+        guard let description = await io.describe(bsdName: request.bsdName),
+              let actual = description.hardwareID else { return false }
+        return request.expectedHardwareID.confirmsSameDevice(actual, sizeBytes: request.expectedSizeBytes,
+                                                             candidateSizeBytes: description.sizeBytes)
     }
 
     /// A fresh look at the device behind the BSD name: it must still be the one

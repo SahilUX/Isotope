@@ -264,9 +264,10 @@ final class DriveMonitor {
             announceFlashedDrive(driveID: driveID)
         }
         // A drive whose wait ran out on an incomplete scan gets its answer as soon
-        // as a sweep finds the device complete and talking (or not at all, if it
-        // turns out to be a Ventoy drive: `announceUpdates` skips held drives).
-        for driveID in unannounced where hasLabels(driveID) {
+        // as a sweep finds the scan complete (or not at all, if it turns out to be
+        // a Ventoy drive: `announceUpdates` skips held drives). Complete is enough:
+        // a device that never mounts anything has no label to wait for.
+        for driveID in unannounced where scanIsComplete(driveID) {
             unannounced.remove(driveID)
             announceFlashedDrive(driveID: driveID)
         }
@@ -285,8 +286,18 @@ final class DriveMonitor {
         return device.partitionsReadable && (!device.volumeNames.isEmpty || device.looksLikeVentoy)
     }
 
+    private func scanIsComplete(_ driveID: UUID) -> Bool {
+        guard let drive = store.drive(id: driveID), let device = store.attachedDevice(for: drive)
+        else { return false }
+        return device.partitionsReadable
+    }
+
     /// Whether `driveID` is still waiting for its device to say what it holds.
     func isAwaitingLabels(_ driveID: UUID) -> Bool { awaitingLabels.contains(driveID) }
+
+    /// Whether `driveID`'s notice was skipped on an incomplete scan and is waiting
+    /// for a later complete sweep.
+    func isUnannounced(_ driveID: UUID) -> Bool { unannounced.contains(driveID) }
 
     private func awaitLabels(_ driveID: UUID, extensionsLeft: Int? = nil) {
         awaitingLabels.insert(driveID)

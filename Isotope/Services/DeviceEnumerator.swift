@@ -170,8 +170,12 @@ final class DeviceEnumerator {
         guard let session = DASessionCreate(kCFAllocatorDefault) else { return [] }
         let boot = Self.bootDiskNames(session: session)
         let volumes = Self.mountedVolumesByWholeDisk()
-        let sliceNames = Self.sliceBSDNames()
-        return Self.wholeDiskMedia().compactMap { (bsdName, busy) in
+        // The busy state is read on both sides of the slice listing (see
+        // `settledSnapshot`): a whole disk that was idle before and after, and is
+        // the same media, cannot have been publishing slices that the listing missed.
+        let snapshot = Self.settledSnapshot(listMedia: Self.wholeDiskMedia, listSlices: Self.sliceBSDNames)
+        let sliceNames = snapshot.slices
+        return snapshot.disks.compactMap { (bsdName, busy) in
             guard let disk = DADiskCreateFromBSDName(kCFAllocatorDefault, session, bsdName),
                   let description = DADiskCopyDescription(disk) as? [String: Any] else { return nil }
             var device = Self.makeDevice(bsdName: bsdName,
@@ -298,6 +302,36 @@ final class DeviceEnumerator {
         /// False when the slice list could not be read at all, or a listed
         /// slice could not be described.
         var complete = true
+    }
+
+    /// One whole-disk IOMedia as `wholeDiskMedia` reads it: its BSD name, whether
+    /// it was busy, and the registry entry that identifies *this* media (a BSD
+    /// name can be reused by a different device).
+    struct WholeDiskMedia: Equatable {
+        var bsdName: String
+        var busy: Bool
+        var registryID: UInt64
+    }
+
+    /// Reads the whole disks, then the slices, then the whole disks again, and
+    /// reports each whole disk as busy unless it was idle both times and was the
+    /// same media both times. Reading the busy state only after the slice listing
+    /// would call a disk settled that published a slice in between: the listing
+    /// is stale and the state is not. The sources are parameters so a test can
+    /// publish something between the reads.
+    nonisolated static func settledSnapshot(listMedia: () -> [WholeDiskMedia],
+                                            listSlices: () -> [(bsdName: String, base: Int64?)]?)
+        -> (disks: [(bsdName: String, busy: Bool)], slices: [(bsdName: String, base: Int64?)]?) {
+        let before = listMedia()
+        let slices = listSlices()
+        let after = listMedia()
+        let earlier = Dictionary(before.map { ($0.bsdName, $0) }, uniquingKeysWith: { first, _ in first })
+        let disks = after.map { now -> (bsdName: String, busy: Bool) in
+            guard let then = earlier[now.bsdName] else { return (now.bsdName, true) }
+            let settled = !then.busy && !now.busy && then.registryID == now.registryID
+            return (now.bsdName, !settled)
+        }
+        return (disks, slices)
     }
 
     /// Builds the scan for one whole disk from its slices' descriptions.
@@ -450,14 +484,14 @@ final class DeviceEnumerator {
     }
 
     /// Whole-disk BSD names from the IOKit media registry ("disk0", "disk4", …).
-    nonisolated private static func wholeDiskMedia() -> [(bsdName: String, busy: Bool)] {
+    nonisolated private static func wholeDiskMedia() -> [WholeDiskMedia] {
         guard let matching = IOServiceMatching(kIOMediaClass) as NSMutableDictionary? else { return [] }
         matching[kIOMediaWholeKey] = true
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS
         else { return [] }
         defer { IOObjectRelease(iterator) }
-        var media: [(bsdName: String, busy: Bool)] = []
+        var media: [WholeDiskMedia] = []
         while case let service = IOIteratorNext(iterator), service != 0 {
             defer { IOObjectRelease(service) }
             guard let name = IORegistryEntryCreateCFProperty(service, kIOBSDNameKey as CFString,
@@ -468,7 +502,9 @@ final class DeviceEnumerator {
             // read, assume the worse.
             var busyCount: UInt32 = 0
             let busy = IOServiceGetBusyState(service, &busyCount) != KERN_SUCCESS || busyCount > 0
-            media.append((name, busy))
+            var registryID: UInt64 = 0
+            _ = IORegistryEntryGetRegistryEntryID(service, &registryID)
+            media.append(WholeDiskMedia(bsdName: name, busy: busy, registryID: registryID))
         }
         return media
     }
