@@ -92,7 +92,7 @@ Microsoft's ISO download links are session-generated and expire; stable hotlinks
 - **N4** Responsive under load: UI never blocks during downloads/copies/checks (all async).
 - **N5** A full catalog check completes in < 15 s on a normal connection; individual source timeout 15 s.
 - **N6** All state in `~/Library/Application Support/Isotope/`; cache in `~/Library/Caches/`. Human-readable JSON; no database server.
-- **N7** No telemetry. Network calls only to ISO sources, checksum files, the mirrors the catalog lists, the GitHub API, custom sources the user adds, and Microsoft's Windows release and download services (page, release information and product data by default; session registration and download links only with the off-by-default browserless Windows download or its Test Now button, F49, F52).
+- **N7** No telemetry. Network calls only to ISO sources, checksum files, the mirrors the catalog lists, the GitHub API, custom sources the user adds, and Microsoft's Windows release and download services (page, release information and product data by default; session registration and download links only with the off-by-default browserless Windows download or its Test Now button, F49, F52), plus the host a returned Windows link names when that download runs.
 
 ## 7. v1 acceptance walkthrough
 
