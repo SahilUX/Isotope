@@ -221,6 +221,9 @@ final class DriveMonitor {
     /// Re-reads the attached USB devices and settles every flashed drive's
     /// connection state. Cheap enough to run on every attach/detach event.
     func refreshDevices() {
+        // Hosted tests render fixture state without inspecting the user's
+        // devices; a test that injects `deviceSource` drives the sweep itself.
+        guard !LaunchEnvironment.isRunningUnderTest || deviceSource != nil else { return }
         applyDevices(deviceSource?() ?? devices.devices())
     }
 

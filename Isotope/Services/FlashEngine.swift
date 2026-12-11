@@ -35,7 +35,7 @@ enum FlashError: LocalizedError, Equatable {
         case .deviceNotFound(let name):
             return "“\(name)” is not attached. Plug the device in and try again."
         case .confirmationExpired:
-            return "The confirmation for this flash has expired. Confirm it again — nothing was written."
+            return "The confirmation for this flash has expired. Confirm it again. Nothing was written."
         case .deviceChanged(let name):
             return "The device at this address is no longer “\(name)”, the one you confirmed. It was probably swapped, so nothing was written. Confirm again with the device you mean."
         case .offerWithdrawn(let reason):
@@ -47,21 +47,21 @@ enum FlashError: LocalizedError, Equatable {
         case .downloadFailed(let message):
             return message
         case .checksumMismatch(let fileName):
-            return "Checksum mismatch on “\(fileName)” — the download was corrupted or the source's checksum file is stale. The file was discarded and nothing was written to the device; try again."
+            return "Checksum mismatch on “\(fileName)”. The download was corrupted or the source's checksum file is stale. The file was discarded and nothing was written to the device; try again."
         case .unmountFailed(let message):
             return "The device could not be unmounted, so nothing was written: \(message)"
         case .authorization(let error):
             return error.errorDescription
         case .deviceVanished(let name):
-            return "“\(name)” was disconnected during the flash. The device is now in an undefined state and will not boot — reconnect it and flash it again."
+            return "“\(name)” was disconnected during the flash. The device is now in an undefined state and will not boot. Reconnect it and flash it again."
         case .writeFailed(let message):
-            return "Writing to the device failed: \(message). The device is in an undefined state — flash it again."
+            return "Writing to the device failed: \(message). The device is in an undefined state. Flash it again."
         case .verificationMismatch:
-            return "The data read back from the device does not match the ISO. The device is in an undefined state — flash it again, and replace the stick if it keeps failing."
+            return "The data read back from the device does not match the ISO. The device is in an undefined state. Flash it again, and replace the stick if it keeps failing."
         case .verificationFailed(let message):
             return "The device could not be read back for verification: \(message). Flash it again to be sure of its contents."
         case .cancelled:
-            return "The flash was cancelled. The device is in an undefined state — flash it again before using it."
+            return "The flash was cancelled. The device is in an undefined state. Flash it again before using it."
         }
     }
 

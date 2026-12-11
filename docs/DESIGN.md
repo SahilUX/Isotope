@@ -156,14 +156,39 @@ Failure at any step rolls back the `.part` file and surfaces a typed `UpdateErro
 
 ## 5. UI design
 
-`NavigationSplitView`, standard macOS styling (no custom chrome).
+Isotope follows the shared page rules in sahilsaleem.com `docs/redesign/design.md` **section 1e** (hierarchy, lists, actions by kind, no "use system colours"). The 2026 redesign ([proposal](redesign-2026.md), [before and after screens](redesign-2026/screens/index.html)) is how this app applies them. Every new page or sheet is checked against 1e before it merges.
 
-- **Sidebar:** Drives (with per-drive status dot: green up-to-date / orange N updates / grey disconnected), Catalog, Activity, Settings.
-- **DriveDetailView:** header (name, capacity bar, connected state, Eject) · assignment list rows: entry icon, name+channel, installed version → latest version, per-row Update button or ✓ · "Update All" when >1 stale · Add Assignment (picker over catalog) · drive settings (folder, keep-old).
-- **CatalogView:** grid/list of entries with latest version + checked time; built-in vs custom sections; "+ Custom Source".
-- **CustomSourceSheet:** name, mechanism picker (segmented, with one-line explanation each — PRD §5), mechanism-specific fields, **Test** button showing the live parse result (resolved version, filename, hash found?) before Save (F10).
-- **ActivityView:** in-flight operations with progress/pause/cancel; history list below.
-- **Empty states:** first-run guidance (PRD §7 step 1).
+### 5.1 Brand system (`Isotope/Brand/`)
+
+- **Colour** (`BrandTheme.swift`): white `#FFFFFF` ground in light, `#111111` in dark; ink text; one muted grey for secondary text; lime `#C6E33A` is the only accent (the icon's centre). Text on lime or amber is always `#111111`. Red is for destructive actions and failures, amber for warnings. Both appearances are brand palettes and follow macOS's light or dark mode. There is no "use system colours" option (1e.4).
+- **Type**: Archivo, bundled (`Resources/Fonts/Archivo.ttf`, SIL OFL) and registered for the process at launch. Titles use the condensed width (62) at weight 900; labels and values use the regular width. Page titles 40 pt, sheet titles 28 pt, group headings 16 pt, body 14 pt, metadata 12 pt. Menus, title bars, the open panel and the administrator prompt keep system type.
+- **Spacing**: an 8 pt rhythm, 32 pt page margins.
+- **Icon**: the approved artwork, `Scripts/icon/isotope.svg`, placed on the macOS icon grid by `Scripts/make-app-icon.swift`.
+
+### 5.2 Page rules as Isotope applies them (design.md 1e)
+
+| Rule (1e) | In Isotope |
+| --- | --- |
+| One clear primary, filled, pinned bottom or bottom-trailing, for flows and forms only | `PrimaryButtonStyle` in a `BrandPage` footer or a `BrandSheet` footer: Update All on a drive, Register, Update, Save, Place on Drive. List pages (Drives, Catalog) have none. |
+| Adding to a list is a + at the top right | Drives (register), a drive's ISOs (add assignment), Catalog (custom source). |
+| One hero, a large title, secondary smaller and muted | `BrandPage`: condensed title, one hero line or number under it (updates waiting, drive status and capacity, the current transfer), content at full weight, metadata in muted 12 pt. Group headings are light, never a stack of heavy headings. |
+| Lists: one roomy row per item, details and actions one level deeper | `BrandRow`: icon, name, one line, status, chevron. An assignment's Update, policy and Remove live in its sheet; files on a drive, drive settings and catalog entries open sheets. Rows carry no buttons. |
+| Edit is an icon beside the thing | A gear beside a drive's name opens its settings; a pen beside a custom source's name edits it. |
+| Destructive: alone at the bottom, filled red, always confirmed; trash only when something is deleted | `DestructiveButtonStyle` at the end of the page or sheet, then a `ConfirmSheet`: Unregister Drive (no trash: nothing is deleted), Remove assignment / Delete ISO from Drive (trash), Delete Source, Clear Update History. Erase and Flash is the flash sheet's one action and is filled red. |
+| Neutral actions are plain text; never a row of same-looking buttons | `PlainActionStyle`: Cancel, Eject, Rescan, Files on drive, Check now, Clear finished, Pause, Resume. |
+| No eyebrows, no handwritten marks, no containers on rows | Rows and tiles sit on the ground. The only filled blocks are `Callout`s (warnings, failures) and sheet footers. |
+
+### 5.3 Structure
+
+- **Shell** (`RootView`): `NavigationSplitView` with a hand-drawn brand sidebar (icon and name, All Drives, each drive with its status mark, Catalog, Activity with an active-transfer count, Settings; check interval and "Check now" muted at the foot). The selected row is lime with ink text. Eject moved from the sidebar row to the drive page. Settings has one entry point: the sidebar page, which ⌘, and the app menu also open. About opens as a sheet from Settings and from the app menu.
+- **Drives** (`DrivesView`): list page. Hero: updates waiting across drives. First run: three numbered steps and Register Drive as the primary.
+- **Ventoy drive** (`DriveDetailView`): hero status and capacity; Eject and Rescan as plain text; + adds an ISO; assignment rows open the assignment sheet; Update All pinned when more than one is stale; Files on drive and drive settings in sheets.
+- **Flashed drive** (`FlashedDriveDetailView`): the one image as hero, device details muted, the flash action as the pinned primary, read-back and Unregister in its settings sheet.
+- **Confirmations** (`UpdateConfirmationSheet`, `FlashConfirmationSheet`, local-file copy and flash): `BrandSheet` with the plan, warnings as callouts, Cancel plain, one action. The flash sheet names the exact device and stays disabled while the safety gate fails.
+- **Catalog** (`CatalogView`): list page grouped by organisation; an entry's sheet holds channels, sizes, check times, the publisher link, and Edit/Delete for custom sources.
+- **Activity** (`ActivityView`): the current transfer as hero with a lime bar (indeterminate while hashing); other transfers and interrupted downloads below; history muted.
+- **Settings** (`SettingsView`): About first, then the groups as before, with Clear Update History alone at the bottom.
+- **Screenshots**: `IsotopeTests/ScreenSnapshotTests*.swift` renders every page and sheet from fixture data in light and dark when `TEST_RUNNER_ISOTOPE_SNAPSHOT_DIR` is set (skipped otherwise). No real drive, state folder or network is involved.
 
 ## 6. Edge cases & policies
 
@@ -334,6 +359,6 @@ Settings and notifications: `AppSettings` reads `UserDefaults.standard` at hoste
 - Nothing is persisted, so `drives.json`, `history.json`, `custom-sources.json` and `release-cache.json` are unchanged.
 - **The confirmed stick is the stick written.** `FlashRequest` carries `expectedHardwareID` and `expectedSizeBytes` (both required) from the confirmed plan; `startFlash` (through `flashStartRefusal`, which has no side effects) refuses unless `attachedDevice(for:)` is still at the plan's BSD name with the plan's hardware ID. `startLocalFlash` asks the same question before it registers anything, throws `LocalFileError.refused(reason)` so the sheet shows why, and unregisters a drive it registered if the start is refused after all. `HardwareID.confirmsSameDevice` is stricter than the tracking match: a confirmed identity that had a serial needs the same serial back, and only one without a serial falls back to model and capacity. In `FlashEngine`, `checkDevice` (a fresh `io.describe`, the identity comparison with `HardwareID.confirmsSameDevice`, then the gate) runs at step 1, at step 3 together with the contents hold re-check (`flashOfferWithdrawnReason`, which ignores the "flash in flight" suppression because a warning that appears after the confirmation is the point), and once more after `openForWriting` returns and before the first write; a mismatch there calls `handle.abort()` and throws `FlashError.deviceChanged`; any other refusal at that point (a transient unreadable partition table) also aborts and then asks `io.remount` to put the same stick back as it was found, and so does a failed or cancelled `openForWriting`; before either remount a fresh `describe` must still show the confirmed stick (`confirmsSameDevice`), so a swapped or vanished stick is never remounted. A stick that reports no identity is not taken for the confirmed one. Physically swapping sticks mid-flash is covered by tests with fake IO only.
 
-## 22. Proposed brand redesign
+## 22. Brand redesign (2026, implements PRD F75)
 
-The [2026 redesign proposal](redesign-2026.md) and its [clickable prototype](prototype/index.html) explore direction H with the existing macOS drive flows. This is a design for review, not an implemented change. The current architecture and safety gates remain in force.
+The [2026 redesign proposal](redesign-2026.md) and its [clickable prototype](prototype/index.html) were the steer; §5 describes what shipped. The architecture, the on-disk formats and every safety gate are unchanged: the redesign moved controls between pages and sheets, it did not change what they do.

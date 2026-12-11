@@ -8,7 +8,7 @@ Isotope tracks which operating systems live on which of your USB sticks, notices
 
 Requires macOS 14 or later. Universal binary (Apple Silicon + Intel). No third-party dependencies.
 
-![A registered Ventoy drive in Isotope, listing six assigned operating systems with their current and available versions](docs/screenshots/drive-ventoy.png)
+![A registered Ventoy drive in Isotope: the drive name as a large title, two updates available, four assigned ISOs with their installed and latest versions, and Update All at the bottom](docs/screenshots/drive-ventoy.png)
 
 *A registered Ventoy drive. Each row shows what is on the stick, what is available, and how big it is.*
 
@@ -34,7 +34,7 @@ An entry ships only when its version can be resolved from a stable machine-reada
 
 Anything not in the catalog can be added as a custom source. There are four detection mechanisms, each with a live "Test" button so you can see exactly what it parses before saving.
 
-![The Catalog view listing Ubuntu flavours, each with its LTS and Latest channel, resolved version, and source](docs/screenshots/catalog.png)
+![The Catalog page listing Ubuntu flavours, one row each with their channels and versions](docs/screenshots/catalog.png)
 
 *The catalog, grouped by organization. Every channel names the source it was resolved from and when it was last checked.*
 
@@ -59,7 +59,7 @@ The file list lasts until you quit Isotope. **Remove** clears a file from the li
 - Updates always require explicit confirmation. Nothing is ever flashed or replaced automatically.
 - Downloaded ISOs are deleted as soon as they are on the drive (on by default). The cache is there to save a second download, not to keep a second copy of what you are already carrying on a stick. An image another queued drive still needs is kept until that drive has it too, and a failed copy keeps its download for the retry.
 
-![The Activity view showing download and copy history, including a failed copy and two out-of-space errors](docs/screenshots/activity.png)
+![The Activity page with the current download as its hero, an interrupted download and the history below](docs/screenshots/activity.png)
 
 *Activity records every download, copy and flash. Failures stay in the history with the reason they failed.*
 
@@ -88,9 +88,9 @@ One distribution server can be slow or far away from you. For entries whose publ
 
 Register a mounted Ventoy volume, assign the ISOs you want tracked, and Isotope replaces them in place as new releases ship. It identifies drives by volume UUID and warns if a registered drive is reformatted.
 
-ISOs already sitting on the drive are matched against the catalog and offered under "Found on this drive", one click to start tracking one, or to pin it. Files it can't identify are listed, and Isotope never changes them on its own. Every ISO shows its size, so it is clear where a full stick went.
+ISOs already sitting on the drive are matched against the catalog and listed under **Files on drive**; open one to choose **Track Latest** or **Pin as Is**. Files it can't identify are listed, and Isotope never changes them on its own. Every ISO shows its size, so it is clear where a full stick went.
 
-To get rid of an ISO, remove its assignment and choose **Remove and Delete ISO**, or **Stop Tracking, Keep File** to leave it on the stick. Untracked and unrecognised files can be deleted from their right-click menu. Deletes are permanent rather than to the Trash, because on a USB stick the Trash keeps the space in use. The eject button sits on the drive's sidebar row, as in Finder.
+To get rid of an ISO, open its row, choose **Remove…** and then **Delete ISO**, or **Stop Tracking** to leave it on the stick. Untracked and unrecognised files are listed under **Files on drive**, where each one has **Delete from Drive…**. Every delete asks first, and deletes are permanent rather than to the Trash, because on a USB stick the Trash keeps the space in use. **Eject** is on the drive's page, and in its sidebar row's right-click menu.
 
 ### Flashed drives
 
@@ -186,10 +186,11 @@ IsotopeCore/          Swift package, platform-agnostic, Foundation only
 Isotope/              macOS app
   Services/           Downloads, updates, flashing, device enumeration, probes
   Stores/             AppStore (observable state) + settings
+  Brand/              Colours, Archivo type, buttons, rows and sheets
   Views/              SwiftUI
-  Resources/          catalog.json, the built-in OS catalog
+  Resources/          catalog.json, the built-in OS catalog, the Archivo font
 IsotopeTests/         App-layer tests
-Scripts/              verify-catalog.sh, make-app-icon.swift
+Scripts/              verify-catalog.sh, make-app-icon.swift, icon/ (approved artwork)
 docs/                 BRD, PRD, technical design
 ```
 
@@ -210,7 +211,7 @@ All state is human-readable JSON.
 
 The cache does not accumulate. By default an ISO is deleted the moment it has been copied or flashed, so `~/Library/Caches/Isotope/` stays near empty between updates; what remains is interrupted downloads and anything still in use. Turn *Delete a downloaded ISO once it is on the drive* off in Settings and ISOs are kept instead, up to the cache limit (20 GB by default, LRU, clearable in Settings). That is worth it if the same image goes onto several drives on different days, since the second drive then needs no download.
 
-![Isotope's Settings window showing check interval, notification, download, cache and Windows options](docs/screenshots/settings.png)
+![Isotope's Settings page: About first, then check interval, notification and download options](docs/screenshots/settings.png)
 
 *Settings. Every option that changes what touches your disk explains itself in place.*
 
@@ -226,7 +227,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 322 unit tests in `IsotopeCore`, 346 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 322 unit tests in `IsotopeCore`, 350 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 
@@ -242,8 +243,10 @@ The most useful bug report names the drive type, the entry, and what the row sai
 
 ## Documentation
 
-`docs/` holds the full specification: [BRD.md](docs/BRD.md) (scope and rationale), [PRD.md](docs/PRD.md) (numbered requirements, including every addendum), and [DESIGN.md](docs/DESIGN.md) (architecture and technical decisions).
+`docs/` holds the full specification: [BRD.md](docs/BRD.md) (scope and rationale), [PRD.md](docs/PRD.md) (numbered requirements, including every addendum), and [DESIGN.md](docs/DESIGN.md) (architecture and technical decisions). The 2026 redesign's [before and after screens](docs/redesign-2026/screens/index.html) show every page and sheet in light and dark.
 
 ## License
 
 Copyright (c) 2026 Sahil Saleem. Licensed under GPL-3.0: you may reuse, change and sell it, but anything you distribute that includes it must stay GPL-3.0 with source. See [LICENSE](LICENSE).
+
+The bundled Archivo font is © The Archivo Project Authors, under the SIL Open Font License 1.1 ([Isotope/Resources/Fonts/Archivo-OFL.txt](Isotope/Resources/Fonts/Archivo-OFL.txt)).

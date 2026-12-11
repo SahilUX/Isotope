@@ -24,16 +24,16 @@ enum UpdateError: LocalizedError, Equatable {
         case .driveReadOnly(let name):
             return "“\(name)” is mounted read-only, so Isotope cannot write to it. Check the drive's write-protect switch, or remount it."
         case .bookmarkUnresolvable(let name):
-            return "Isotope lost its permission to write to “\(name)”. Unregister the drive and register it again — nothing on it is changed."
+            return "Isotope lost its permission to write to “\(name)”. Unregister the drive and register it again. Nothing on it is changed."
         case .noDownloadURL(let entryName):
             return "The latest release of \(entryName) does not publish a direct ISO link, so Isotope cannot download it automatically."
         case .windowsManual(let entryName):
-            return "\(entryName) has to be downloaded from Microsoft by hand — its links are session-generated and expire. Use “Get Windows ISO…” to start."
+            return "\(entryName) has to be downloaded from Microsoft by hand: its links are session-generated and expire. Use “Get Windows ISO…” to start."
         case .insufficientSpace(let shortfall, let driveName):
             let needed = ByteCountFormatter.string(fromByteCount: shortfall, countStyle: .file)
-            return "“\(driveName)” does not have room for this ISO — it is \(needed) short, even after removing the version being replaced. Free up space and try again."
+            return "“\(driveName)” does not have room for this ISO. It is \(needed) short, even after removing the version being replaced. Free up space and try again."
         case .checksumMismatch(let fileName):
-            return "Checksum mismatch on “\(fileName)” — the download was corrupted or the source's checksum file is stale. The file was discarded; try again."
+            return "Checksum mismatch on “\(fileName)”. The download was corrupted or the source's checksum file is stale. The file was discarded; try again."
         case .downloadFailed(let message):
             return message
         case .extractionFailed(let message):
@@ -41,7 +41,7 @@ enum UpdateError: LocalizedError, Equatable {
         case .copyFailed(let message):
             return "The copy to the drive failed: \(message)"
         case .driveVanished(let name):
-            return "“\(name)” was disconnected during the copy. Nothing usable was left behind — the partial file is cleaned up when the drive is reconnected."
+            return "“\(name)” was disconnected during the copy. Nothing usable was left behind. The partial file is cleaned up when the drive is reconnected."
         case .cancelled:
             return "The update was cancelled."
         }
@@ -613,7 +613,7 @@ actor UpdateEngine {
         guard copied < expected else {
             return "The copy came out at \(landed) instead of \(wanted). It was discarded; try again."
         }
-        return "Only \(landed) of the \(wanted) ISO reached “\(driveName)” — the drive filled up. The partial file was discarded; free up space and try again."
+        return "Only \(landed) of the \(wanted) ISO reached “\(driveName)”. The drive filled up. The partial file was discarded; free up space and try again."
     }
 
     private static func fileSize(_ url: URL) -> Int64? {

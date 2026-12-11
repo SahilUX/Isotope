@@ -131,7 +131,7 @@ final class UpdateNotificationTests: XCTestCase {
                               fileName: "ubuntu-24.04.4.iso")
         let request = UpdateRequest(driveID: drive.id, driveName: drive.displayName,
                                     assignmentID: UUID(), entryID: "ubuntu", channelID: "lts",
-                                    title: "Ubuntu Desktop — LTS", release: release)
+                                    title: "Ubuntu Desktop · LTS", release: release)
 
         store.beginOperation(for: request)
         XCTAssertTrue(store.hasOperationsInFlight(store.drive(id: drive.id)!))

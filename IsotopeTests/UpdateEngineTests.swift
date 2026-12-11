@@ -105,7 +105,7 @@ final class UpdateEngineTests: XCTestCase {
     private func run(_ fixture: Fixture, keepReplacedAsPinned: Bool = false) async {
         let request = UpdateRequest(driveID: fixture.driveID, driveName: "VENTOY",
                                     assignmentID: fixture.assignmentID, entryID: "ubuntu",
-                                    channelID: "lts", title: "Ubuntu Desktop — LTS",
+                                    channelID: "lts", title: "Ubuntu Desktop · LTS",
                                     release: fixture.release,
                                     keepReplacedAsPinned: keepReplacedAsPinned)
         await fixture.engine.enqueue([request])
@@ -532,13 +532,13 @@ final class UpdateEngineTests: XCTestCase {
                               sha256: "def456", sizeBytes: 256 * 1024)
         return UpdateRequest(driveID: fixture.driveID, driveName: "VENTOY",
                              assignmentID: assignment.id, entryID: "debian", channelID: "netinst",
-                             title: "Debian — netinst", release: release)
+                             title: "Debian · netinst", release: release)
     }
 
     private func ubuntuRequest(_ fixture: Fixture) -> UpdateRequest {
         UpdateRequest(driveID: fixture.driveID, driveName: "VENTOY",
                       assignmentID: fixture.assignmentID, entryID: "ubuntu", channelID: "lts",
-                      title: "Ubuntu Desktop — LTS", release: fixture.release)
+                      title: "Ubuntu Desktop · LTS", release: fixture.release)
     }
 
     private func gate(_ fixture: Fixture) throws -> (UpdateEngine, GatedISOProvider) {

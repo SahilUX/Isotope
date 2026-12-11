@@ -52,6 +52,8 @@ final class DownloadsWatcher {
         ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
 
     func start() {
+        // Hosted tests render fixture state without inspecting the user's devices or files.
+        guard !LaunchEnvironment.isRunningUnderTest else { return }
         guard task == nil else { return }
         isWatching = true
         scan()

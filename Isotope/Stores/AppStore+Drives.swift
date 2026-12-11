@@ -27,13 +27,13 @@ enum DriveIssue: Equatable, Sendable {
         switch self {
         case .changed(let name, let found):
             let identity = found.map { "now identifies as \($0)" } ?? "no longer reports a volume UUID"
-            return "The volume “\(name)” \(identity), which does not match this registration. It was probably reformatted or replaced. Unregister this drive and register it again — no files were touched."
+            return "The volume “\(name)” \(identity), which does not match this registration. It was probably reformatted or replaced. Unregister this drive and register it again. No files were touched."
         case .unreadable(let detail):
             return detail
         case .ventoyLayout(let label, let expected):
-            return "This device is now set up as a Ventoy drive (\(label)), not \(expected). Isotope will not offer to flash it, because that would erase Ventoy and everything on it. Unregister it and register it as a Ventoy drive instead — nothing on it has been touched."
+            return "This device is now set up as a Ventoy drive (\(label)), not \(expected). Isotope will not offer to flash it, because that would erase Ventoy and everything on it. Unregister it and register it as a Ventoy drive instead. Nothing on it has been touched."
         case .contentsChanged(let label, let expected):
-            return "This device now reports the volume “\(label)”, which does not look like \(expected). It was probably written with something else, so Isotope offers no update for it. Choose the image it should hold with Change Image (the same one is fine) or unregister it — nothing on it has been touched."
+            return "This device now reports the volume “\(label)”, which does not look like \(expected). It was probably written with something else, so Isotope offers no update for it. Choose the image it should hold with Change Image (the same one is fine) or unregister it. Nothing on it has been touched."
         }
     }
 }
