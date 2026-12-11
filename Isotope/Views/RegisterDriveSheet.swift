@@ -11,7 +11,7 @@ struct RegisterDriveSheet: View {
     @Environment(DriveMonitor.self) private var monitor
     @Environment(\.dismiss) private var dismiss
 
-    @State private var kind: DriveKind = .ventoy
+    @State private var kind: DriveKind
     @State private var selectedDevice: FlashDevice.ID?
     @State private var selectedEntryID: String?
     @State private var selectedChannelID: String?
@@ -21,39 +21,39 @@ struct RegisterDriveSheet: View {
     @State private var detectedMatch: VolumeLabelMatch?
     @State private var error: String?
 
+    /// `initialKind` only picks which half of the choice is showing first
+    /// (the snapshot harness renders the flashed half); the default is Ventoy.
+    init(initialKind: DriveKind = .ventoy) {
+        _kind = State(initialValue: initialKind)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Register Drive").font(.title2.weight(.semibold))
-            Picker("Drive type", selection: $kind) {
-                Text("Ventoy drive").tag(DriveKind.ventoy)
-                Text("Flashed drive").tag(DriveKind.flashed)
+        BrandSheet("Register Drive") {
+            VStack(alignment: .leading, spacing: Space.s) {
+                SheetSegmentedChoice(selection: $kind,
+                                     options: [("Ventoy drive", .ventoy), ("Flashed drive", .flashed)],
+                                     accessibilityTitle: "Drive type")
+                Text(LocalizedStringKey(kindExplanation))
+                    .font(.body)
+                    .foregroundStyle(Brand.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            Text(kindExplanation)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
             if kind == .flashed { flashedBody }
 
             if let error {
-                Text(error).font(.callout).foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                Callout(kind: .failure, title: error)
             }
-
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(kind == .ventoy ? "Choose Volume…" : selectedEntryID == "local-file" ? "Continue…" : "Register") { register() }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(kind == .flashed && !canRegisterFlashed)
-            }
+        } footer: {
+            Button("Cancel", role: .cancel) { dismiss() }
+                .buttonStyle(.plainAction)
+                .keyboardShortcut(.cancelAction)
+            Spacer()
+            Button(kind == .ventoy ? "Choose Volume…" : selectedEntryID == "local-file" ? "Continue…" : "Register") { register() }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.primary)
+                .disabled(kind == .flashed && !canRegisterFlashed)
         }
-        .padding(20)
-        .frame(width: 520)
         .onAppear { monitor.refreshDevices() }
         .onChange(of: selectedDevice) { _, deviceID in preselectDetectedImage(deviceID: deviceID) }
         .onChange(of: selectedEntryID) { _, entryID in
@@ -110,73 +110,127 @@ struct RegisterDriveSheet: View {
     @ViewBuilder
     private var flashedBody: some View {
         let devices = store.registrableDevices()
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Device").font(.headline)
+        VStack(alignment: .leading, spacing: Space.s) {
+            SheetFieldLabel("Device")
             if devices.isEmpty {
                 Text("No eligible USB device is attached. Isotope only lists external, removable USB devices that are not the disk macOS runs from.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(.body)
+                    .foregroundStyle(Brand.muted)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                List(devices, selection: $selectedDevice) { device in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(device.displayName)
-                        Text(device.subtitle).font(.caption).foregroundStyle(.secondary)
-                        // PRD F40: a dd-flashed stick keeps its ISO's volume
-                        // label, so say what it looks like before anything is
-                        // written. Read from DiskArbitration — no admin, no
-                        // raw reads, and never presented as certain.
-                        if let detected = store.detectedContentsSummary(for: device) {
-                            Label("Appears to contain: \(detected)", systemImage: "opticaldisc")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        if device.hardwareID?.isStrongIdentity == false {
-                            // PRD F27: no serial → vendor+product+capacity only.
-                            Label("This device reports no serial number, so Isotope identifies it by model and capacity.",
-                                  systemImage: "exclamationmark.triangle")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(devices) { device in
+                        deviceChoice(device)
                     }
-                    .tag(device.id)
                 }
-                .frame(height: 140)
-                .border(.separator)
             }
+        }
+        .padding(.top, Space.xs)
 
-            Text("Image").font(.headline).padding(.top, 4)
+        VStack(alignment: .leading, spacing: Space.s) {
+            SheetFieldLabel("Image")
             // PRD F32: entries with no direct ISO (Windows) are not offered.
             // PRD F38: grouped by organization, so flavours sit under Ubuntu.
-            Picker("Entry", selection: $selectedEntryID) {
-                Text("Local file…").tag(String?.some("local-file"))
-                Text("Choose…").tag(String?.none)
+            Menu {
+                imageMenuItem("Local file…", tag: "local-file")
+                imageMenuItem("Choose…", tag: nil)
                 ForEach(store.flashableEntries.groupedByOrganization(), id: \.organization) { group in
                     Section(group.organization) {
                         ForEach(group.entries) { entry in
-                            Text(entry.name).tag(String?.some(entry.id))
+                            imageMenuItem(entry.name, tag: entry.id)
                         }
                     }
                 }
+            } label: {
+                BrandMenuLabel(text: imageMenuTitle)
             }
-            .labelsHidden()
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Entry")
             if selectedEntryID == "local-file", let file = selectedLocalFile {
-                HStack {
-                    Text(file.name).lineLimit(1).help(file.url.path)
+                HStack(spacing: Space.m) {
+                    Text(file.name)
+                        .font(.body)
+                        .foregroundStyle(Brand.ink)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(file.url.path)
                     Button("Choose another…") { chooseLocalFile() }
+                        .buttonStyle(.plainAction)
                 }
-                .font(.caption)
             }
             if let channels = selectedEntry?.flashableChannels, channels.count > 1 {
-                Picker("Channel", selection: $selectedChannelID) {
-                    ForEach(channels) { channel in
-                        Text(channel.name).tag(String?.some(channel.id))
+                BrandPicker(title: "Channel",
+                            selection: Binding(get: { resolvedChannelID }, set: { selectedChannelID = $0 }),
+                            options: channels.map { (label: $0.name, value: String?.some($0.id)) })
+            }
+            HelpText("A flashed drive holds exactly one image. You can change which one later.")
+        }
+    }
+
+    /// One eligible device: a lime mark when chosen, no container (design.md §1e.2).
+    private func deviceChoice(_ device: FlashDevice) -> some View {
+        let isSelected = selectedDevice == device.id
+        return Button {
+            selectedDevice = device.id
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: Space.m) {
+                SheetChoiceMark(isSelected: isSelected)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(device.displayName)
+                        .font(.rowTitle)
+                        .foregroundStyle(Brand.ink)
+                    Text(device.subtitle)
+                        .font(.meta)
+                        .foregroundStyle(Brand.muted)
+                    // PRD F40: a dd-flashed stick keeps its ISO's volume
+                    // label, so say what it looks like before anything is
+                    // written. Read from DiskArbitration — no admin, no
+                    // raw reads, and never presented as certain.
+                    if let detected = store.detectedContentsSummary(for: device) {
+                        Label("Appears to contain: \(detected)", systemImage: "opticaldisc")
+                            .font(.meta)
+                            .foregroundStyle(Brand.muted)
+                    }
+                    if device.hardwareID?.isStrongIdentity == false {
+                        // PRD F27: no serial → vendor+product+capacity only.
+                        Label {
+                            Text("This device reports no serial number, so Isotope identifies it by model and capacity.")
+                                .foregroundStyle(Brand.ink)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Brand.amber)
+                        }
+                        .font(.meta)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                Spacer(minLength: 0)
             }
-            Text("A flashed drive holds exactly one image. You can change which one later.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .padding(.vertical, Space.s)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func imageMenuItem(_ title: String, tag: String?) -> some View {
+        Button {
+            selectedEntryID = tag
+        } label: {
+            if selectedEntryID == tag {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+    }
+
+    private var imageMenuTitle: String {
+        switch selectedEntryID {
+        case "local-file": return "Local file…"
+        case nil: return "Choose…"
+        case let id?: return store.entry(id: id)?.name ?? "Choose…"
         }
     }
 
@@ -279,5 +333,78 @@ struct RegisterDriveSheet: View {
     private func requestNotificationPermission() {
         let notifications = store.notifications
         Task { await notifications.requestAuthorization() }
+    }
+}
+
+// MARK: - Sheet controls
+
+/// A small form label above a field or choice.
+struct SheetFieldLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.metaStrong)
+            .foregroundStyle(Brand.muted)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The mark beside one choice in a list of choices: a lime disc with a check
+/// when chosen, an empty ring otherwise. Never colour alone: the check is the signal.
+struct SheetChoiceMark: View {
+    let isSelected: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(isSelected ? Brand.lime : .clear)
+                .overlay(Circle().strokeBorder(isSelected ? Brand.lime : Brand.muted, lineWidth: 1.5))
+                .frame(width: 18, height: 18)
+            if isSelected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .heavy))
+                    .foregroundStyle(Brand.onAccent)
+            }
+        }
+        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A brand segmented control: a surface capsule, the chosen segment lime with
+/// #111 text. For a handful of short, mutually exclusive options.
+struct SheetSegmentedChoice<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [(label: String, value: Value)]
+    let accessibilityTitle: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { index in
+                let option = options[index]
+                let isSelected = option.value == selection
+                Button {
+                    selection = option.value
+                } label: {
+                    Text(option.label)
+                        .font(.brand(13, weight: .semibold))
+                        .foregroundStyle(isSelected ? Brand.onAccent : Brand.ink)
+                        .lineLimit(1)
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, minHeight: 28)
+                        .background(Capsule().fill(isSelected ? Brand.lime : .clear))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(Brand.surface))
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(accessibilityTitle)
     }
 }

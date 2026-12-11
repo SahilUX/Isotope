@@ -36,54 +36,46 @@ struct CustomSourceSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(existing == nil ? "New Custom Source" : "Edit Custom Source")
-                .font(.title3.bold())
-                .padding([.top, .horizontal], 20)
-
-            Form {
-                Section {
-                    TextField("Name", text: $name, prompt: Text("e.g. SystemRescue"))
-                    TextField("Project page", text: $homepage, prompt: Text("https:// (optional)"))
-                }
-
-                Section("How should Isotope find the latest version?") {
-                    Picker("Mechanism", selection: $mechanism) {
-                        ForEach(Self.userMechanisms, id: \.self) { mechanism in
-                            Text(MechanismCopy.title(mechanism)).tag(mechanism)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-
-                    Text(MechanismCopy.explanation(mechanism))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Section { mechanismFields }
-
-                Section { testResult }
+        BrandSheet(existing == nil ? "New Custom Source" : "Edit Custom Source", width: 560) {
+            VStack(alignment: .leading, spacing: Space.m) {
+                field("Name", text: $name, prompt: "e.g. SystemRescue")
+                field("Project page", text: $homepage, prompt: "https:// (optional)")
             }
-            .formStyle(.grouped)
-            .onChange(of: mechanism) { testState = .idle }
 
-            Divider()
-            HStack {
-                Button("Test") { runTest() }
-                    .disabled(!canTest || isTesting)
-                if isTesting { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Save") { save() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canSave)
+            VStack(alignment: .leading, spacing: Space.s) {
+                Text("How should Isotope find the latest version?")
+                    .font(.bodyStrong)
+                    .foregroundStyle(Brand.ink)
+                SheetSegmentedChoice(selection: $mechanism,
+                                     options: Self.userMechanisms.map { (label: MechanismCopy.title($0), value: $0) },
+                                     accessibilityTitle: "Mechanism")
+                HelpText(MechanismCopy.explanation(mechanism))
             }
-            .padding(20)
+            .padding(.top, Space.s)
+
+            VStack(alignment: .leading, spacing: Space.m) { mechanismFields }
+
+            VStack(alignment: .leading, spacing: Space.s) {
+                HStack(spacing: Space.s) {
+                    Button("Test") { runTest() }
+                        .buttonStyle(.plainAction)
+                        .disabled(!canTest || isTesting)
+                    if isTesting { ProgressView().controlSize(.small) }
+                }
+                testResult
+            }
+            .padding(.top, Space.s)
+        } footer: {
+            Button("Cancel", role: .cancel) { dismiss() }
+                .buttonStyle(.plainAction)
+                .keyboardShortcut(.cancelAction)
+            Spacer()
+            Button("Save") { save() }
+                .buttonStyle(.primary)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSave)
         }
-        .frame(width: 560, height: 620)
+        .onChange(of: mechanism) { testState = .idle }
         .onAppear(perform: loadExisting)
     }
 
@@ -93,36 +85,50 @@ struct CustomSourceSheet: View {
     private var mechanismFields: some View {
         switch mechanism {
         case .checksumFile:
-            TextField("Checksum file URL", text: $url,
-                      prompt: Text("https://example.org/current/SHA256SUMS"))
+            field("Checksum file URL", text: $url, prompt: "https://example.org/current/SHA256SUMS")
             patternField("Filename pattern", hint: #"foo-(\d+\.\d+)-amd64\.iso"#)
-            TextField("Download base URL", text: $downloadBase,
-                      prompt: Text("optional — only if the ISO isn’t next to the checksum file"))
+            field("Download base URL", text: $downloadBase,
+                  prompt: "optional — only if the ISO isn’t next to the checksum file")
         case .gitHubReleases:
-            TextField("Repository", text: $repo, prompt: Text("owner/name"))
+            field("Repository", text: $repo, prompt: "owner/name")
             patternField("Asset name pattern", hint: #"\.iso$"#)
         case .staticURL:
-            TextField("ISO URL", text: $url, prompt: Text("https://example.org/latest/foo.iso"))
-            TextField("Checksum URL", text: $checksumURL,
-                      prompt: Text("optional — without it downloads are marked unverified"))
+            field("ISO URL", text: $url, prompt: "https://example.org/latest/foo.iso")
+            field("Checksum URL", text: $checksumURL,
+                  prompt: "optional — without it downloads are marked unverified")
         case .pageScrape:
-            TextField("Page URL", text: $url, prompt: Text("https://example.org/download/"))
+            field("Page URL", text: $url, prompt: "https://example.org/download/")
             patternField("Link pattern", hint: #"foo-(\d+\.\d+)\.iso$"#)
-            TextField("Checksum suffix", text: $checksumSuffix,
-                      prompt: Text("optional — e.g. .sha256, appended to the ISO URL"))
+            field("Checksum suffix", text: $checksumSuffix,
+                  prompt: "optional — e.g. .sha256, appended to the ISO URL")
         case .jsonFeed, .windowsManual:
             Text("This mechanism is only used by built-in catalog entries.")
-                .foregroundStyle(.secondary)
+                .font(.body)
+                .foregroundStyle(Brand.muted)
+        }
+    }
+
+    /// A labelled brand field: the label above, a filled field below.
+    private func field(_ title: String, text: Binding<String>, prompt: String,
+                       monospaced: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            SheetFieldLabel(title)
+            if monospaced {
+                TextField(title, text: text, prompt: Text(prompt))
+                    .textFieldStyle(.brandMono)
+                    .labelsHidden()
+            } else {
+                TextField(title, text: text, prompt: Text(prompt))
+                    .textFieldStyle(.brand)
+                    .labelsHidden()
+            }
         }
     }
 
     private func patternField(_ title: String, hint: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TextField(title, text: $pattern, prompt: Text(hint))
-                .font(.body.monospaced())
-            Text("A regular expression. The first capture group is the version.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Space.xs) {
+            field(title, text: $pattern, prompt: hint, monospaced: true)
+            HelpText("A regular expression. The first capture group is the version.")
         }
     }
 
@@ -132,36 +138,27 @@ struct CustomSourceSheet: View {
     private var testResult: some View {
         switch testState {
         case .idle:
-            Text("Run Test to see what this source resolves to before saving.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            HelpText("Run Test to see what this source resolves to before saving.")
         case .running:
-            Label("Checking the source…", systemImage: "clock")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            StatusLabel(.checking, "Checking the source…")
         case .success(let release):
-            VStack(alignment: .leading, spacing: 4) {
-                Label("Resolved", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                LabeledContent("Version", value: release.version.raw)
-                LabeledContent("File", value: release.fileName.isEmpty ? "—" : release.fileName)
-                LabeledContent("URL", value: release.isoURL?.absoluteString ?? "—")
-                LabeledContent("Checksum",
-                               value: release.isVerifiable
-                                   ? "found (SHA-256)"
-                                   : "none — downloads will be marked unverified")
+            VStack(alignment: .leading, spacing: Space.s) {
+                StatusLabel(.good, "Resolved")
+                DetailLine(label: "Version", value: release.version.raw)
+                DetailLine(label: "File", value: release.fileName.isEmpty ? "—" : release.fileName)
+                DetailLine(label: "URL", value: release.isoURL?.absoluteString ?? "—", monospaced: true)
+                DetailLine(label: "Checksum",
+                           value: release.isVerifiable
+                               ? "found (SHA-256)"
+                               : "none — downloads will be marked unverified")
                 if let size = release.sizeBytes {
-                    LabeledContent("Size",
-                                   value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                    DetailLine(label: "Size",
+                               value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                 }
             }
-            .font(.callout)
-            .textSelection(.enabled)
         case .failure(let message):
-            VStack(alignment: .leading, spacing: 4) {
-                Label("Check failed", systemImage: "xmark.octagon.fill").foregroundStyle(.red)
-                Text(message).font(.callout).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            // The fields above stay editable: fix and Test again.
+            Callout(kind: .failure, title: "Check failed", message: message)
         }
     }
 

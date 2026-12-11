@@ -16,33 +16,18 @@ struct UpdateConfirmationSheet: View {
     @State private var pinnedItemIDs: Set<UUID> = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(plan.items) { item in
-                        PlanRow(item: item, keepAsPinnedCopy: keepBinding(for: item))
-                    }
-                    if plan.hasUnverified { unverifiedWarning }
-                    if !plan.manualItems.isEmpty { manualNotice }
+        BrandSheet(title, subtitle: subtitle, width: 460) {
+            VStack(alignment: .leading, spacing: Space.l) {
+                ForEach(plan.items) { item in
+                    PlanRow(item: item, keepAsPinnedCopy: keepBinding(for: item))
                 }
-                .padding(16)
             }
-            Divider()
+            .padding(.top, Space.s)
+            if plan.hasUnverified { unverifiedWarning }
+            if !plan.manualItems.isEmpty { manualNotice }
+        } footer: {
             footer
         }
-        .frame(width: 460)
-        .frame(maxHeight: 520)
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.headline)
-            Text(subtitle).font(.callout).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
     }
 
     private var title: String {
@@ -60,21 +45,15 @@ struct UpdateConfirmationSheet: View {
     }
 
     private var unverifiedWarning: some View {
-        Label {
-            Text("One or more of these sources publishes no SHA-256 checksum, so Isotope cannot verify the download. It will be copied as-is.")
-        } icon: {
-            Image(systemName: "exclamationmark.shield.fill").foregroundStyle(.orange)
-        }
-        .font(.callout)
+        Callout(kind: .warning,
+                title: "Unverified download",
+                message: "One or more of these sources publishes no SHA-256 checksum, so Isotope cannot verify the download. It will be copied as-is.")
     }
 
     private var manualNotice: some View {
-        Label {
-            Text("\(plan.manualItems.map(\.title).joined(separator: ", ")) must be downloaded from the vendor by hand, so \(plan.manualItems.count == 1 ? "it is" : "they are") skipped here — \(automatableSummary) will be updated now. Use “Get ISO…” on the row afterwards.")
-        } icon: {
-            Image(systemName: "hand.raised.fill").foregroundStyle(.secondary)
-        }
-        .font(.callout)
+        Callout(kind: .info,
+                title: "Skipped — manual download",
+                message: "\(plan.manualItems.map(\.title).joined(separator: ", ")) must be downloaded from the vendor by hand, so \(plan.manualItems.count == 1 ? "it is" : "they are") skipped here — \(automatableSummary) will be updated now. Use “Get ISO…” on the row afterwards.")
     }
 
     private var confirmButtonTitle: String {
@@ -109,19 +88,19 @@ struct UpdateConfirmationSheet: View {
                 })
     }
 
+    @ViewBuilder
     private var footer: some View {
-        HStack {
-            Spacer()
-            Button("Cancel", role: .cancel) { dismiss() }
-                .keyboardShortcut(.cancelAction)
-            Button(confirmButtonTitle) {
-                onConfirm(confirmedPlan)
-                dismiss()
-            }
-            .keyboardShortcut(.defaultAction)
-            .disabled(plan.automatableItems.isEmpty)
+        Button("Cancel", role: .cancel) { dismiss() }
+            .buttonStyle(.plainAction)
+            .keyboardShortcut(.cancelAction)
+        Spacer()
+        Button(confirmButtonTitle) {
+            onConfirm(confirmedPlan)
+            dismiss()
         }
-        .padding(16)
+        .buttonStyle(.primary)
+        .keyboardShortcut(.defaultAction)
+        .disabled(plan.automatableItems.isEmpty)
     }
 }
 
@@ -130,45 +109,43 @@ private struct PlanRow: View {
     @Binding var keepAsPinnedCopy: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text(item.title).fontWeight(.medium)
-                Text(versionArrow).foregroundStyle(.secondary)
-                Spacer()
+        VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.m) {
+                Text(item.title)
+                    .font(.rowTitle)
+                    .foregroundStyle(Brand.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: Space.s)
                 if item.needsManualDownload {
                     // PRD §5.4: spelled out on the row itself, so a mixed
                     // "Update All" cannot look like it covers this one.
-                    Text("Skipped — manual download")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.secondary.opacity(0.15), in: Capsule())
-                        .foregroundStyle(.secondary)
+                    StatusLabel(.idle, "Skipped — manual download")
                 } else if !item.isVerifiable {
                     // PRD F21: label it, clearly, at confirmation time.
-                    Text("Unverified")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.orange.opacity(0.18), in: Capsule())
-                        .foregroundStyle(.orange)
+                    StatusLabel(.warning, "Unverified")
                 }
             }
-            Text(detail).font(.caption).foregroundStyle(.secondary)
+            Text(versionArrow)
+                .font(.bodyStrong)
+                .foregroundStyle(item.needsManualDownload ? Brand.muted : Brand.ink)
+            Text(detail)
+                .font(.meta)
+                .foregroundStyle(Brand.muted)
+                .fixedSize(horizontal: false, vertical: true)
             // PRD F35: the one place several versions of an OS start living
             // side by side on purpose.
             if item.canKeepReplacedAsPinned {
                 Toggle("Keep current version on the drive as a pinned copy",
                        isOn: $keepAsPinnedCopy)
-                    .font(.caption)
-                    .toggleStyle(.checkbox)
-                    .padding(.top, 1)
+                    .toggleStyle(.brandCheckbox)
+                    .padding(.top, Space.xs)
                 if keepAsPinnedCopy, let old = item.installedFileName {
-                    Text("“\(old)” stays on the drive and is tracked as a pinned assignment — Isotope never updates or deletes it.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HelpText("“\(old)” stays on the drive and is tracked as a pinned assignment — Isotope never updates or deletes it.")
+                        .padding(.leading, 24)
                 }
             }
         }
-        .opacity(item.needsManualDownload ? 0.65 : 1)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var versionArrow: String {

@@ -20,84 +20,68 @@ struct FlashConfirmationSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.title)
-                    .foregroundStyle(.orange)
-                Text("Erase and flash “\(plan.device.displayName)”?")
-                    .font(.title3.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        BrandSheet("Erase and flash “\(plan.device.displayName)”?") {
+            // The warning comes before anything else (redesign D4).
+            Callout(kind: .warning,
+                    title: "Everything on this device will be erased.",
+                    message: "Isotope writes the whole device — there is no undo, and any files or volumes on it are gone.")
 
-            Text("Everything on this device will be erased. Isotope writes the whole device — there is no undo, and any files or volumes on it are gone.")
-                .fixedSize(horizontal: false, vertical: true)
-
-            GroupBox {
-                VStack(alignment: .leading, spacing: 6) {
-                    LabeledContent("Device", value: plan.device.displayName)
-                    LabeledContent("Size", value: ByteCountFormatter.string(
-                        fromByteCount: plan.deviceSizeBytes, countStyle: .file))
-                    LabeledContent("Device node", value: plan.device.blockDevicePath)
-                    if !plan.device.volumeNames.isEmpty {
-                        LabeledContent("Currently holds", value: plan.device.volumeNames.joined(separator: ", "))
-                    }
-                    Divider()
-                    LabeledContent("Image", value: "\(plan.title) \(plan.toVersion)")
-                    LabeledContent("File", value: plan.fileName)
-                    if let size = plan.isoSizeBytes {
-                        LabeledContent(plan.localFile == nil ? "Download" : "Image size",
-                                       value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-                    }
-                    if let from = plan.fromVersion {
-                        LabeledContent("Replaces", value: from)
-                    }
+            VStack(alignment: .leading, spacing: Space.s) {
+                DetailLine(label: "Device", value: plan.device.displayName)
+                DetailLine(label: "Size", value: ByteCountFormatter.string(
+                    fromByteCount: plan.deviceSizeBytes, countStyle: .file))
+                DetailLine(label: "Device node", value: plan.device.blockDevicePath, monospaced: true)
+                if !plan.device.volumeNames.isEmpty {
+                    DetailLine(label: "Currently holds", value: plan.device.volumeNames.joined(separator: ", "))
                 }
-                .font(.callout)
-                .padding(4)
+            }
+            .padding(.top, Space.xs)
+
+            VStack(alignment: .leading, spacing: Space.s) {
+                DetailLine(label: "Image", value: "\(plan.title) \(plan.toVersion)")
+                DetailLine(label: "File", value: plan.fileName)
+                if let size = plan.isoSizeBytes {
+                    DetailLine(label: plan.localFile == nil ? "Download" : "Image size",
+                               value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                }
+                if let from = plan.fromVersion {
+                    DetailLine(label: "Replaces", value: from)
+                }
             }
 
             // PRD F21: an unverifiable download is labelled at confirmation time.
             if !plan.isVerifiable {
-                Label(plan.localFile == nil
-                      ? "This source publishes no checksum, so the downloaded image cannot be verified before it is written."
-                      : "This is your local image. Isotope has no published checksum for it. Raw flashing requires a bootable disk image; Windows installer ISOs need a different layout.",
-                      systemImage: "questionmark.circle")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+                Callout(kind: .warning,
+                        title: "Unverified",
+                        message: plan.localFile == nil
+                            ? "This source publishes no checksum, so the downloaded image cannot be verified before it is written."
+                            : "This is your local image. Isotope has no published checksum for it. Raw flashing requires a bootable disk image; Windows installer ISOs need a different layout.")
             }
 
             if let failure = plan.gateFailure {
-                Label(failure.reason, systemImage: "hand.raised.fill")
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                Callout(kind: .failure, title: failure.reason)
             }
 
-            Toggle("Verify the device after writing", isOn: $verify)
-            Text(plan.localFile == nil
-                 ? "macOS will ask for an administrator password once the download finishes — that is when the write begins."
-                 : "macOS will ask for an administrator password before writing your image.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Erase and Flash") {
-                    onConfirm(verify)
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .disabled(!plan.canFlash)
+            VStack(alignment: .leading, spacing: Space.s) {
+                Toggle("Verify the device after writing", isOn: $verify)
+                    .toggleStyle(.brandCheckbox)
+                HelpText(plan.localFile == nil
+                         ? "macOS will ask for an administrator password once the download finishes — that is when the write begins."
+                         : "macOS will ask for an administrator password before writing your image.")
             }
+            .padding(.top, Space.xs)
+        } footer: {
+            Button("Cancel", role: .cancel) { dismiss() }
+                .buttonStyle(.plainAction)
+                .keyboardShortcut(.cancelAction)
+            Spacer()
+            Button("Erase and Flash") {
+                onConfirm(verify)
+                dismiss()
+            }
+            .keyboardShortcut(.defaultAction)
+            .buttonStyle(.destructive)
+            .disabled(!plan.canFlash)
         }
-        .padding(20)
-        .frame(width: 520)
     }
 }
