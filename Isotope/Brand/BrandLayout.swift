@@ -438,6 +438,8 @@ struct ConfirmSheet: View {
     var alternativeTitle: String?
     var onAlternative: (() -> Void)?
     var isDestructive = true
+    /// False for a notice that only needs acknowledging (an error).
+    var showsCancel = true
     let onConfirm: () -> Void
 
     var body: some View {
@@ -447,9 +449,11 @@ struct ConfirmSheet: View {
                 .foregroundStyle(Brand.ink)
                 .fixedSize(horizontal: false, vertical: true)
         } footer: {
-            Button("Cancel") { dismiss() }
-                .buttonStyle(.plainAction)
-                .keyboardShortcut(.cancelAction)
+            if showsCancel {
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.plainAction)
+                    .keyboardShortcut(.cancelAction)
+            }
             Spacer()
             if let alternativeTitle, let onAlternative {
                 Button(alternativeTitle) {

@@ -5,6 +5,7 @@ import SwiftUI
 /// Catalog, Activity and Settings, and the selected page in the detail column.
 struct RootView: View {
     @Environment(AppStore.self) private var store
+    @State private var ejectError: String?
 
     var body: some View {
         @Bindable var store = store
@@ -26,6 +27,20 @@ struct RootView: View {
         .tint(Brand.ink)
         .sheet(isPresented: $store.presentingAbout) {
             AboutSheet()
+        }
+        .environment(\.ejectFromSidebar, eject)
+        .sheet(isPresented: Binding(get: { ejectError != nil }, set: { if !$0 { ejectError = nil } })) {
+            ConfirmSheet(title: "Eject failed", message: ejectError ?? "", confirmTitle: "OK",
+                         isDestructive: false, showsCancel: false) { ejectError = nil }
+        }
+    }
+
+    /// PRD F72 (amended): the sidebar row keeps Eject as a context-menu shortcut.
+    private func eject(_ drive: ManagedDrive) {
+        do {
+            try store.ejectAnyDrive(driveID: drive.id)
+        } catch {
+            ejectError = error.localizedDescription
         }
     }
 
@@ -52,6 +67,7 @@ struct RootView: View {
 /// text (white on lime is never used), and the rows sit on the brand grey.
 private struct Sidebar: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.ejectFromSidebar) private var ejectFromSidebar
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -67,6 +83,12 @@ private struct Sidebar: View {
                                     selection: .drive(drive.id),
                                     status: store.status(of: drive),
                                     indent: true)
+                            .contextMenu {
+                                if store.isConnected(drive) {
+                                    Button("Eject “\(drive.displayName)”") { ejectFromSidebar(drive) }
+                                        .disabled(!store.canEject(drive))
+                                }
+                            }
                     }
                     Spacer().frame(height: Space.l)
                     SidebarItem(title: "Catalog", icon: "square.grid.2x2", selection: .catalog)
@@ -184,5 +206,17 @@ private struct SidebarItem: View {
         .onHover { hovering = $0 }
         .accessibilityLabel(status.map { "\(title), \($0.summary)" } ?? title)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
+    }
+}
+
+private struct EjectFromSidebarKey: EnvironmentKey {
+    static let defaultValue: (ManagedDrive) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    /// RootView owns the eject and its error; the sidebar only asks for it.
+    fileprivate var ejectFromSidebar: (ManagedDrive) -> Void {
+        get { self[EjectFromSidebarKey.self] }
+        set { self[EjectFromSidebarKey.self] = newValue }
     }
 }
