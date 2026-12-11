@@ -203,8 +203,16 @@ struct BrandCheckboxStyle: ToggleStyle {
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                 ZStack {
+                    // Unchecked, the box needs a visible edge (3:1 against the
+                    // ground); checked, the lime fill is the edge.
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(configuration.isOn ? Brand.lime : Brand.surface)
+                        .fill(configuration.isOn ? Brand.lime : Brand.ground)
+                        .overlay {
+                            if !configuration.isOn {
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .strokeBorder(Brand.muted, lineWidth: 1.5)
+                            }
+                        }
                         .frame(width: 16, height: 16)
                     if configuration.isOn {
                         Image(systemName: "checkmark")

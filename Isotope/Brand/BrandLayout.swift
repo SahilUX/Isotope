@@ -377,9 +377,6 @@ struct BrandSheet<Content: View, Footer: View>: View {
     var width: CGFloat = 520
     @ViewBuilder var content: Content
     @ViewBuilder var footer: Footer
-    /// The content's natural height, so a short confirmation is short and a
-    /// long plan scrolls under a footer that stays put.
-    @State private var contentHeight: CGFloat = 0
     private let maxContentHeight: CGFloat = 600
 
     init(_ title: String, subtitle: String? = nil, width: CGFloat = 520,
@@ -394,32 +391,14 @@ struct BrandSheet<Content: View, Footer: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Space.l) {
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        Text(title)
-                            .font(.sheetTitle)
-                            .foregroundStyle(Brand.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityAddTraits(.isHeader)
-                        if let subtitle {
-                            Text(subtitle).font(.body).foregroundStyle(Brand.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    content
-                }
-                .padding(.horizontal, Space.xl)
-                .padding(.top, Space.xl)
-                .padding(.bottom, Space.l)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(GeometryReader { geo in
-                    Color.clear.preference(key: SheetContentHeightKey.self, value: geo.size.height)
-                })
+            // Natural height when the content fits; a scroll view (under a
+            // footer that stays put) only when it does not.
+            ViewThatFits(in: .vertical) {
+                body(of: content)
+                ScrollView { body(of: content) }
+                    .scrollBounceBehavior(.basedOnSize)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(max(contentHeight, 80), maxContentHeight))
-            .onPreferenceChange(SheetContentHeightKey.self) { contentHeight = $0 }
+            .frame(maxHeight: maxContentHeight)
             HStack(spacing: Space.l) { footer }
                 .padding(.horizontal, Space.xl)
                 .padding(.vertical, Space.l)
@@ -429,12 +408,26 @@ struct BrandSheet<Content: View, Footer: View>: View {
         .frame(width: width)
         .background(Brand.ground)
     }
-}
 
-private struct SheetContentHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
+    private func body(of content: Content) -> some View {
+        VStack(alignment: .leading, spacing: Space.l) {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Text(title)
+                    .font(.sheetTitle)
+                    .foregroundStyle(Brand.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if let subtitle {
+                    Text(subtitle).font(.body).foregroundStyle(Brand.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            content
+        }
+        .padding(.horizontal, Space.xl)
+        .padding(.top, Space.xl)
+        .padding(.bottom, Space.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

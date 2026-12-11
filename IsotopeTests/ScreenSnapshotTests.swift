@@ -142,15 +142,14 @@ final class ScreenSnapshotTests: XCTestCase {
             defer { window.orderOut(nil); window.close() }
             RunLoop.main.run(until: Date().addingTimeInterval(0.5))
             hosting.layoutSubtreeIfNeeded()
-            // This legacy API can capture our own window without recording other apps.
-            // Resolve dynamically because the SDK marks its declaration unavailable.
-            typealias WindowImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-            let library = try XCTUnwrap(dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY))
-            defer { dlclose(library) }
-            let symbol = try XCTUnwrap(dlsym(library, "CGWindowListCreateImage"))
-            let windowImage = unsafeBitCast(symbol, to: WindowImage.self)
-            let image = try XCTUnwrap(windowImage(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0)?.takeRetainedValue())
-            let bitmap = NSBitmapImageRep(cgImage: image)
+            // Rendered offscreen, so a locked or sleeping display still gives a
+            // faithful image. The frame view includes the title bar.
+            let target = try XCTUnwrap(window.contentView?.superview ?? window.contentView)
+            target.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(target.bitmapImageRepForCachingDisplay(in: target.bounds))
+            NSAppearance(named: appearance)?.performAsCurrentDrawingAppearance {
+                target.cacheDisplay(in: target.bounds, to: bitmap)
+            }
             let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
             try png.write(to: directory.appendingPathComponent("\(name)-\(suffix).png"))
         }
