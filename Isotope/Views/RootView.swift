@@ -104,17 +104,14 @@ private struct Sidebar: View {
         .background(Brand.sidebar)
     }
 
+    /// The wordmark only: the app icon already sits in the Dock and the
+    /// About sheet, so it is not repeated inside the window (Sahil, 2026-12-12).
     private var brandHeader: some View {
-        HStack(spacing: Space.s) {
-            Image(nsImage: NSApplication.shared.applicationIconImage)
-                .resizable()
-                .frame(width: 34, height: 34)
-                .accessibilityHidden(true)
-            Text("Isotope")
-                .font(.display(24))
-                .foregroundStyle(Brand.ink)
-        }
-        .padding(.horizontal, Space.xs)
+        Text("Isotope")
+            .font(.display(24))
+            .foregroundStyle(Brand.ink)
+            .padding(.horizontal, Space.xs)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var activeCount: Int? {
