@@ -36,7 +36,7 @@ struct FlashedDriveDetailView: View {
         .sheet(item: $pendingPlan) { plan in
             FlashConfirmationSheet(plan: plan,
                                    verifyByDefault: store.settings.flashVerification) { verify in
-                store.startFlash(plan, verify: verify)
+                if let reason = store.startFlash(plan, verify: verify) { actionError = reason }
             }
         }
         .sheet(isPresented: $showingSettings) {
@@ -128,6 +128,9 @@ struct FlashedDriveDetailView: View {
     private func imageSection(for drive: ManagedDrive) -> some View {
         if let assignment = drive.singleAssignment {
             let staleness = store.staleness(of: assignment, on: drive)
+            // PRD F74: contents that no longer fit the record, or a Ventoy
+            // layout, withhold the update instead of offering to erase them.
+            let hold = store.flashOfferHold(for: drive)
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(alignment: .center, spacing: Space.xs) {
                     Text(store.title(for: assignment))
@@ -136,15 +139,24 @@ struct FlashedDriveDetailView: View {
                         .lineLimit(2)
                     ChangeImageMenu(drive: drive, style: .icon)
                 }
-                Text(versionSummary(assignment))
+                Text(hold == nil ? versionSummary(assignment) : heldSummary(assignment))
                     .font(.brand(16, weight: .semibold))
                     .foregroundStyle(Brand.ink)
                     .padding(.top, -Space.xs)
                 if let operation = activeOperation(assignment) {
                     OperationProgressView(operation: operation, barWidth: nil)
                         .frame(maxWidth: 520)
+                } else if let hold {
+                    StatusLabel(.warning, hold.isVentoyLayout ? "Ventoy drive" : "Contents changed")
                 } else {
                     statusLabel(staleness)
+                }
+                if let hold, activeOperation(assignment) == nil {
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        HelpText(hold.reason)
+                        HelpText(hold.guidance)
+                    }
+                    .frame(maxWidth: 560, alignment: .leading)
                 }
                 // PRD F37: the policy applies here too — a pinned image is never
                 // reported stale and never triggers a reflash notification. The
@@ -181,6 +193,13 @@ struct FlashedDriveDetailView: View {
         return "\(installed) → \(latest)"
     }
 
+    /// What the record says when the device no longer fits it (PRD F74): the
+    /// release it would be compared with is beside the point.
+    private func heldSummary(_ assignment: Assignment) -> String {
+        guard let installed = assignment.installed?.displayVersion else { return "Never flashed" }
+        return "Recorded as \(installed) · no longer matches the device"
+    }
+
     private func flashButtonTitle(assignment: Assignment) -> String {
         assignment.installed == nil ? "Flash Now…" : "Flash Update…"
     }
@@ -188,11 +207,13 @@ struct FlashedDriveDetailView: View {
     private func canFlash(drive: ManagedDrive, assignment: Assignment) -> Bool {
         store.isConnected(drive) && store.release(for: assignment) != nil
             && !store.hasOperationsInFlight(drive)
+            && store.flashOfferHold(for: drive) == nil
     }
 
     private func flashHelp(drive: ManagedDrive, assignment: Assignment) -> String {
         if !store.isConnected(drive) { return "Attach the device to flash it" }
         if store.release(for: assignment) == nil { return "No release resolved yet. Check the catalog" }
+        if let hold = store.flashOfferHold(for: drive) { return hold.reason }
         return "Erase the device and write this image to it"
     }
 
@@ -239,8 +260,8 @@ struct FlashedDriveDetailView: View {
                 DetailLine(label: "Device node", value: device.blockDevicePath)
                 DetailLine(label: "Capacity",
                            value: ByteCountFormatter.string(fromByteCount: device.sizeBytes, countStyle: .file))
-                if !device.volumeNames.isEmpty {
-                    DetailLine(label: "Volumes", value: device.volumeNames.joined(separator: ", "))
+                if !device.allVolumeLabels.isEmpty {
+                    DetailLine(label: "Volumes", value: device.allVolumeLabels.joined(separator: ", "))
                 }
             } else if let capacity = drive.capacityBytes {
                 DetailLine(label: "Capacity",

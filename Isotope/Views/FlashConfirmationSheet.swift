@@ -31,8 +31,8 @@ struct FlashConfirmationSheet: View {
                 DetailLine(label: "Size", value: ByteCountFormatter.string(
                     fromByteCount: plan.deviceSizeBytes, countStyle: .file))
                 DetailLine(label: "Device node", value: plan.device.blockDevicePath, monospaced: true)
-                if !plan.device.volumeNames.isEmpty {
-                    DetailLine(label: "Currently holds", value: plan.device.volumeNames.joined(separator: ", "))
+                if !plan.device.allVolumeLabels.isEmpty {
+                    DetailLine(label: "Currently holds", value: plan.device.allVolumeLabels.joined(separator: ", "))
                 }
             }
             .padding(.top, Space.xs)
@@ -60,6 +60,8 @@ struct FlashConfirmationSheet: View {
 
             if let failure = plan.gateFailure {
                 Callout(kind: .failure, title: failure.reason)
+            } else if let hold = plan.hold {
+                Callout(kind: .failure, title: hold.reason)
             }
 
             VStack(alignment: .leading, spacing: Space.s) {

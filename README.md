@@ -96,9 +96,11 @@ To get rid of an ISO, open its row, choose **Remove…** and then **Delete ISO**
 
 Register a physical USB device (identified by USB vendor/product/serial, since flashing destroys the volume identity), assign one image, and Isotope re-images the whole device when a new release ships.
 
-Flashing runs a safety gate every time. The device must be external, removable, USB-attached, not the boot disk, and large enough. It then requires a confirmation naming the exact device before macOS prompts for your administrator password via Apple's `authopen`. No root daemon is installed and no privileges are stored; every flash re-prompts. After writing, the device is read back and hash-compared by default.
+Flashing runs a safety gate every time. The device must be external, removable, USB-attached, not the boot disk, and large enough. It then requires a confirmation naming the exact device before macOS prompts for your administrator password via Apple's `authopen`. No root daemon is installed and no privileges are stored; every flash re-prompts. Before the first byte, and again after the password prompt, Isotope checks that the device at that address is still the one you confirmed, and refuses if the stick was swapped. After writing, the device is read back and hash-compared by default.
 
 To identify what's already on a flashed stick, Isotope reads its volume label and, where available, a small marker file such as `/.disk/info`. No admin rights, no raw reads.
+
+If a registered stick later holds something else (it was re-imaged elsewhere, or erased and set up as a Ventoy drive), the drive page says **Contents changed** and offers no flash. A stick laid out as a Ventoy drive is never offered one at all, even when macOS has not mounted its partitions. Isotope recognises it by the "Ventoy" and "VTOYEFI" names and by Ventoy's partition layout (a 32 MiB EFI partition at the end of the device), so a renamed data volume is still caught; the exception is a Ventoy install that reserved free space at the end of the disk, which is recognised by its names only. A changed-contents stick can be flashed again after you choose **Change Image** (the same image again is fine) or unregister it. **Change Image does not lift the Ventoy hold**: register the stick as a Ventoy drive, or erase it in Disk Utility first.
 
 ---
 
@@ -225,7 +227,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 298 unit tests in `IsotopeCore`, 257 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 322 unit tests in `IsotopeCore`, 350 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

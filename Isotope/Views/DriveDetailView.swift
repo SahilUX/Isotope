@@ -286,6 +286,7 @@ struct DriveIssueBanner: View {
         case .changed: return "This is not the registered drive"
         case .unreadable: return "Isotope cannot read this drive"
         case .contentsChanged: return "The contents changed"
+        case .ventoyLayout: return "This is now a Ventoy drive"
         }
     }
 }
