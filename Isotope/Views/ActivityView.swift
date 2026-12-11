@@ -11,6 +11,9 @@ struct ActivityView: View {
     }
 
     private var currentOperation: UpdateOperationState? { store.operations.first(where: \.isActive) }
+    /// A row's details and controls open one level deeper (design.md §1e.2).
+    @State private var openOperationID: UUID?
+    @State private var openDownload: InterruptedDownload?
 
     var body: some View {
         BrandPage("Activity", hero: {
@@ -25,7 +28,9 @@ struct ActivityView: View {
                     if !store.interruptedDownloads.isEmpty {
                         VStack(alignment: .leading, spacing: Space.m) {
                             GroupHeading("Interrupted downloads")
-                            ForEach(store.interruptedDownloads) { InterruptedDownloadRow(download: $0) }
+                            ForEach(store.interruptedDownloads) { download in
+                                InterruptedDownloadRow(download: download) { openDownload = download }
+                            }
                         }
                     }
                     if store.operations.isEmpty || store.operations.contains(where: { $0.id != currentOperation?.id }) {
@@ -38,7 +43,9 @@ struct ActivityView: View {
                                 }
                             }
                             if store.operations.isEmpty { HelpText("Nothing downloading or copying.") }
-                            ForEach(store.operations.filter { $0.id != currentOperation?.id }) { OperationRow(operation: $0) }
+                            ForEach(store.operations.filter { $0.id != currentOperation?.id }) { operation in
+                                OperationListRow(operation: operation) { openOperationID = operation.id }
+                            }
                         }
                     }
                     VStack(alignment: .leading, spacing: Space.m) {
@@ -48,6 +55,13 @@ struct ActivityView: View {
                     }
                 }
             }
+        }
+        .sheet(item: Binding(get: { openOperationID.flatMap { id in store.operations.first { $0.id == id } } },
+                             set: { if $0 == nil { openOperationID = nil } })) { operation in
+            OperationSheet(operationID: operation.id).environment(store)
+        }
+        .sheet(item: $openDownload) { download in
+            InterruptedDownloadSheet(download: download).environment(store)
         }
     }
 }
@@ -144,30 +158,127 @@ private struct OperationRow: View {
 // MARK: - Resume offer (PRD F19)
 
 private struct InterruptedDownloadRow: View {
-    @Environment(AppStore.self) private var store
     let download: InterruptedDownload
+    let open: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(download.fileName).font(.bodyStrong).foregroundStyle(Brand.ink)
-                Text(summary).font(.meta).foregroundStyle(Brand.muted)
+        BrandRow(icon: "arrow.down.circle.dotted", title: download.fileName,
+                 detail: interruptedSummary(download),
+                 status: { StatusLabel(.idle, download.wasPaused ? "Paused" : "Interrupted") },
+                 action: open)
+    }
+}
+
+private func interruptedSummary(_ download: InterruptedDownload) -> String {
+    let done = ByteCountFormatter.string(fromByteCount: download.bytesDownloaded, countStyle: .file)
+    let reason = download.wasPaused ? "Paused" : "Interrupted"
+    let target = download.driveName.map { " · for “\($0)”" } ?? ""
+    return "\(reason) at \(done)\(target) · \(download.interruptedAt.formatted(date: .abbreviated, time: .shortened))"
+}
+
+/// PRD F19: resume is the one primary; discarding the partial download is
+/// destructive, alone at the bottom, and confirmed.
+private struct InterruptedDownloadSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let download: InterruptedDownload
+    @State private var confirmingDiscard = false
+
+    var body: some View {
+        BrandSheet(download.wasPaused ? "Paused download" : "Interrupted download",
+                   subtitle: download.fileName) {
+            Text(interruptedSummary(download)).font(.body).foregroundStyle(Brand.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if !store.canResumeInterruptedDownload(download) {
+                HelpText("This download can't be resumed right now.")
             }
-            Spacer()
-            Button("Resume") { store.resumeInterruptedDownload(download) }
+            Button(role: .destructive) { confirmingDiscard = true } label: {
+                Label("Discard Download…", systemImage: "trash")
+            }
+            .buttonStyle(.destructive)
+            .padding(.top, Space.l)
+        } footer: {
+            Button("Close") { dismiss() }
                 .buttonStyle(.plainAction)
-                .disabled(!store.canResumeInterruptedDownload(download))
-            Button("Discard") { store.discardInterruptedDownload(download) }
-                .buttonStyle(PlainActionStyle(tint: Brand.red))
+                .keyboardShortcut(.cancelAction)
+            Spacer()
+            Button("Resume") {
+                store.resumeInterruptedDownload(download)
+                dismiss()
+            }
+            .buttonStyle(.primary)
+            .keyboardShortcut(.defaultAction)
+            .disabled(!store.canResumeInterruptedDownload(download))
         }
-        .padding(.vertical, 2)
+        .sheet(isPresented: $confirmingDiscard) {
+            ConfirmSheet(title: "Discard this download?",
+                         message: "The partly downloaded “\(download.fileName)” is deleted. Nothing on any drive changes.",
+                         confirmTitle: "Discard", confirmIcon: "trash") {
+                store.discardInterruptedDownload(download)
+                dismiss()
+            }
+        }
+    }
+}
+
+// MARK: - Other operations
+
+private struct OperationListRow: View {
+    let operation: UpdateOperationState
+    let open: () -> Void
+
+    var body: some View {
+        BrandRow(icon: operation.isActive ? "arrow.down.circle" : "checkmark.circle",
+                 title: operation.title,
+                 detail: "\(operation.version) · \(operation.driveName)",
+                 status: { status },
+                 action: open)
     }
 
-    private var summary: String {
-        let done = ByteCountFormatter.string(fromByteCount: download.bytesDownloaded, countStyle: .file)
-        let reason = download.wasPaused ? "Paused" : "Interrupted"
-        let target = download.driveName.map { " · for “\($0)”" } ?? ""
-        return "\(reason) at \(done)\(target) · \(download.interruptedAt.formatted(date: .abbreviated, time: .shortened))"
+    @ViewBuilder
+    private var status: some View {
+        if operation.isActive {
+            HStack(spacing: Space.s) {
+                BrandProgressBar(fraction: operation.phase == .verifying || operation.phase == .verifyingDevice
+                                 ? nil : operation.fractionCompleted)
+                    .frame(width: 90)
+                Text(operation.isPaused ? "Paused" : operation.phase.label)
+                    .font(.metaStrong).foregroundStyle(Brand.ink)
+            }
+        } else {
+            switch operation.phase {
+            case .completed: StatusLabel(.good, "Done")
+            case .cancelled: StatusLabel(.idle, "Cancelled")
+            default: StatusLabel(.failure, "Failed")
+            }
+        }
+    }
+}
+
+/// One operation's progress and its Pause / Cancel, the same view the hero uses.
+private struct OperationSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let operationID: UUID
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let operation = store.operations.first(where: { $0.id == operationID }) {
+                OperationRow(operation: operation, prominent: true)
+                    .padding(Space.xl)
+            }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .buttonStyle(.plainAction)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, Space.xl)
+            .padding(.vertical, Space.l)
+            .background(Brand.surface.opacity(0.5))
+        }
+        .frame(width: 520)
+        .background(Brand.ground)
     }
 }
 
