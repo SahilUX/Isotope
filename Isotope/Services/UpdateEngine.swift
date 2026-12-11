@@ -33,7 +33,7 @@ enum UpdateError: LocalizedError, Equatable {
             let needed = ByteCountFormatter.string(fromByteCount: shortfall, countStyle: .file)
             return "“\(driveName)” does not have room for this ISO. It is \(needed) short, even after removing the version being replaced. Free up space and try again."
         case .checksumMismatch(let fileName):
-            return "Checksum mismatch on “\(fileName)” . The download was corrupted or the source's checksum file is stale. The file was discarded; try again."
+            return "Checksum mismatch on “\(fileName)”. The download was corrupted or the source's checksum file is stale. The file was discarded; try again."
         case .downloadFailed(let message):
             return message
         case .extractionFailed(let message):
@@ -613,7 +613,7 @@ actor UpdateEngine {
         guard copied < expected else {
             return "The copy came out at \(landed) instead of \(wanted). It was discarded; try again."
         }
-        return "Only \(landed) of the \(wanted) ISO reached “\(driveName)” . The drive filled up. The partial file was discarded; free up space and try again."
+        return "Only \(landed) of the \(wanted) ISO reached “\(driveName)”. The drive filled up. The partial file was discarded; free up space and try again."
     }
 
     private static func fileSize(_ url: URL) -> Int64? {

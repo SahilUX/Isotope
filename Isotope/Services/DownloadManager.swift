@@ -89,7 +89,7 @@ enum DownloadError: LocalizedError, Equatable {
         switch self {
         case .checksumMismatch(let fileName):
             // PRD F25's worked example, verbatim in spirit.
-            return "Checksum mismatch on “\(fileName)” . The download was corrupted or the source's checksum file is stale. The file was discarded; try again."
+            return "Checksum mismatch on “\(fileName)”. The download was corrupted or the source's checksum file is stale. The file was discarded; try again."
         case .cancelled:
             return "The download was cancelled."
         case .transport(let message):

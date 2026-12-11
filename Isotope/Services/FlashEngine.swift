@@ -37,7 +37,7 @@ enum FlashError: LocalizedError, Equatable {
         case .downloadFailed(let message):
             return message
         case .checksumMismatch(let fileName):
-            return "Checksum mismatch on “\(fileName)” . The download was corrupted or the source's checksum file is stale. The file was discarded and nothing was written to the device; try again."
+            return "Checksum mismatch on “\(fileName)”. The download was corrupted or the source's checksum file is stale. The file was discarded and nothing was written to the device; try again."
         case .unmountFailed(let message):
             return "The device could not be unmounted, so nothing was written: \(message)"
         case .authorization(let error):
