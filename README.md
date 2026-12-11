@@ -218,7 +218,7 @@ No telemetry: no account, analytics or crash reporting, and nothing about you or
 - Microsoft, for Windows, on every release check: its download page, the release-information pages on learn.microsoft.com and its download-connector product data, which is how the app tracks releases and media revisions;
 - Microsoft's session registration (`vlscppe.microsoft.com`) and download-link service, only when **Try to download Windows ISOs without the browser** is on (it is off by default) or you press **Test Now** next to it in Settings. Test Now only asks for a link. When the setting is on and a link comes back, the ISO is downloaded from the Microsoft host that link names.
 
-Each Microsoft request carries a fresh random session ID that is not stored. Requests to Microsoft send a browser-style User-Agent; the others carry the app's name. Each server sees your IP address, as with any download.
+The product-data and download-link requests each carry a fresh random session ID that is not stored. Microsoft's pages, product data and link service get a browser-style User-Agent; every other request, ISO downloads included, carries the app's name. Each server sees your IP address, as with any download.
 
 ---
 
