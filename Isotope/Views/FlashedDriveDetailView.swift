@@ -32,7 +32,7 @@ struct FlashedDriveDetailView: View {
         .sheet(item: $pendingPlan) { plan in
             FlashConfirmationSheet(plan: plan,
                                    verifyByDefault: store.settings.flashVerification) { verify in
-                store.startFlash(plan, verify: verify)
+                if let reason = store.startFlash(plan, verify: verify) { actionError = reason }
             }
         }
     }
@@ -127,14 +127,23 @@ struct FlashedDriveDetailView: View {
         Section("Image") {
             if let assignment = drive.singleAssignment {
                 let staleness = store.staleness(of: assignment, on: drive)
+                // PRD F74: contents that no longer fit the record, or a Ventoy
+                // layout, withhold the update instead of offering to erase them.
+                let hold = store.flashOfferHold(for: drive)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(store.title(for: assignment))
-                    Text(versionSummary(assignment))
+                    Text(hold == nil ? versionSummary(assignment) : heldSummary(assignment))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 HStack {
-                    statusLabel(staleness)
+                    if let hold {
+                        Label(hold.isVentoyLayout ? "Ventoy drive" : "Contents changed",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.orange)
+                    } else {
+                        statusLabel(staleness)
+                    }
                     Spacer()
                     if let operation = activeOperation(assignment) {
                         FlashOperationBadge(operation: operation)
@@ -145,6 +154,15 @@ struct FlashedDriveDetailView: View {
                         .disabled(!canFlash(drive: drive, assignment: assignment))
                         .help(flashHelp(drive: drive, assignment: assignment))
                     }
+                }
+                if let hold {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(hold.reason)
+                        Text(hold.guidance)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 // PRD F37: the policy applies here too — a pinned image is never
                 // reported stale and never triggers a reflash notification. The
@@ -172,6 +190,13 @@ struct FlashedDriveDetailView: View {
         return "\(installed) → \(latest)"
     }
 
+    /// What the record says when the device no longer fits it (PRD F74): the
+    /// release it would be compared with is beside the point.
+    private func heldSummary(_ assignment: Assignment) -> String {
+        guard let installed = assignment.installed?.displayVersion else { return "Never flashed" }
+        return "Recorded as \(installed) · no longer matches the device"
+    }
+
     private func flashButtonTitle(assignment: Assignment, staleness: Staleness) -> String {
         assignment.installed == nil ? "Flash Now…" : "Flash Update…"
     }
@@ -179,11 +204,13 @@ struct FlashedDriveDetailView: View {
     private func canFlash(drive: ManagedDrive, assignment: Assignment) -> Bool {
         store.isConnected(drive) && store.release(for: assignment) != nil
             && !store.hasOperationsInFlight(drive)
+            && store.flashOfferHold(for: drive) == nil
     }
 
     private func flashHelp(drive: ManagedDrive, assignment: Assignment) -> String {
         if !store.isConnected(drive) { return "Attach the device to flash it" }
         if store.release(for: assignment) == nil { return "No release resolved yet — check the catalog" }
+        if let hold = store.flashOfferHold(for: drive) { return hold.reason }
         return "Erase the device and write this image to it"
     }
 
@@ -236,8 +263,8 @@ struct FlashedDriveDetailView: View {
                 LabeledContent("Capacity",
                                value: ByteCountFormatter.string(fromByteCount: device.sizeBytes,
                                                                 countStyle: .file))
-                if !device.volumeNames.isEmpty {
-                    LabeledContent("Volumes", value: device.volumeNames.joined(separator: ", "))
+                if !device.allVolumeLabels.isEmpty {
+                    LabeledContent("Volumes", value: device.allVolumeLabels.joined(separator: ", "))
                 }
             } else if let capacity = drive.capacityBytes {
                 LabeledContent("Capacity",
