@@ -377,6 +377,10 @@ struct BrandSheet<Content: View, Footer: View>: View {
     var width: CGFloat = 520
     @ViewBuilder var content: Content
     @ViewBuilder var footer: Footer
+    /// The content's natural height, so a short confirmation is short and a
+    /// long plan scrolls under a footer that stays put.
+    @State private var contentHeight: CGFloat = 0
+    private let maxContentHeight: CGFloat = 600
 
     init(_ title: String, subtitle: String? = nil, width: CGFloat = 520,
          @ViewBuilder content: () -> Content,
@@ -409,8 +413,13 @@ struct BrandSheet<Content: View, Footer: View>: View {
                 .padding(.top, Space.xl)
                 .padding(.bottom, Space.l)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(GeometryReader { geo in
+                    Color.clear.preference(key: SheetContentHeightKey.self, value: geo.size.height)
+                })
             }
             .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(max(contentHeight, 80), maxContentHeight))
+            .onPreferenceChange(SheetContentHeightKey.self) { contentHeight = $0 }
             HStack(spacing: Space.l) { footer }
                 .padding(.horizontal, Space.xl)
                 .padding(.vertical, Space.l)
@@ -418,9 +427,14 @@ struct BrandSheet<Content: View, Footer: View>: View {
                 .background(Brand.surface.opacity(0.5))
         }
         .frame(width: width)
-        .frame(minHeight: 200, idealHeight: 420, maxHeight: 720)
-        .fixedSize(horizontal: false, vertical: true)
         .background(Brand.ground)
+    }
+}
+
+private struct SheetContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
