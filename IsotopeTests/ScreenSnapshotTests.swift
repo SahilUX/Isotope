@@ -10,7 +10,7 @@ import XCTest
 final class ScreenSnapshotTests: XCTestCase {
     private var roots: [URL] = []
     private var suites: [String] = []
-    private let date = Date(timeIntervalSince1970: 1_797_000_000)
+    let date = Date(timeIntervalSince1970: 1_797_000_000)
 
     override func tearDownWithError() throws {
         for root in roots { try? FileManager.default.removeItem(at: root) }
@@ -19,7 +19,7 @@ final class ScreenSnapshotTests: XCTestCase {
         suites = []
     }
 
-    private struct Fixture {
+    struct Fixture {
         let store: AppStore
         let monitor: DriveMonitor
         let field: ManagedDrive
@@ -27,7 +27,7 @@ final class ScreenSnapshotTests: XCTestCase {
         let rescue: ManagedDrive
     }
 
-    private func outputDirectory() throws -> URL {
+    func outputDirectory() throws -> URL {
         guard let path = ProcessInfo.processInfo.environment["ISOTOPE_SNAPSHOT_DIR"], !path.isEmpty else {
             throw XCTSkip("Set ISOTOPE_SNAPSHOT_DIR to render fixture screenshots")
         }
@@ -36,7 +36,7 @@ final class ScreenSnapshotTests: XCTestCase {
         return url
     }
 
-    private func fixture(empty: Bool = false) async throws -> Fixture {
+    func fixture(empty: Bool = false) async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("IsotopeSnapshots-\(UUID())")
         roots.append(root)
         let suite = "isotope-snapshots-\(UUID())"
@@ -108,7 +108,7 @@ final class ScreenSnapshotTests: XCTestCase {
         return Fixture(store: store, monitor: DriveMonitor(store: store), field: field, archive: archive, rescue: rescue)
     }
 
-    private func capture<V: View>(_ name: String, fixture: Fixture, size: NSSize = NSSize(width: 1040, height: 660),
+    func capture<V: View>(_ name: String, fixture: Fixture, size: NSSize = NSSize(width: 1040, height: 660),
                                   @ViewBuilder view: () -> V) throws {
         let directory = try outputDirectory()
         for (suffix, appearance, scheme) in [("light", NSAppearance.Name.aqua, ColorScheme.light),
@@ -199,7 +199,7 @@ final class ScreenSnapshotTests: XCTestCase {
         try capture("16-about", fixture: f, size: NSSize(width: 400, height: 500)) { AboutSheet() }
     }
 
-    private func seedActivity(_ f: Fixture) {
+    func seedActivity(_ f: Fixture) {
         let a = f.field.assignments[0]
         f.store.operations = [UpdateOperationState(id: UUID(), driveID: f.field.id, driveName: "Field kit",
             assignmentID: a.id, entryID: a.entryID, channelID: a.channelID, title: "Ubuntu Desktop — LTS",
