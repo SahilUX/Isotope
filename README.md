@@ -212,7 +212,7 @@ The cache does not accumulate. By default an ISO is deleted the moment it has be
 
 *Settings. Every option that changes what touches your disk explains itself in place.*
 
-No telemetry. The app talks only to the ISO sources in the catalog, their checksum files, the mirrors the catalog lists for them, and the GitHub API for entries that use it. Before each new download of an entry with mirrors, every listed mirror receives one 1 MiB range request for that ISO, unless **Download from the fastest mirror** is off.
+No telemetry: no account, analytics or crash reporting, and nothing about you or your drives is sent to the developer. The app talks to the ISO sources in the catalog, their checksum files, the mirrors the catalog lists for them, the GitHub API for entries that use it, and any custom source you add. For Windows it reads Microsoft's download page, the release-information pages on learn.microsoft.com and Microsoft's download-connector product data, which is how it tracks releases and media revisions. Only with **Try to download Windows ISOs without the browser** on (it is off by default) does it also register a random, per-attempt session with Microsoft and ask Microsoft for a download link. Before each new download of an entry with mirrors, every listed mirror receives one 1 MiB range request for that ISO, unless **Download from the fastest mirror** is off. Each of these servers sees your IP address, as with any download.
 
 ---
 
