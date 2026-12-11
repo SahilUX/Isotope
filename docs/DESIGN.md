@@ -180,7 +180,7 @@ Isotope follows the shared page rules in sahilsaleem.com `docs/redesign/design.m
 
 ### 5.3 Structure
 
-- **Shell** (`RootView`): `NavigationSplitView` with a hand-drawn brand sidebar (icon and name, All Drives, each drive with its status mark, Catalog, Activity with an active-transfer count, Settings; check interval and "Check now" muted at the foot). The selected row is lime with ink text. Eject moved from the sidebar row to the drive page. Settings has one entry point: the sidebar page, which ⌘, and the app menu also open. About opens as a sheet from Settings and from the app menu.
+- **Shell** (`RootView`): `NavigationSplitView` with a hand-drawn brand sidebar (the "Isotope" wordmark with no icon tile, since the icon is already in the Dock and About, Sahil 2026-12-12; All Drives, each drive with its status mark, Catalog, Activity with an active-transfer count, Settings; check interval and "Check now" muted at the foot). The selected row is lime with ink text. Eject moved from the sidebar row to the drive page. Settings has one entry point: the sidebar page, which ⌘, and the app menu also open. About opens as a sheet from Settings and from the app menu.
 - **Drives** (`DrivesView`): list page. Hero: updates waiting across drives. First run: three numbered steps and Register Drive as the primary.
 - **Ventoy drive** (`DriveDetailView`): hero status and capacity; Eject and Rescan as plain text; + adds an ISO; assignment rows open the assignment sheet; Update All pinned when more than one is stale; Files on drive and drive settings in sheets.
 - **Flashed drive** (`FlashedDriveDetailView`): the one image as hero, device details muted, the flash action as the pinned primary, read-back and Unregister in its settings sheet.
