@@ -2,7 +2,7 @@
 
 This redesign is a steer for the lead, not a spec. Take the recommended default on each decision tag, and polish beyond the prototype.
 
-Status: design steer, updated 5 December 2026. This PR changes documentation and a static prototype only. Implementation, builds, installation and distribution remain separate work.
+Status: implemented on 11 December 2026, taking the recommended pick on every decision and adapting it to the page rules in sahilsaleem.com design.md §1e (DESIGN §5 says how). The [before and after screens](redesign-2026/screens/index.html) cover every page and sheet. D7 is settled: the privacy policy is at https://sahilsaleem.com/apps/isotope/privacy and feedback goes to support@sahilsaleem.com. The rest of this document is the original steer.
 
 Isotope should look like part of Sahil's family of apps while keeping its existing drive workflow. Lime is the product accent. The drive, filename and next operation matter more than the decoration.
 

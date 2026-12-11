@@ -74,43 +74,10 @@ extension ScreenSnapshotTests {
         }
     }
 
-    /// `capture(_:fixture:size:view:)` measures a sheet before `BrandSheet`
-    /// has reported its content height, so every sheet came out at the 160pt
-    /// minimum. This lets the layout settle first, then sizes the window to it.
+    /// Sheets at a given width; `capture` sizes them to their content and
+    /// renders offscreen.
     func captureSheet<V: View>(_ name: String, fixture: Fixture, width: CGFloat,
                                @ViewBuilder view: () -> V) throws {
-        let directory = try outputDirectory()
-        for (suffix, appearance, scheme) in [("light", NSAppearance.Name.aqua, ColorScheme.light),
-                                               ("dark", NSAppearance.Name.darkAqua, ColorScheme.dark)] {
-            let hosting = NSHostingView(rootView: view().environment(fixture.store)
-                .environment(fixture.monitor).environment(\.colorScheme, scheme)
-                .frame(width: width))
-            let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: width, height: 400),
-                                  styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: appearance)
-            window.contentView = hosting
-            NSApplication.shared.setActivationPolicy(.regular)
-            NSApplication.shared.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-            window.orderFrontRegardless()
-            defer { window.orderOut(nil); window.close() }
-            for _ in 0..<6 {
-                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-                hosting.layoutSubtreeIfNeeded()
-                let height = min(max(hosting.fittingSize.height, 160), 820)
-                window.setContentSize(NSSize(width: width, height: height))
-            }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-            hosting.layoutSubtreeIfNeeded()
-            typealias WindowImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-            let library = try XCTUnwrap(dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY))
-            defer { dlclose(library) }
-            let symbol = try XCTUnwrap(dlsym(library, "CGWindowListCreateImage"))
-            let windowImage = unsafeBitCast(symbol, to: WindowImage.self)
-            let image = try XCTUnwrap(windowImage(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0)?.takeRetainedValue())
-            let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-            try png.write(to: directory.appendingPathComponent("\(name)-\(suffix).png"))
-        }
+        try capture(name, fixture: fixture, size: NSSize(width: width, height: 400), view: view)
     }
 }
