@@ -15,6 +15,9 @@ struct FlashedDriveDetailView: View {
     @State private var pendingPlan: FlashPlan?
     @State private var showingSettings = false
     @State private var actionError: String?
+    /// macOS shows one sheet at a time: a refusal returned while the flash
+    /// confirmation is closing is held here and shown once it has gone.
+    @State private var pendingError: String?
 
     var body: some View {
         Group {
@@ -33,16 +36,22 @@ struct FlashedDriveDetailView: View {
         }
         // PRD F29/F30/F31: nothing is written until this dialog is confirmed,
         // and macOS's own administrator prompt follows it.
-        .sheet(item: $pendingPlan) { plan in
+        .sheet(item: $pendingPlan, onDismiss: showPendingError) { plan in
             FlashConfirmationSheet(plan: plan,
                                    verifyByDefault: store.settings.flashVerification) { verify in
-                if let reason = store.startFlash(plan, verify: verify) { actionError = reason }
+                if let reason = store.startFlash(plan, verify: verify) { pendingError = reason }
             }
         }
         .sheet(isPresented: $showingSettings) {
             FlashedDriveSettingsSheet(driveID: driveID)
                 .environment(store)
         }
+    }
+
+    private func showPendingError() {
+        guard let message = pendingError else { return }
+        pendingError = nil
+        actionError = message
     }
 
     private var showingError: Binding<Bool> {
