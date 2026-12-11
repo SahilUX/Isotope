@@ -16,11 +16,11 @@ enum DriveIssue: Equatable, Sendable {
         switch self {
         case .changed(let name, let found):
             let identity = found.map { "now identifies as \($0)" } ?? "no longer reports a volume UUID"
-            return "The volume “\(name)” \(identity), which does not match this registration. It was probably reformatted or replaced. Unregister this drive and register it again — no files were touched."
+            return "The volume “\(name)” \(identity), which does not match this registration. It was probably reformatted or replaced. Unregister this drive and register it again. No files were touched."
         case .unreadable(let detail):
             return detail
         case .contentsChanged(let label, let expected):
-            return "This device now reports the volume “\(label)”, which does not look like \(expected). It was probably written with something else. Change the image below to match, or flash it again — nothing on it has been touched."
+            return "This device now reports the volume “\(label)”, which does not look like \(expected). It was probably written with something else. Change the image below to match, or flash it again. Nothing on it has been touched."
         }
     }
 }

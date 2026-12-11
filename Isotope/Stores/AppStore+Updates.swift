@@ -217,7 +217,7 @@ extension AppStore {
             ? assignment.installed?.fileName ?? "Local image" : assignment.entryID)
         guard let channel = entry?.channel(id: assignment.channelID),
               (entry?.channels.count ?? 0) > 1 else { return name }
-        return "\(name) — \(channel.name)"
+        return "\(name) · \(channel.name)"
     }
 
     // MARK: Starting work

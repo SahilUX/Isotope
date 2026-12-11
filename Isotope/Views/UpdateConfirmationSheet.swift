@@ -52,8 +52,8 @@ struct UpdateConfirmationSheet: View {
 
     private var manualNotice: some View {
         Callout(kind: .info,
-                title: "Skipped — manual download",
-                message: "\(plan.manualItems.map(\.title).joined(separator: ", ")) must be downloaded from the vendor by hand, so \(plan.manualItems.count == 1 ? "it is" : "they are") skipped here — \(automatableSummary) will be updated now. Use “Get ISO…” on the row afterwards.")
+                title: "Skipped: manual download",
+                message: "\(plan.manualItems.map(\.title).joined(separator: ", ")) must be downloaded from the vendor by hand, so \(plan.manualItems.count == 1 ? "it is" : "they are") skipped here. \(automatableSummary) will be updated now. Use “Get ISO…” on the row afterwards.")
     }
 
     private var confirmButtonTitle: String {
@@ -67,8 +67,8 @@ struct UpdateConfirmationSheet: View {
 
     private var automatableSummary: String {
         let count = plan.automatableItems.count
-        if count == 0 { return "nothing else" }
-        return count == 1 ? "the other ISO" : "the other \(count) ISOs"
+        if count == 0 { return "Nothing else" }
+        return count == 1 ? "The other ISO" : "The other \(count) ISOs"
     }
 
     /// PRD F35: the checkbox is per item, so the confirmed plan carries the
@@ -119,7 +119,7 @@ private struct PlanRow: View {
                 if item.needsManualDownload {
                     // PRD §5.4: spelled out on the row itself, so a mixed
                     // "Update All" cannot look like it covers this one.
-                    StatusLabel(.idle, "Skipped — manual download")
+                    StatusLabel(.idle, "Skipped: manual download")
                 } else if !item.isVerifiable {
                     // PRD F21: label it, clearly, at confirmation time.
                     StatusLabel(.warning, "Unverified")
@@ -140,7 +140,7 @@ private struct PlanRow: View {
                     .toggleStyle(.brandCheckbox)
                     .padding(.top, Space.xs)
                 if keepAsPinnedCopy, let old = item.installedFileName {
-                    HelpText("“\(old)” stays on the drive and is tracked as a pinned assignment — Isotope never updates or deletes it.")
+                    HelpText("“\(old)” stays on the drive and is tracked as a pinned assignment. Isotope never updates or deletes it.")
                         .padding(.leading, 24)
                 }
             }
@@ -155,7 +155,7 @@ private struct PlanRow: View {
 
     private var detail: String {
         if item.needsManualDownload {
-            return "Isotope cannot fetch this one automatically — use “Get ISO…” on its row afterwards."
+            return "Isotope cannot fetch this one automatically. Use “Get ISO…” on its row afterwards."
         }
         var parts: [String] = [item.fileName]
         if let size = item.sizeBytes {

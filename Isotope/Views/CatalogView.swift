@@ -123,7 +123,7 @@ enum MechanismCopy {
         case .staticURL:
             return "A URL that never changes but whose file does. Compares ETag / Last-Modified, so the “version” is a change date."
         case .pageScrape:
-            return "Reads links from a download or directory page and picks the highest version. Most fragile — use Test to check the pattern."
+            return "Reads links from a download or directory page and picks the highest version. Most fragile: use Test to check the pattern."
         case .jsonFeed:
             return "Reads a project’s machine-readable release feed. Built-in catalog entries only."
         case .windowsManual:

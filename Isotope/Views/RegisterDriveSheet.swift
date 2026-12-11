@@ -101,7 +101,7 @@ struct RegisterDriveSheet: View {
         case .ventoy:
             return "A Ventoy stick holds ISO files on a normal volume. Isotope copies new ISOs into a folder on it and leaves everything else alone."
         case .flashed:
-            return "A flashed stick *is* one image, written to the whole device (balenaEtcher-style). Updating it rewrites the entire device, erasing everything on it — Isotope always asks first."
+            return "A flashed stick *is* one image, written to the whole device (balenaEtcher-style). Updating it rewrites the entire device, erasing everything on it. Isotope always asks first."
         }
     }
 

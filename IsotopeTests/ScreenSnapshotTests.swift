@@ -201,7 +201,7 @@ final class ScreenSnapshotTests: XCTestCase {
     func seedActivity(_ f: Fixture) {
         let a = f.field.assignments[0]
         f.store.operations = [UpdateOperationState(id: UUID(), driveID: f.field.id, driveName: "Field kit",
-            assignmentID: a.id, entryID: a.entryID, channelID: a.channelID, title: "Ubuntu Desktop — LTS",
+            assignmentID: a.id, entryID: a.entryID, channelID: a.channelID, title: "Ubuntu Desktop · LTS",
             fileName: "ubuntu-24.04.4-desktop-amd64.iso", version: "24.04.4", phase: .downloading,
             completedBytes: 1 << 30, totalBytes: 4 << 30, bytesPerSecond: 24_000_000, eta: 134, cacheKey: "fixture")]
         f.store.interruptedDownloads = [InterruptedDownload(id: "fixture-paused",

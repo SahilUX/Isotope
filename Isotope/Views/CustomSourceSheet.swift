@@ -88,19 +88,19 @@ struct CustomSourceSheet: View {
             field("Checksum file URL", text: $url, prompt: "https://example.org/current/SHA256SUMS")
             patternField("Filename pattern", hint: #"foo-(\d+\.\d+)-amd64\.iso"#)
             field("Download base URL", text: $downloadBase,
-                  prompt: "optional — only if the ISO isn’t next to the checksum file")
+                  prompt: "optional, only if the ISO isn’t next to the checksum file")
         case .gitHubReleases:
             field("Repository", text: $repo, prompt: "owner/name")
             patternField("Asset name pattern", hint: #"\.iso$"#)
         case .staticURL:
             field("ISO URL", text: $url, prompt: "https://example.org/latest/foo.iso")
             field("Checksum URL", text: $checksumURL,
-                  prompt: "optional — without it downloads are marked unverified")
+                  prompt: "optional; without it downloads are marked unverified")
         case .pageScrape:
             field("Page URL", text: $url, prompt: "https://example.org/download/")
             patternField("Link pattern", hint: #"foo-(\d+\.\d+)\.iso$"#)
             field("Checksum suffix", text: $checksumSuffix,
-                  prompt: "optional — e.g. .sha256, appended to the ISO URL")
+                  prompt: "optional, e.g. .sha256, appended to the ISO URL")
         case .jsonFeed, .windowsManual:
             Text("This mechanism is only used by built-in catalog entries.")
                 .font(.body)
@@ -145,12 +145,12 @@ struct CustomSourceSheet: View {
             VStack(alignment: .leading, spacing: Space.s) {
                 StatusLabel(.good, "Resolved")
                 DetailLine(label: "Version", value: release.version.raw)
-                DetailLine(label: "File", value: release.fileName.isEmpty ? "—" : release.fileName)
-                DetailLine(label: "URL", value: release.isoURL?.absoluteString ?? "—", monospaced: true)
+                DetailLine(label: "File", value: release.fileName.isEmpty ? "None" : release.fileName)
+                DetailLine(label: "URL", value: release.isoURL?.absoluteString ?? "None", monospaced: true)
                 DetailLine(label: "Checksum",
                            value: release.isVerifiable
                                ? "found (SHA-256)"
-                               : "none — downloads will be marked unverified")
+                               : "none, so downloads will be marked unverified")
                 if let size = release.sizeBytes {
                     DetailLine(label: "Size",
                                value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))

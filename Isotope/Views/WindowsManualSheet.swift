@@ -41,7 +41,7 @@ struct WindowsManualSheet: View {
             if item.isBuildOnlyDifference {
                 Callout(kind: .info,
                         title: "You already have the current media for this release.",
-                        message: "The newer build ships through Windows Update, not in the ISO, so the download page will most likely hand you the same file. Downloading it again is harmless — Isotope reads the build out of whatever you save and will show it here.")
+                        message: "The newer build ships through Windows Update, not in the ISO, so the download page will most likely hand you the same file. Downloading it again is harmless. Isotope reads the build out of whatever you save and will show it here.")
             }
             autoAttemptSection
             steps
@@ -92,7 +92,7 @@ struct WindowsManualSheet: View {
             }
         case .started(let fileName):
             VStack(alignment: .leading, spacing: Space.xs) {
-                statusLine(.good, "Microsoft answered — downloading “\(fileName)”")
+                statusLine(.good, "Microsoft answered. Downloading “\(fileName)”")
                 HelpText("It is being downloaded, checksum-verified and placed on “\(item.driveName)” like any other ISO. You can close this window; progress is in Activity.")
             }
         case .refused(let reason):
@@ -103,7 +103,7 @@ struct WindowsManualSheet: View {
                     .foregroundStyle(Brand.muted)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                HelpText("Their download service rejects clients that are not a browser, which is why this stays a manual step. Carry on below — it is three clicks.")
+                HelpText("Their download service rejects clients that are not a browser, which is why this stays a manual step. Carry on below: it is three clicks.")
             }
         }
     }
@@ -121,10 +121,10 @@ struct WindowsManualSheet: View {
     private var steps: some View {
         VStack(alignment: .leading, spacing: Space.s) {
             step(1, "Open Microsoft's download page and choose the ISO for x64.")
-            step(2, "Save it to your Downloads folder — Isotope is watching for it.")
+            step(2, "Save it to your Downloads folder. Isotope is watching for it.")
             step(3, "Compare the checksum Microsoft shows with the one Isotope computes, then place it on “\(item.driveName)”.")
             if store.settings.trashManualSourceAfterPlacement {
-                HelpText("Once it is on the drive, the download is moved to the Trash — Settings ▸ Windows turns that off.")
+                HelpText("Once it is on the drive, the download is moved to the Trash. Settings ▸ Windows turns that off.")
             }
             if let downloadPage {
                 Button {
@@ -171,12 +171,12 @@ struct WindowsManualSheet: View {
                         title: "Isotope could not read your Downloads folder.",
                         message: "Grant it access in System Settings → Privacy & Security → Files and Folders, or use Choose File… to point at the ISO directly.")
             } else if watcher.candidates.isEmpty, watcher.otherISOs.isEmpty {
-                Text("No ISO here yet. Isotope re-checks every few seconds — or use Choose File… to point at it yourself.")
+                Text("No ISO here yet. Isotope re-checks every few seconds, or use Choose File… to point at it yourself.")
                     .font(.body).foregroundStyle(Brand.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if watcher.candidates.isEmpty, !watcher.otherISOs.isEmpty {
-                HelpText("Nothing here is named the way Microsoft names this image, so these are the other ISOs in the folder, newest first — leaving out ones Isotope recognises as a different image. Pick the one you downloaded.")
+                HelpText("Nothing here is named the way Microsoft names this image, so these are the other ISOs in the folder, newest first, leaving out ones Isotope recognises as a different image. Pick the one you downloaded.")
             }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(watcher.candidates + watcher.otherISOs) { candidate in

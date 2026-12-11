@@ -179,7 +179,7 @@ for row in rows {
         print("OK   \(row.label)  [\(row.mechanism)]")
         print("     version : \(release.displayVersion)")
         print("     file    : \(release.fileName.isEmpty ? "(manual download)" : release.fileName)")
-        print("     url     : \(release.isoURL?.absoluteString ?? "(none — manual download)")")
+        print("     url     : \(release.isoURL?.absoluteString ?? "(none: manual download)")")
         print("     sha256  : \(hash)")
         print("     size    : \(size)")
         if row.mirrors.checked > 0 {

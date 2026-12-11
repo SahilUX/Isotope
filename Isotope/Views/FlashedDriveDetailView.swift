@@ -192,7 +192,7 @@ struct FlashedDriveDetailView: View {
 
     private func flashHelp(drive: ManagedDrive, assignment: Assignment) -> String {
         if !store.isConnected(drive) { return "Attach the device to flash it" }
-        if store.release(for: assignment) == nil { return "No release resolved yet — check the catalog" }
+        if store.release(for: assignment) == nil { return "No release resolved yet. Check the catalog" }
         return "Erase the device and write this image to it"
     }
 
@@ -263,7 +263,7 @@ private struct EjectOfferBlock: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Brand.good)
-            Text("Flash complete — it is safe to remove this device.")
+            Text("Flash complete. It is safe to remove this device.")
                 .font(.bodyStrong)
                 .foregroundStyle(Brand.ink)
                 .fixedSize(horizontal: false, vertical: true)

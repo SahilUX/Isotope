@@ -38,7 +38,7 @@ struct DriveFilesSheet: View {
             }
             if !detected.isEmpty {
                 GroupHeading("Recognised",
-                             detail: "Isotope recognised these ISOs but does not track them yet. Track the latest release, or keep the file exactly as it is — either way nothing on the drive is changed.")
+                             detail: "Isotope recognised these ISOs but does not track them yet. Track the latest release, or keep the file exactly as it is. Either way nothing on the drive is changed.")
                     .padding(.top, Space.xs)
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(detected) { item in
@@ -98,7 +98,7 @@ struct DriveFileSheet: View {
             }
             switch item {
             case .detected:
-                HelpText("Isotope recognised this ISO but does not track it yet. Track the latest release, or keep the file exactly as it is — either way nothing on the drive is changed.")
+                HelpText("Isotope recognised this ISO but does not track it yet. Track the latest release, or keep the file exactly as it is. Either way nothing on the drive is changed.")
             case .unrecognised:
                 HelpText("Isotope found this file but does not recognise it. It never changes it on its own.")
             }
@@ -208,7 +208,7 @@ struct DriveFileSheet: View {
                 if primary { PrimaryMenuLabel(title: title) } else { PlainMenuLabel(title: title) }
             }
             .bareMenu()
-            .help("\(help) — choose which channel it belongs to")
+            .help("\(help). Choose which channel it belongs to")
         }
     }
 
@@ -234,7 +234,7 @@ struct DriveFileSheet: View {
         // the file pins it down to a single one (AssignmentRow does the same).
         let channelName = channels.count == 1 && (entry?.channels.count ?? 0) > 1
             ? channels.first?.name : nil
-        let base = [name, channelName].compactMap { $0 }.joined(separator: " — ")
+        let base = [name, channelName].compactMap { $0 }.joined(separator: " · ")
         guard let version = detected.version?.raw else { return base }
         return "\(base) \(version)"
     }

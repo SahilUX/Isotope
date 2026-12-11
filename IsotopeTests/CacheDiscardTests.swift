@@ -190,7 +190,7 @@ final class CacheDiscardTests: XCTestCase {
             else { throw XCTSkip("assignment could not be created") }
             requests.append(UpdateRequest(driveID: drive.id, driveName: "VENTOY\(index)",
                                           assignmentID: assignment.id, entryID: "ubuntu",
-                                          channelID: "lts", title: "Ubuntu Desktop — LTS",
+                                          channelID: "lts", title: "Ubuntu Desktop · LTS",
                                           release: release))
         }
 

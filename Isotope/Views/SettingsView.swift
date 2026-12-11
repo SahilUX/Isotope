@@ -43,7 +43,7 @@ struct SettingsView: View {
                         ("20 GB", Int64(20) << 30), ("50 GB", Int64(50) << 30), ("No limit", Int64(0))])
                     HStack(spacing: Space.l) {
                         Text("Cached ISOs").font(.body).foregroundStyle(Brand.ink)
-                        Text(cacheBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
+                        Text(cacheBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Unknown")
                             .font(.meta).foregroundStyle(Brand.muted)
                         Spacer()
                         Button("Refresh") { Task { await refreshCacheSize() } }.buttonStyle(.plainAction)
@@ -53,7 +53,7 @@ struct SettingsView: View {
                     // PRD F47: on by default — the cache is a download-saver, not a
                     // second copy of every ISO the user already has on a stick.
                     Toggle("Delete a downloaded ISO once it is on the drive", isOn: discardAfterPlacementBinding).toggleStyle(.brand)
-                    HelpText("On (the default), a download is deleted the moment it has been copied or flashed, so ISOs do not pile up in ~/Library/Caches — an image another drive is still waiting for is kept until that drive has it too. Off, ISOs stay cached up to the limit above, so updating a second drive on another day needs no download. Files a copy is using right now are never deleted either way.")
+                    HelpText("On (the default), a download is deleted the moment it has been copied or flashed, so ISOs do not pile up in ~/Library/Caches. An image another drive is still waiting for is kept until that drive has it too. Off, ISOs stay cached up to the limit above, so updating a second drive on another day needs no download. Files a copy is using right now are never deleted either way.")
                 }
                 settingsGroup("Windows") {
                     // PRD F49: off by default, and the copy says why rather than
@@ -63,7 +63,7 @@ struct SettingsView: View {
                     // PRD F64: on by default, and to the Trash rather than gone.
                     Toggle("Move the downloaded ISO to the Trash once it is on the drive",
                            isOn: trashManualSourceBinding).toggleStyle(.brand)
-                    HelpText("Windows ISOs are downloaded by hand and are yours, not Isotope's, so this moves them to the Trash rather than deleting them — the space comes back, and the file is still there if you want it. A file already on the drive is never touched.")
+                    HelpText("Windows ISOs are downloaded by hand and are yours, not Isotope's, so this moves them to the Trash rather than deleting them. The space comes back, and the file is still there if you want it. A file already on the drive is never touched.")
                     // The toggle alone tells you nothing about whether Microsoft
                     // will play along. This asks them, now, and shows the answer.
                     HStack {
@@ -183,7 +183,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 StatusLabel(.warning, "Microsoft refused")
                 Text(reason).font(.caption.monospaced()).textSelection(.enabled)
-                Text("Expected — their service rejects non-browser clients. Windows downloads will open the download page instead, which works.")
+                Text("Expected: their service rejects non-browser clients. Windows downloads will open the download page instead, which works.")
                     .font(.caption).foregroundStyle(Brand.muted)
             }
         case .failed(let reason):

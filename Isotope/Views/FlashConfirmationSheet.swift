@@ -24,7 +24,7 @@ struct FlashConfirmationSheet: View {
             // The warning comes before anything else (redesign D4).
             Callout(kind: .warning,
                     title: "Everything on this device will be erased.",
-                    message: "Isotope writes the whole device — there is no undo, and any files or volumes on it are gone.")
+                    message: "Isotope writes the whole device. There is no undo, and any files or volumes on it are gone.")
 
             VStack(alignment: .leading, spacing: Space.s) {
                 DetailLine(label: "Device", value: plan.device.displayName)
@@ -66,7 +66,7 @@ struct FlashConfirmationSheet: View {
                 Toggle("Verify the device after writing", isOn: $verify)
                     .toggleStyle(.brandCheckbox)
                 HelpText(plan.localFile == nil
-                         ? "macOS will ask for an administrator password once the download finishes — that is when the write begins."
+                         ? "macOS will ask for an administrator password once the download finishes. That is when the write begins."
                          : "macOS will ask for an administrator password before writing your image.")
             }
             .padding(.top, Space.xs)

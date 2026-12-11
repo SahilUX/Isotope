@@ -306,7 +306,7 @@ struct AssignmentFacts {
     var title: String {
         let name = entry?.name ?? assignment.entryID
         guard let channel, entry.map({ $0.channels.count > 1 }) == true else { return name }
-        return "\(name) — \(channel.name)"
+        return "\(name) · \(channel.name)"
     }
 
     var icon: String {
@@ -348,7 +348,7 @@ struct AssignmentFacts {
 
     var pinHelp: String {
         guard assignment.isPinned else {
-            return "Pin this version — Isotope stops updating it and never touches its file"
+            return "Pin this version: Isotope stops updating it and never touches its file"
         }
         return canTrackLatest
             ? "Track the latest release again"
@@ -389,7 +389,7 @@ struct AssignmentFacts {
     var updateHelp: String {
         guard let drive = store.drive(id: driveID) else { return "" }
         if !store.isConnected(drive) { return "Connect the drive to update it" }
-        if store.release(for: assignment) == nil { return "No release resolved yet — check the catalog" }
+        if store.release(for: assignment) == nil { return "No release resolved yet. Check the catalog" }
         return isManual ? "Download this ISO from the vendor, then place it" : "Download and copy to this drive"
     }
 
