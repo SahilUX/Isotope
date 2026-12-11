@@ -16,8 +16,6 @@ import SwiftUI
 enum Brand {
     /// Pure white in light, #111111 in dark. Rows and tiles sit straight on it.
     static let ground = dynamic(light: 0xFFFFFF, dark: 0x111111)
-    /// The sidebar: a quiet grey that reads as window chrome, not a new ground.
-    static let sidebar = dynamic(light: 0xF2F2F2, dark: 0x1A1A1A)
     /// A functional surface: text fields, sheet footers, menus' resting state.
     static let surface = dynamic(light: 0xF2F2F2, dark: 0x282828)
     /// Text and icons.

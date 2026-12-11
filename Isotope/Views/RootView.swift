@@ -1,19 +1,17 @@
 import IsotopeCore
 import SwiftUI
 
-/// Navigation shell (DESIGN §5): a brand sidebar with Drives, each drive,
-/// Catalog, Activity and Settings, and the selected page in the detail column.
+/// Navigation shell (DESIGN §5): the native macOS sidebar and toolbar, tinted
+/// with the brand accent, and the selected page in the detail column. The
+/// chrome is the platform's own; pages, rows, sheets and dialogs are the brand's.
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @State private var ejectError: String?
 
     var body: some View {
-        @Bindable var store = store
         NavigationSplitView {
             Sidebar()
-                .toolbar(removing: .sidebarToggle)
-                .frame(minWidth: 210, idealWidth: 230)
-                .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 300)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
         } detail: {
             // The detail column carries its own minimum; together with the
             // sidebar's it gives the window a sane floor without ever making the
@@ -22,10 +20,8 @@ struct RootView: View {
                 .frame(minWidth: 560, minHeight: 420)
                 .background(Brand.ground)
         }
-        .navigationTitle("")
-        .toolbarBackground(Brand.ground, for: .windowToolbar)
-        .tint(Brand.ink)
-        .sheet(isPresented: $store.presentingAbout) {
+        .navigationTitle("Isotope")
+        .sheet(isPresented: Binding(get: { store.presentingAbout }, set: { store.presentingAbout = $0 })) {
             AboutSheet()
         }
         .environment(\.ejectFromSidebar, eject)
@@ -63,63 +59,64 @@ struct RootView: View {
 
 // MARK: - Sidebar
 
-/// Drawn by hand rather than as a `List`: the selected row is lime with ink
-/// text (white on lime is never used), and the rows sit on the brand grey.
+/// The native source list. Rows are tagged values rather than
+/// `NavigationLink(value:)`: the detail column switches on `store.selection`.
+/// The selection highlight takes the brand accent through `.tint`.
 private struct Sidebar: View {
     @Environment(AppStore.self) private var store
     @Environment(\.ejectFromSidebar) private var ejectFromSidebar
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    brandHeader
-                        .padding(.bottom, Space.l)
-                    SidebarItem(title: "All Drives", icon: "externaldrive",
-                                selection: .drives)
-                    ForEach(store.drives) { drive in
-                        SidebarItem(title: drive.displayName,
-                                    icon: drive.isFlashed ? "memorychip" : "externaldrive.fill",
-                                    selection: .drive(drive.id),
-                                    status: store.status(of: drive),
-                                    indent: true)
-                            .contextMenu {
-                                if store.isConnected(drive) {
-                                    Button("Eject “\(drive.displayName)”") { ejectFromSidebar(drive) }
-                                        .disabled(!store.canEject(drive))
-                                }
-                            }
-                    }
-                    Spacer().frame(height: Space.l)
-                    SidebarItem(title: "Catalog", icon: "square.grid.2x2", selection: .catalog)
-                    SidebarItem(title: "Activity", icon: "arrow.down.circle", selection: .activity,
-                                badge: activeCount)
-                    SidebarItem(title: "Settings", icon: "gearshape", selection: .settings)
+        @Bindable var store = store
+        List(selection: $store.selection) {
+            Section("Drives") {
+                Label("All Drives", systemImage: "externaldrive")
+                    .tag(SidebarSelection.drives)
+                ForEach(store.drives) { drive in
+                    driveRow(drive)
                 }
-                .padding(.horizontal, Space.m)
-                .padding(.top, Space.s)
             }
-            footer
+            Section {
+                Label("Catalog", systemImage: "square.grid.2x2")
+                    .tag(SidebarSelection.catalog)
+                Label("Activity", systemImage: "arrow.down.circle")
+                    .badge(activeCount)
+                    .tag(SidebarSelection.activity)
+                Label("Settings", systemImage: "gearshape")
+                    .tag(SidebarSelection.settings)
+            }
         }
-        .background(Brand.sidebar)
+        .listStyle(.sidebar)
+        .tint(Brand.lime)
+        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
     }
 
-    private var brandHeader: some View {
-        HStack(spacing: Space.s) {
-            Image(nsImage: NSApplication.shared.applicationIconImage)
-                .resizable()
-                .frame(width: 34, height: 34)
-                .accessibilityHidden(true)
-            Text("Isotope")
-                .font(.display(24))
-                .foregroundStyle(Brand.ink)
+    private func driveRow(_ drive: ManagedDrive) -> some View {
+        let status = store.status(of: drive)
+        return Label {
+            HStack(spacing: Space.xs) {
+                Text(drive.displayName)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: Space.xs)
+                DriveStatusDot(status: status)
+            }
+        } icon: {
+            Image(systemName: drive.isFlashed ? "memorychip" : "externaldrive.fill")
         }
-        .padding(.horizontal, Space.xs)
+        .tag(SidebarSelection.drive(drive.id))
+        .accessibilityLabel("\(drive.displayName), \(status.summary)")
+        .contextMenu {
+            // PRD F72 (amended): Eject lives on the drive page; this is a shortcut.
+            if store.isConnected(drive) {
+                Button("Eject “\(drive.displayName)”") { ejectFromSidebar(drive) }
+                    .disabled(!store.canEject(drive))
+            }
+        }
     }
 
-    private var activeCount: Int? {
-        let count = store.operations.filter(\.isActive).count
-        return count > 0 ? count : nil
+    private var activeCount: Int {
+        store.operations.filter(\.isActive).count
     }
 
     /// Secondary information: small, muted, at the bottom.
@@ -136,8 +133,8 @@ private struct Sidebar: View {
             .disabled(store.isCheckingCatalog)
             .help("Check every source for new releases now (⌘R)")
         }
-        .padding(.horizontal, Space.l + Space.xs)
-        .padding(.vertical, Space.l)
+        .padding(.horizontal, Space.l)
+        .padding(.vertical, Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -151,61 +148,6 @@ private struct Sidebar: View {
         }
         guard let last = store.lastCheckStartedAt else { return "Checks \(every)" }
         return "Checks \(every) · last \(last.formatted(.relative(presentation: .named)))"
-    }
-}
-
-private struct SidebarItem: View {
-    @Environment(AppStore.self) private var store
-    let title: String
-    let icon: String
-    let selection: SidebarSelection
-    var status: DriveStatus?
-    var badge: Int?
-    var indent = false
-    @State private var hovering = false
-
-    private var isSelected: Bool { (store.selection ?? .drives) == selection }
-
-    var body: some View {
-        Button {
-            store.selection = selection
-        } label: {
-            HStack(spacing: Space.s) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 18)
-                Text(title)
-                    .font(.brand(14, weight: isSelected ? .semibold : .regular))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: Space.xs)
-                if let status {
-                    DriveStatusDot(status: status, onLime: isSelected)
-                }
-                if let badge {
-                    Text("\(badge)")
-                        .font(.metaStrong)
-                        .monospacedDigit()
-                        .foregroundStyle(Brand.onAccent)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(isSelected ? Color.white.opacity(0.6) : Brand.lime))
-                }
-            }
-            .foregroundStyle(isSelected ? Brand.onAccent : Brand.ink)
-            .padding(.leading, indent ? Space.l : Space.s)
-            .padding(.trailing, Space.s)
-            .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Brand.lime : hovering ? Brand.hairline : .clear)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .accessibilityLabel(status.map { "\(title), \($0.summary)" } ?? title)
-        .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
     }
 }
 

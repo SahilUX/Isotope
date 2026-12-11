@@ -142,17 +142,45 @@ final class ScreenSnapshotTests: XCTestCase {
             defer { window.orderOut(nil); window.close() }
             RunLoop.main.run(until: Date().addingTimeInterval(0.5))
             hosting.layoutSubtreeIfNeeded()
-            // Rendered offscreen, so a locked or sleeping display still gives a
-            // faithful image. The frame view includes the title bar.
-            let target = try XCTUnwrap(window.contentView?.superview ?? window.contentView)
-            target.layoutSubtreeIfNeeded()
-            let bitmap = try XCTUnwrap(target.bitmapImageRepForCachingDisplay(in: target.bounds))
-            NSAppearance(named: appearance)?.performAsCurrentDrawingAppearance {
-                target.cacheDisplay(in: target.bounds, to: bitmap)
-            }
-            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            let png = try XCTUnwrap(windowServerPNG(window) ?? offscreenPNG(window, appearance: appearance))
             try png.write(to: directory.appendingPathComponent("\(name)-\(suffix).png"))
         }
+    }
+
+    /// The window as the window server composites it: the only way the native
+    /// sidebar (a vibrant source list) is drawn faithfully. Nil when the display
+    /// is locked or asleep, which hands back a blank frame.
+    private func windowServerPNG(_ window: NSWindow) -> Data? {
+        guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow,
+                                                  CGWindowID(window.windowNumber),
+                                                  [.boundsIgnoreFraming, .bestResolution]),
+              !isBlank(image) else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+
+    /// Offscreen fallback for a locked display. The frame view includes the
+    /// title bar; vibrancy and the source list may draw blank.
+    private func offscreenPNG(_ window: NSWindow, appearance: NSAppearance.Name) -> Data? {
+        guard let target = window.contentView?.superview ?? window.contentView else { return nil }
+        target.layoutSubtreeIfNeeded()
+        guard let bitmap = target.bitmapImageRepForCachingDisplay(in: target.bounds) else { return nil }
+        NSAppearance(named: appearance)?.performAsCurrentDrawingAppearance {
+            target.cacheDisplay(in: target.bounds, to: bitmap)
+        }
+        return bitmap.representation(using: .png, properties: [:])
+    }
+
+    /// A frame with one colour everywhere along its diagonal came from a locked
+    /// or sleeping display.
+    private func isBlank(_ image: CGImage) -> Bool {
+        let rep = NSBitmapImageRep(cgImage: image)
+        guard rep.pixelsWide > 4, rep.pixelsHigh > 4 else { return true }
+        let first = rep.colorAt(x: 1, y: 1)
+        for step in 1...40 {
+            let x = rep.pixelsWide * step / 41, y = rep.pixelsHigh * step / 41
+            if rep.colorAt(x: x, y: y) != first { return false }
+        }
+        return true
     }
 
     func testScreens() async throws {

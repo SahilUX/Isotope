@@ -115,8 +115,10 @@ private struct StepLabel: View {
 /// colour, never grey.
 struct DriveStatusDot: View {
     let status: DriveStatus
-    /// On the lime selection, colours that would vanish switch to ink.
-    var onLime = false
+    /// On a selected sidebar row (the lime highlight), colours that would
+    /// vanish switch to ink.
+    @Environment(\.backgroundProminence) private var prominence
+    private var onLime: Bool { prominence == .increased }
 
     var body: some View {
         Circle()

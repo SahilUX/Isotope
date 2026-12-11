@@ -180,7 +180,7 @@ Isotope follows the shared page rules in sahilsaleem.com `docs/redesign/design.m
 
 ### 5.3 Structure
 
-- **Shell** (`RootView`): `NavigationSplitView` with a hand-drawn brand sidebar (icon and name, All Drives, each drive with its status mark, Catalog, Activity with an active-transfer count, Settings; check interval and "Check now" muted at the foot). The selected row is lime with ink text. Eject moved from the sidebar row to the drive page. Settings has one entry point: the sidebar page, which ⌘, and the app menu also open. About opens as a sheet from Settings and from the app menu.
+- **Shell** (`RootView`): `NavigationSplitView` with the native macOS chrome. The sidebar is a `List` in the `.sidebar` style (All Drives, each drive with its status mark, Catalog, Activity with an active-transfer badge, Settings; check interval and "Check now" muted at the foot), its selection tinted lime with `.tint`. The window keeps the native toolbar and sidebar toggle, titled "Isotope". Navigation chrome is each platform's own component in the app's accent (Sahil, 2026-12-11); pages, rows, buttons, sheets, dialogs, fields and About stay in the brand. Eject moved from the sidebar row to the drive page. Settings has one entry point: the sidebar page, which ⌘, and the app menu also open. About opens as a sheet from Settings and from the app menu.
 - **Drives** (`DrivesView`): list page. Hero: updates waiting across drives. First run: three numbered steps and Register Drive as the primary.
 - **Ventoy drive** (`DriveDetailView`): hero status and capacity; Eject and Rescan as plain text; + adds an ISO; assignment rows open the assignment sheet; Update All pinned when more than one is stale; Files on drive and drive settings in sheets.
 - **Flashed drive** (`FlashedDriveDetailView`): the one image as hero, device details muted, the flash action as the pinned primary, read-back and Unregister in its settings sheet.
@@ -188,7 +188,7 @@ Isotope follows the shared page rules in sahilsaleem.com `docs/redesign/design.m
 - **Catalog** (`CatalogView`): list page grouped by organisation; an entry's sheet holds channels, sizes, check times, the publisher link, and Edit/Delete for custom sources.
 - **Activity** (`ActivityView`): the current transfer as hero with a lime bar (indeterminate while hashing); other transfers and interrupted downloads below; history muted.
 - **Settings** (`SettingsView`): About first, then the groups as before, with Clear Update History alone at the bottom.
-- **Screenshots**: `IsotopeTests/ScreenSnapshotTests*.swift` renders every page and sheet from fixture data in light and dark when `TEST_RUNNER_ISOTOPE_SNAPSHOT_DIR` is set (skipped otherwise). No real drive, state folder or network is involved.
+- **Screenshots**: `IsotopeTests/ScreenSnapshotTests*.swift` renders every page and sheet from fixture data in light and dark when `TEST_RUNNER_ISOTOPE_SNAPSHOT_DIR` is set (skipped otherwise). Windows are captured through the window server, so the native sidebar draws as it does on screen; on a locked display the harness falls back to an offscreen render, which leaves the sidebar blank. No real drive, state folder or network is involved.
 
 ## 6. Edge cases & policies
 
