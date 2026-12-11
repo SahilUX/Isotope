@@ -10,6 +10,9 @@ struct LocalFileActionModifier: ViewModifier {
     @State private var flashPlan: FlashPlan?
     @State private var copyFile: LocalFile?
     @State private var error: String?
+    /// macOS shows one sheet at a time: a refusal raised while a confirmation
+    /// sheet is closing is held here and shown once that sheet has gone.
+    @State private var pendingError: String?
 
     func body(content: Content) -> some View {
         content
@@ -33,14 +36,14 @@ struct LocalFileActionModifier: ViewModifier {
                     }
                 }
             }
-            .sheet(item: $flashPlan) { plan in
+            .sheet(item: $flashPlan, onDismiss: showPendingError) { plan in
                 FlashConfirmationSheet(plan: plan, verifyByDefault: store.settings.flashVerification) { verify in
-                    perform { try store.startLocalFlash(plan, verify: verify) }
+                    performAfterSheet { try store.startLocalFlash(plan, verify: verify) }
                 }
             }
-            .sheet(item: $copyFile) { file in
+            .sheet(item: $copyFile, onDismiss: showPendingError) { file in
                 LocalCopyConfirmSheet(fileName: file.name, drive: drive) {
-                    perform { try store.copyLocalFile(file, to: drive.id) }
+                    performAfterSheet { try store.copyLocalFile(file, to: drive.id) }
                 }
             }
             .sheet(isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -51,6 +54,16 @@ struct LocalFileActionModifier: ViewModifier {
 
     private func perform(_ action: () throws -> Void) {
         do { try action() } catch { self.error = error.localizedDescription }
+    }
+
+    private func performAfterSheet(_ action: () throws -> Void) {
+        do { try action() } catch { pendingError = error.localizedDescription }
+    }
+
+    private func showPendingError() {
+        guard let message = pendingError else { return }
+        pendingError = nil
+        error = message
     }
 }
 

@@ -42,7 +42,6 @@ struct DrivesView: View {
         }
         .buttonStyle(.icon)
         .help("Register a Ventoy volume or a flashed USB device")
-        .keyboardShortcut("n")
     }
 
     /// The one thing this page is about: how many updates are waiting, across
