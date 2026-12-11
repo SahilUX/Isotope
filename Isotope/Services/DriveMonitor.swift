@@ -195,6 +195,8 @@ final class DriveMonitor {
     /// Re-reads the attached USB devices and settles every flashed drive's
     /// connection state. Cheap enough to run on every attach/detach event.
     func refreshDevices() {
+        // Hosted tests render fixture state without inspecting the user's devices or files.
+        guard !LaunchEnvironment.isRunningUnderTest else { return }
         store.attachedDevices = devices.devices()
         var attachedNow: Set<UUID> = []
         for drive in store.drives where drive.isFlashed {
