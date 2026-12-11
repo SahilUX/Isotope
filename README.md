@@ -218,7 +218,7 @@ No telemetry: no account, analytics or crash reporting, and nothing about you or
 - Microsoft, for Windows: its download page, the release-information pages on learn.microsoft.com and its download-connector product data, which is how the app tracks releases and media revisions;
 - Microsoft's session registration (`vlscppe.microsoft.com`) and download-link service, only when **Try to download Windows ISOs without the browser** is on (it is off by default) or you press **Test Now** next to it in Settings. The session ID is random and used for one attempt.
 
-Requests carry the app's name and version, and each server sees your IP address, as with any download.
+Requests other than Microsoft's carry the app's name and version, and each server sees your IP address, as with any download.
 
 ---
 
