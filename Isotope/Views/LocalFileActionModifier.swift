@@ -39,25 +39,33 @@ struct LocalFileActionModifier: ViewModifier {
                 }
             }
             .sheet(item: $copyFile) { file in
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Copy “\(file.name)” to “\(drive.displayName)”? ").font(.headline)
-                    Text("The file will be copied into this drive's configured folder: \(drive.isoFolder.isEmpty ? "/" : drive.isoFolder). Your original is kept. An existing file with the same name will not be replaced.")
-                    HStack {
-                        Spacer()
-                        Button("Cancel") { copyFile = nil }.keyboardShortcut(.cancelAction)
-                        Button("Copy") {
-                            perform { try store.copyLocalFile(file, to: drive.id) }
-                            copyFile = nil
-                        }.keyboardShortcut(.defaultAction)
-                    }
-                }.padding(20).frame(width: 480)
+                LocalCopyConfirmSheet(fileName: file.name, drive: drive) {
+                    perform { try store.copyLocalFile(file, to: drive.id) }
+                }
             }
-            .alert("File action failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-                Button("OK", role: .cancel) { error = nil }
-            } message: { Text(error ?? "") }
+            .sheet(isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                ConfirmSheet(title: "File action failed", message: error ?? "", confirmTitle: "OK",
+                             isDestructive: false, showsCancel: false) { error = nil }
+            }
     }
 
     private func perform(_ action: () throws -> Void) {
         do { try action() } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Copying a file from the Mac onto a Ventoy drive: nothing is erased or
+/// replaced, so the confirmation is a primary, not a destructive one.
+struct LocalCopyConfirmSheet: View {
+    let fileName: String
+    let drive: ManagedDrive
+    let onCopy: () -> Void
+
+    var body: some View {
+        ConfirmSheet(title: "Copy “\(fileName)” to “\(drive.displayName)”?",
+                     message: "The file will be copied into this drive's configured folder: \(drive.isoFolder.isEmpty ? "/" : drive.isoFolder). Your original is kept. An existing file with the same name will not be replaced.",
+                     confirmTitle: "Copy",
+                     isDestructive: false,
+                     onConfirm: onCopy)
     }
 }

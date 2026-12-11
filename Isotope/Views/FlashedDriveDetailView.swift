@@ -1,31 +1,35 @@
 import IsotopeCore
 import SwiftUI
 
-/// DESIGN §9 UI: device info, the single assignment, installed → latest, and the
-/// Flash button that goes through the confirmation dialog (PRD F29/F30). No ISO
-/// folder, no keep-old-versions, no bookmark: none of them mean anything when
-/// the device *is* the image.
+/// DESIGN §9 UI: the single image as the hero, installed → latest, and the
+/// Flash button pinned at the bottom that goes through the confirmation dialog
+/// (PRD F29/F30). Device metadata sits lower and muted; the read-back setting
+/// and Unregister live in the settings sheet. No ISO folder, no
+/// keep-old-versions, no bookmark: none of them mean anything when the device
+/// *is* the image.
 struct FlashedDriveDetailView: View {
     @Environment(AppStore.self) private var store
     @Environment(DriveMonitor.self) private var monitor
     let driveID: UUID
 
     @State private var pendingPlan: FlashPlan?
-    @State private var confirmingUnregister = false
+    @State private var showingSettings = false
     @State private var actionError: String?
 
     var body: some View {
         Group {
             if let drive = store.drive(id: driveID) {
-                content(for: drive).navigationTitle(drive.displayName)
+                content(for: drive)
             } else {
-                ContentUnavailableView("Drive not found", systemImage: "externaldrive.badge.questionmark")
+                BrandPage("Drive not found") {
+                    EmptyStateView(symbol: "externaldrive.badge.questionmark", title: "Nothing here",
+                                   message: "This drive is no longer registered.")
+                }
             }
         }
-        .alert("Action failed", isPresented: showingError) {
-            Button("OK", role: .cancel) { actionError = nil }
-        } message: {
-            Text(actionError ?? "")
+        .sheet(isPresented: showingError) {
+            ConfirmSheet(title: "Action failed", message: actionError ?? "", confirmTitle: "OK",
+                         isDestructive: false, showsCancel: false) { actionError = nil }
         }
         // PRD F29/F30/F31: nothing is written until this dialog is confirmed,
         // and macOS's own administrator prompt follows it.
@@ -35,6 +39,10 @@ struct FlashedDriveDetailView: View {
                 store.startFlash(plan, verify: verify)
             }
         }
+        .sheet(isPresented: $showingSettings) {
+            FlashedDriveSettingsSheet(driveID: driveID)
+                .environment(store)
+        }
     }
 
     private var showingError: Binding<Bool> {
@@ -43,108 +51,100 @@ struct FlashedDriveDetailView: View {
 
     @ViewBuilder
     private func content(for drive: ManagedDrive) -> some View {
-        List {
-            if let failure = drive.flashFailure {
-                Section {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                        Text(failure.message).font(.callout)
-                    }
-                }
-            }
-            // PRD F40: the stick's volume label stopped looking like the image
-            // it is registered as holding — someone re-flashed it elsewhere.
-            // Hidden while a flash is replacing those contents anyway.
-            if let issue = store.visibleIssue(for: drive) {
-                Section { DriveIssueBanner(issue: issue) }
-            }
-            if store.flashEjectOffers.contains(drive.id) {
-                Section {
-                    HStack {
-                        Label("Flash complete — it is safe to remove this device.",
-                              systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                        Spacer()
-                        Button("Eject") { store.ejectFlashedDrive(driveID: drive.id) }
-                        Button("Dismiss") { store.clearFlashEjectOffer(driveID: drive.id) }
-                            .buttonStyle(.link)
-                    }
-                    .font(.callout)
-                }
-            }
-            Section { header(for: drive) }
-            imageSection(for: drive)
-            deviceSection(for: drive)
-            settingsSection(for: drive)
-        }
-        .toolbar {
-            Button {
+        let device = store.attachedDevice(for: drive)
+        BrandPage(drive.displayName,
+                  titleAccessory: AnyView(SettingsGearButton { showingSettings = true })) {
+            Text(connectionSummary(drive: drive, device: device))
+                .font(.meta)
+                .foregroundStyle(Brand.muted)
+        } trailing: {
+            Button("Eject") { store.ejectFlashedDrive(driveID: drive.id) }
+                .buttonStyle(.plainAction)
+                .disabled(device == nil || store.hasOperationsInFlight(drive))
+            Button("Rescan") {
                 monitor.refreshDevices()
-            } label: {
-                Label("Rescan", systemImage: "arrow.clockwise")
             }
+            .buttonStyle(.plainAction)
             .help("Re-read the attached USB devices")
+        } footer: {
+            if let assignment = drive.singleAssignment, activeOperation(assignment) == nil {
+                HStack {
+                    Spacer()
+                    Button(flashButtonTitle(assignment: assignment)) {
+                        requestFlash()
+                    }
+                    .buttonStyle(.primary)
+                    .disabled(!canFlash(drive: drive, assignment: assignment))
+                    .help(flashHelp(drive: drive, assignment: assignment))
+                }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: Space.xl) {
+                callouts(for: drive)
+                imageSection(for: drive)
+                deviceSection(for: drive)
+            }
         }
     }
 
-    // MARK: - Header
+    // MARK: - Banners
 
     @ViewBuilder
-    private func header(for drive: ManagedDrive) -> some View {
-        let device = store.attachedDevice(for: drive)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                DriveStatusDot(status: store.status(of: drive))
-                Text(drive.displayName).font(.title2.weight(.semibold))
-                Text("Flashed drive")
-                    .font(.caption)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(.quaternary, in: Capsule())
-                Spacer()
-                Button("Eject", systemImage: "eject") { store.ejectFlashedDrive(driveID: drive.id) }
-                    .disabled(device == nil || store.hasOperationsInFlight(drive))
+    private func callouts(for drive: ManagedDrive) -> some View {
+        let failure = drive.flashFailure
+        let issue = store.visibleIssue(for: drive)
+        let offersEject = store.flashEjectOffers.contains(drive.id)
+        if failure != nil || issue != nil || offersEject {
+            VStack(alignment: .leading, spacing: Space.m) {
+                if let failure {
+                    Callout(kind: .failure, title: "The last flash did not finish", message: failure.message)
+                }
+                // PRD F40: the stick's volume label stopped looking like the image
+                // it is registered as holding — someone re-flashed it elsewhere.
+                // Hidden while a flash is replacing those contents anyway.
+                if let issue {
+                    DriveIssueBanner(issue: issue)
+                }
+                if offersEject {
+                    EjectOfferBlock(onEject: { store.ejectFlashedDrive(driveID: drive.id) },
+                                    onDismiss: { store.clearFlashEjectOffer(driveID: drive.id) })
+                }
             }
-            Text(connectionSummary(drive: drive, device: device))
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
-        .padding(.vertical, 4)
     }
 
     private func connectionSummary(drive: ManagedDrive, device: FlashDevice?) -> String {
         guard let device else {
-            guard let seen = drive.lastSeenAt else { return "Not connected" }
-            return "Not connected · Last seen \(seen.formatted(date: .abbreviated, time: .shortened))"
+            guard let seen = drive.lastSeenAt else { return "Flashed drive · Not connected" }
+            return "Flashed drive · Not connected · Last seen \(seen.formatted(date: .abbreviated, time: .shortened))"
         }
         let size = ByteCountFormatter.string(fromByteCount: device.sizeBytes, countStyle: .file)
-        return "Connected at \(device.bsdName) · \(size) · \(store.status(of: drive).summary)"
+        return "Flashed drive · Connected at \(device.bsdName) · \(size)"
     }
 
     // MARK: - The one image (PRD F26)
 
     @ViewBuilder
     private func imageSection(for drive: ManagedDrive) -> some View {
-        Section("Image") {
-            if let assignment = drive.singleAssignment {
-                let staleness = store.staleness(of: assignment, on: drive)
-                VStack(alignment: .leading, spacing: 4) {
+        if let assignment = drive.singleAssignment {
+            let staleness = store.staleness(of: assignment, on: drive)
+            VStack(alignment: .leading, spacing: Space.s) {
+                HStack(alignment: .center, spacing: Space.xs) {
                     Text(store.title(for: assignment))
-                    Text(versionSummary(assignment))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.brand(24, weight: .bold))
+                        .foregroundStyle(Brand.ink)
+                        .lineLimit(2)
+                    ChangeImageMenu(drive: drive, style: .icon)
                 }
-                HStack {
+                Text(versionSummary(assignment))
+                    .font(.brand(16, weight: .semibold))
+                    .foregroundStyle(Brand.ink)
+                    .padding(.top, -Space.xs)
+                if let operation = activeOperation(assignment) {
+                    OperationProgressView(operation: operation, barWidth: nil)
+                        .frame(maxWidth: 520)
+                } else {
                     statusLabel(staleness)
-                    Spacer()
-                    if let operation = activeOperation(assignment) {
-                        FlashOperationBadge(operation: operation)
-                    } else {
-                        Button(flashButtonTitle(assignment: assignment, staleness: staleness)) {
-                            requestFlash()
-                        }
-                        .disabled(!canFlash(drive: drive, assignment: assignment))
-                        .help(flashHelp(drive: drive, assignment: assignment))
-                    }
                 }
                 // PRD F37: the policy applies here too — a pinned image is never
                 // reported stale and never triggers a reflash notification. The
@@ -153,10 +153,19 @@ struct FlashedDriveDetailView: View {
                     get: { assignment.isPinned },
                     set: { store.setUpdatePolicy($0 ? .keepAsIs : .trackLatest,
                                                  forAssignment: assignment.id, on: drive.id) }))
-                ChangeImageMenu(drive: drive)
-            } else {
-                Text("No image assigned yet.").foregroundStyle(.secondary)
-                ChangeImageMenu(drive: drive)
+                    .toggleStyle(.brand)
+                    .frame(maxWidth: 520)
+                    .padding(.top, Space.s)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: Space.s) {
+                Text("No image assigned yet.")
+                    .font(.brand(18, weight: .semibold))
+                    .foregroundStyle(Brand.ink)
+                Text("Choose the image this device should hold. Nothing is written until you flash it.")
+                    .font(.body)
+                    .foregroundStyle(Brand.muted)
+                ChangeImageMenu(drive: drive, style: .plain)
             }
         }
     }
@@ -172,7 +181,7 @@ struct FlashedDriveDetailView: View {
         return "\(installed) → \(latest)"
     }
 
-    private func flashButtonTitle(assignment: Assignment, staleness: Staleness) -> String {
+    private func flashButtonTitle(assignment: Assignment) -> String {
         assignment.installed == nil ? "Flash Now…" : "Flash Update…"
     }
 
@@ -191,20 +200,18 @@ struct FlashedDriveDetailView: View {
     private func statusLabel(_ staleness: Staleness) -> some View {
         switch staleness {
         case .pinned:
-            Label("Pinned", systemImage: "pin.fill")
-                .font(.caption).foregroundStyle(.secondary)
+            PinnedStatusLabel()
         case .upToDate:
-            Label("Up to date", systemImage: "checkmark.circle.fill")
-                .font(.caption).foregroundStyle(.green)
+            StatusLabel(.good, "Up to date")
         case .buildBehind:
-            Text("Newer build shipped").font(.caption).foregroundStyle(.secondary)
+            StatusLabel(.idle, "Newer build shipped")
                 .help("This is the current release, but Microsoft has shipped a newer build of it.")
         case .stale:
-            Text("Update available").font(.caption).foregroundStyle(.orange)
+            StatusLabel(.update, "Update available")
         case .notInstalled:
-            Text("Never flashed").font(.caption).foregroundStyle(.secondary)
+            StatusLabel(.idle, "Never flashed")
         case .unknown:
-            Text("Unknown").font(.caption).foregroundStyle(.secondary)
+            StatusLabel(.checking, "Unknown")
         }
     }
 
@@ -220,66 +227,68 @@ struct FlashedDriveDetailView: View {
 
     @ViewBuilder
     private func deviceSection(for drive: ManagedDrive) -> some View {
-        Section("Device") {
+        VStack(alignment: .leading, spacing: Space.s) {
+            GroupHeading("Device")
             if let hardware = drive.hardwareID {
-                LabeledContent("USB identity") {
-                    Text(hardware.displayText).font(.callout.monospaced()).textSelection(.enabled)
-                }
+                DetailLine(label: "USB identity", value: hardware.displayText, monospaced: true)
                 if !hardware.isStrongIdentity {
-                    Text("This device reports no serial number, so Isotope recognises it by model and capacity. Two identical sticks would look the same.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HelpText("This device reports no serial number, so Isotope recognises it by model and capacity. Two identical sticks would look the same.")
                 }
             }
             if let device = store.attachedDevice(for: drive) {
-                LabeledContent("Device node", value: device.blockDevicePath)
-                LabeledContent("Capacity",
-                               value: ByteCountFormatter.string(fromByteCount: device.sizeBytes,
-                                                                countStyle: .file))
+                DetailLine(label: "Device node", value: device.blockDevicePath)
+                DetailLine(label: "Capacity",
+                           value: ByteCountFormatter.string(fromByteCount: device.sizeBytes, countStyle: .file))
                 if !device.volumeNames.isEmpty {
-                    LabeledContent("Volumes", value: device.volumeNames.joined(separator: ", "))
+                    DetailLine(label: "Volumes", value: device.volumeNames.joined(separator: ", "))
                 }
             } else if let capacity = drive.capacityBytes {
-                LabeledContent("Capacity",
-                               value: ByteCountFormatter.string(fromByteCount: capacity, countStyle: .file))
+                DetailLine(label: "Capacity",
+                           value: ByteCountFormatter.string(fromByteCount: capacity, countStyle: .file))
             }
             if !drive.volumeUUID.isEmpty {
-                LabeledContent("Volume UUID") {
-                    Text(drive.volumeUUID).font(.callout.monospaced()).textSelection(.enabled)
-                }
+                DetailLine(label: "Volume UUID", value: drive.volumeUUID, monospaced: true)
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func settingsSection(for drive: ManagedDrive) -> some View {
-        Section("Drive Settings") {
-            Toggle("Verify the device after flashing", isOn: Binding(
-                get: { store.settings.flashVerification },
-                set: { store.settings.flashVerification = $0 }))
-            Text("Reads the whole device back and compares SHA-256 with the ISO. Roughly doubles the time a flash takes.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Button("Unregister Drive…", role: .destructive) { confirmingUnregister = true }
-                .disabled(store.hasOperationsInFlight(drive))
-                .confirmationDialog("Stop managing “\(drive.displayName)”?",
-                                    isPresented: $confirmingUnregister, titleVisibility: .visible) {
-                    Button("Unregister", role: .destructive) { store.unregisterDrive(id: drive.id) }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("Isotope forgets this device. Nothing on it is erased or changed.")
-                }
+/// "Flash complete": a filled block with the two follow-ups as plain text.
+private struct EjectOfferBlock: View {
+    let onEject: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Space.m) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Brand.good)
+            Text("Flash complete — it is safe to remove this device.")
+                .font(.bodyStrong)
+                .foregroundStyle(Brand.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Space.m)
+            Button("Dismiss") { onDismiss() }
+                .buttonStyle(PlainActionStyle(tint: Brand.muted))
+            Button("Eject") { onEject() }
+                .buttonStyle(.plainAction)
         }
+        .padding(Space.l)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Brand.surface))
     }
 }
 
 /// PRD F26: one image per flashed drive, so this replaces rather than adds.
 private struct ChangeImageMenu: View {
+    enum Style { case icon, plain }
+
     @Environment(AppStore.self) private var store
     let drive: ManagedDrive
+    var style: Style
     @State private var choosingLocalFile = false
 
     var body: some View {
+        let title = drive.singleAssignment == nil ? "Choose Image" : "Change Image"
         Menu {
             Button("Local file…", systemImage: "doc") { choosingLocalFile = true }
             Divider()
@@ -302,43 +311,18 @@ private struct ChangeImageMenu: View {
                 }
             }
         } label: {
-            Label(drive.singleAssignment == nil ? "Choose Image" : "Change Image", systemImage: "arrow.triangle.2.circlepath")
+            switch style {
+            case .icon: IconMenuLabel(title: title, systemImage: "pencil", size: 14)
+            case .plain: PlainMenuLabel(title: title + "…")
+            }
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
+        .bareMenu()
+        .help(title)
         .modifier(LocalFileActionModifier(drive: drive, choosingFile: $choosingLocalFile))
         .disabled(store.hasOperationsInFlight(drive))
     }
 
     private func select(_ entryID: String, _ channelID: String) {
         store.setFlashedAssignment(entryID: entryID, channelID: channelID, on: drive.id)
-    }
-}
-
-private struct FlashOperationBadge: View {
-    let operation: UpdateOperationState
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if let fraction = operation.fractionCompleted {
-                ProgressView(value: fraction).progressViewStyle(.linear).frame(width: 90)
-            } else {
-                ProgressView().controlSize(.small)
-            }
-            // PRD F63: a flash is the longest thing Isotope does — writing
-            // and then reading back a whole device — so it says how fast and
-            // how long, exactly as a copy does.
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(TransferSummary.phaseAndPercent(operation.phase.label,
-                                                     fraction: operation.fractionCompleted))
-                if let detail = TransferSummary.rateAndRemaining(bytesPerSecond: operation.bytesPerSecond,
-                                                                 eta: operation.eta) {
-                    Text(detail).monospacedDigit()
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .help(TransferSummary.bytes(completed: operation.completedBytes, total: operation.totalBytes))
-        }
     }
 }
