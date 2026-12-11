@@ -15,112 +15,96 @@ struct SettingsView: View {
     @State private var isTestingWindows = false
 
     var body: some View {
-        Form {
-            Section("Checks") {
-                Picker("Interval", selection: intervalBinding) {
-                    Text("Every hour").tag(TimeInterval(3600))
-                    Text("Every 6 hours").tag(TimeInterval(6 * 3600))
-                    Text("Every 12 hours").tag(TimeInterval(12 * 3600))
-                    Text("Once a day").tag(TimeInterval(24 * 3600))
+        BrandPage("Settings") {
+            VStack(alignment: .leading, spacing: Space.xl) {
+                BrandRow(icon: "info.circle", title: "About Isotope", detail: "Version, credits and licence") {
+                    store.presentingAbout = true
                 }
-                LabeledContent("Per-source timeout", value: "15 seconds")
-            }
-            Section("Notifications") {
-                Toggle("Notify me when a connected drive has updates", isOn: notificationsBinding)
-                Text("Isotope posts one banner per drive, and a notice when an update finishes while the app is in the background.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("Downloads") {
-                Picker("Concurrent downloads", selection: concurrencyBinding) {
-                    ForEach(1...4, id: \.self) { Text("\($0)").tag($0) }
+                settingsGroup("Checks") {
+                    BrandPicker(title: "Interval", selection: intervalBinding, options: [
+                        ("Every hour", TimeInterval(3600)), ("Every 6 hours", TimeInterval(6 * 3600)),
+                        ("Every 12 hours", TimeInterval(12 * 3600)), ("Once a day", TimeInterval(24 * 3600))])
+                    DetailLine(label: "Per-source timeout", value: "15 seconds")
                 }
-                Picker("Interrupted downloads", selection: autoResumeBinding) {
-                    Text("Offer to resume in Activity").tag(false)
-                    Text("Resume automatically on launch").tag(true)
+                settingsGroup("Notifications") {
+                    Toggle("Notify me when a connected drive has updates", isOn: notificationsBinding).toggleStyle(.brand)
+                    HelpText("Isotope posts one banner per drive, and a notice when an update finishes while the app is in the background.")
                 }
-                // PRD F73: on by default; says what it contacts.
-                Toggle("Download from the fastest mirror", isOn: probeMirrorsBinding)
-                Text("For distributions with official mirrors, Isotope briefly tests each one with a 1 MiB request before downloading and uses the fastest. The checksum is verified the same way whichever server sends the file. Off, every download comes from the distribution's own server.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Picker("Cache limit", selection: cacheCapacityBinding) {
-                    Text("5 GB").tag(Int64(5) << 30)
-                    Text("10 GB").tag(Int64(10) << 30)
-                    Text("20 GB").tag(Int64(20) << 30)
-                    Text("50 GB").tag(Int64(50) << 30)
-                    Text("No limit").tag(Int64(0))
-                }
-                LabeledContent("Cached ISOs") {
-                    HStack {
-                        Text(cacheBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-                             ?? "—")
-                        Button("Refresh") { Task { await refreshCacheSize() } }
-                            .buttonStyle(.link)
-                        Button(clearing ? "Clearing…" : "Clear") { clearCache() }
-                            .disabled(clearing || (cacheBytes ?? 0) == 0)
+                settingsGroup("Downloads") {
+                    BrandPicker(title: "Concurrent downloads", selection: concurrencyBinding,
+                                options: (1...4).map { (String($0), $0) })
+                    BrandPicker(title: "Interrupted downloads", selection: autoResumeBinding, options: [
+                        ("Offer to resume in Activity", false), ("Resume automatically on launch", true)])
+                    // PRD F73: on by default; says what it contacts.
+                    Toggle("Download from the fastest mirror", isOn: probeMirrorsBinding).toggleStyle(.brand)
+                    HelpText("For distributions with official mirrors, Isotope briefly tests each one with a 1 MiB request before downloading and uses the fastest. The checksum is verified the same way whichever server sends the file. Off, every download comes from the distribution's own server.")
+                    BrandPicker(title: "Cache limit", selection: cacheCapacityBinding, options: [
+                        ("5 GB", Int64(5) << 30), ("10 GB", Int64(10) << 30),
+                        ("20 GB", Int64(20) << 30), ("50 GB", Int64(50) << 30), ("No limit", Int64(0))])
+                    HStack(spacing: Space.l) {
+                        Text("Cached ISOs").font(.body).foregroundStyle(Brand.ink)
+                        Text(cacheBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
+                            .font(.meta).foregroundStyle(Brand.muted)
+                        Spacer()
+                        Button("Refresh") { Task { await refreshCacheSize() } }.buttonStyle(.plainAction)
+                        Button(clearing ? "Clearing…" : "Clear cache") { clearCache() }
+                            .buttonStyle(.plainAction).disabled(clearing || (cacheBytes ?? 0) == 0)
                     }
+                    // PRD F47: on by default — the cache is a download-saver, not a
+                    // second copy of every ISO the user already has on a stick.
+                    Toggle("Delete a downloaded ISO once it is on the drive", isOn: discardAfterPlacementBinding).toggleStyle(.brand)
+                    HelpText("On (the default), a download is deleted the moment it has been copied or flashed, so ISOs do not pile up in ~/Library/Caches — an image another drive is still waiting for is kept until that drive has it too. Off, ISOs stay cached up to the limit above, so updating a second drive on another day needs no download. Files a copy is using right now are never deleted either way.")
                 }
-                // PRD F47: on by default — the cache is a download-saver, not a
-                // second copy of every ISO the user already has on a stick.
-                Toggle("Delete a downloaded ISO once it is on the drive", isOn: discardAfterPlacementBinding)
-                Text("On (the default), a download is deleted the moment it has been copied or flashed, so ISOs do not pile up in ~/Library/Caches — an image another drive is still waiting for is kept until that drive has it too. Off, ISOs stay cached up to the limit above, so updating a second drive on another day needs no download. Files a copy is using right now are never deleted either way.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("Windows") {
-                // PRD F49: off by default, and the copy says why rather than
-                // implying it usually works.
-                Toggle("Try to download Windows ISOs without the browser", isOn: windowsAutoDownloadBinding)
-                Text("Microsoft's download service refuses requests that do not come from a browser, so this usually fails and Isotope falls back to opening the download page. When it does work, the ISO is checksum-verified like any other. Nothing is downloaded without your say-so either way.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                // PRD F64: on by default, and to the Trash rather than gone.
-                Toggle("Move the downloaded ISO to the Trash once it is on the drive",
-                       isOn: trashManualSourceBinding)
-                Text("Windows ISOs are downloaded by hand and are yours, not Isotope's, so this moves them to the Trash rather than deleting them — the space comes back, and the file is still there if you want it. A file already on the drive is never touched.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                // The toggle alone tells you nothing about whether Microsoft
-                // will play along. This asks them, now, and shows the answer.
-                LabeledContent("Check whether it works") {
-                    Button(isTestingWindows ? "Asking Microsoft…" : "Test Now") { testWindowsDownload() }
-                        .disabled(isTestingWindows || store.firstWindowsChannel == nil)
-                }
-                if let windowsTest { windowsTestResult(windowsTest) }
-            }
-            Section("Flashing") {
-                // PRD F29: read-back verification, on by default.
-                Toggle("Verify the device after flashing", isOn: flashVerificationBinding)
-                Text("After writing an image to a flashed drive, Isotope reads the whole device back and compares SHA-256 with the ISO. It roughly doubles the time a flash takes. Flashing always asks for confirmation and for your administrator password, whatever this is set to.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("History") {
-                LabeledContent("Recorded updates") {
+                settingsGroup("Windows") {
+                    // PRD F49: off by default, and the copy says why rather than
+                    // implying it usually works.
+                    Toggle("Try to download Windows ISOs without the browser", isOn: windowsAutoDownloadBinding).toggleStyle(.brand)
+                    HelpText("Microsoft's download service refuses requests that do not come from a browser, so this usually fails and Isotope falls back to opening the download page. When it does work, the ISO is checksum-verified like any other. Nothing is downloaded without your say-so either way.")
+                    // PRD F64: on by default, and to the Trash rather than gone.
+                    Toggle("Move the downloaded ISO to the Trash once it is on the drive",
+                           isOn: trashManualSourceBinding).toggleStyle(.brand)
+                    HelpText("Windows ISOs are downloaded by hand and are yours, not Isotope's, so this moves them to the Trash rather than deleting them — the space comes back, and the file is still there if you want it. A file already on the drive is never touched.")
+                    // The toggle alone tells you nothing about whether Microsoft
+                    // will play along. This asks them, now, and shows the answer.
                     HStack {
-                        Text("\(store.history.count)")
-                        Button("Clear…") { confirmingHistoryClear = true }
-                            .disabled(store.history.isEmpty)
+                        Text("Check whether it works").font(.body).foregroundStyle(Brand.ink)
+                        Spacer()
+                        Button(isTestingWindows ? "Asking Microsoft…" : "Test Now") { testWindowsDownload() }
+                            .buttonStyle(.plainAction)
+                            .disabled(isTestingWindows || store.firstWindowsChannel == nil)
                     }
+                    if let windowsTest { windowsTestResult(windowsTest) }
                 }
-                .confirmationDialog("Clear the update history?",
-                                    isPresented: $confirmingHistoryClear, titleVisibility: .visible) {
-                    Button("Clear History", role: .destructive) { store.clearHistory() }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("Only the log is discarded. Nothing on any drive changes.")
+                settingsGroup("Flashing") {
+                    // PRD F29: read-back verification, on by default.
+                    Toggle("Verify the device after flashing", isOn: flashVerificationBinding).toggleStyle(.brand)
+                    HelpText("After writing an image to a flashed drive, Isotope reads the whole device back and compares SHA-256 with the ISO. It roughly doubles the time a flash takes. Flashing always asks for confirmation and for your administrator password, whatever this is set to.")
                 }
-            }
-            if let error = store.lastLoadError {
-                Section("Last error") {
-                    Text(error).foregroundStyle(.red)
+                settingsGroup("History") {
+                    DetailLine(label: "Recorded updates", value: "\(store.history.count)")
                 }
+                if let error = store.lastLoadError {
+                    Callout(kind: .failure, title: "Last error", message: error)
+                }
+                Button { confirmingHistoryClear = true } label: {
+                    Label("Clear Update History…", systemImage: "trash")
+                }
+                .buttonStyle(.destructive).disabled(store.history.isEmpty)
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("Settings")
+        .sheet(isPresented: $confirmingHistoryClear) {
+            ConfirmSheet(title: "Clear the update history?",
+                         message: "Only the log is discarded. Nothing on any drive changes.",
+                         confirmTitle: "Clear History", confirmIcon: "trash") { store.clearHistory() }
+        }
         .task { await refreshCacheSize() }
+    }
+
+    private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: Space.l) {
+            Text(title).font(.metaStrong).foregroundStyle(Brand.muted)
+            content()
+        }
     }
 
     private var intervalBinding: Binding<TimeInterval> {
@@ -188,27 +172,24 @@ struct SettingsView: View {
         switch attempt {
         case .resolved(let download):
             VStack(alignment: .leading, spacing: 2) {
-                Label("Microsoft answered with a link", systemImage: "checkmark.circle.fill")
-                    .font(.callout).foregroundStyle(.green)
+                StatusLabel(.good, "Microsoft answered with a link")
                 Text(download.fileName).font(.caption.monospaced()).textSelection(.enabled)
                 Text(download.sha256 == nil
                      ? "No checksum came with it, so a download would be labelled unverified."
                      : "A checksum came with it, so downloads will be verified as usual.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Brand.muted)
             }
         case .refused(let reason):
             VStack(alignment: .leading, spacing: 2) {
-                Label("Microsoft refused", systemImage: "hand.raised.fill")
-                    .font(.callout).foregroundStyle(.orange)
+                StatusLabel(.warning, "Microsoft refused")
                 Text(reason).font(.caption.monospaced()).textSelection(.enabled)
                 Text("Expected — their service rejects non-browser clients. Windows downloads will open the download page instead, which works.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Brand.muted)
             }
         case .failed(let reason):
             VStack(alignment: .leading, spacing: 2) {
-                Label("The attempt could not be made", systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout).foregroundStyle(.orange)
-                Text(reason).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                StatusLabel(.failure, "The attempt could not be made")
+                Text(reason).font(.caption).foregroundStyle(Brand.muted).textSelection(.enabled)
             }
         }
     }
