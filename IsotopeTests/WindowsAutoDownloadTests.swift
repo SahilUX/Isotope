@@ -114,7 +114,7 @@ final class WindowsAutoDownloadTests: XCTestCase {
     func testALinkOnAnotherHostIsRefusedAndSaysWhichHost() throws {
         let json = try linkResponse("https://downloads.example.net/Win11_25H2_English_x64.iso")
         let attempt = WindowsDownloadResolver.resolution(in: json, catalog: mediaCatalog)
-        guard case .failed(let reason) = attempt else { return XCTFail("expected .failed, got \(attempt)") }
+        guard case .declined(let reason) = attempt else { return XCTFail("expected .declined, got \(attempt)") }
         XCTAssertTrue(reason.hasPrefix(
             "Microsoft returned a download link on an unexpected host (downloads.example.net)"), reason)
     }
@@ -123,7 +123,7 @@ final class WindowsAutoDownloadTests: XCTestCase {
         for host in ["software.download.prss.microsoft.com.evil.example", "evilmicrosoft.com"] {
             let json = try linkResponse("https://\(host)/x/Win11_25H2_English_x64.iso")
             let attempt = WindowsDownloadResolver.resolution(in: json, catalog: mediaCatalog)
-            guard case .failed(let reason) = attempt else { return XCTFail("\(host): got \(attempt)") }
+            guard case .declined(let reason) = attempt else { return XCTFail("\(host): got \(attempt)") }
             XCTAssertTrue(reason.contains("unexpected host (\(host))"), reason)
         }
     }
@@ -132,7 +132,7 @@ final class WindowsAutoDownloadTests: XCTestCase {
         let json = try linkResponse(
             "http://software.download.prss.microsoft.com/x/Win11_25H2_English_x64.iso")
         let attempt = WindowsDownloadResolver.resolution(in: json, catalog: mediaCatalog)
-        guard case .failed(let reason) = attempt else { return XCTFail("expected .failed, got \(attempt)") }
+        guard case .declined(let reason) = attempt else { return XCTFail("expected .declined, got \(attempt)") }
         XCTAssertTrue(reason.contains("not HTTPS"), reason)
     }
 
@@ -189,8 +189,8 @@ final class WindowsAutoDownloadTests: XCTestCase {
           {"Uri":"https://downloads.example.net/Win11_25H2_English_x64.iso"},
           {"Uri":"http://software.download.prss.microsoft.com/x/Win11_25H2_English_x64.iso"}]}
         """.utf8))
-        guard case .failed(let hostReason) = WindowsDownloadResolver.resolution(
-            in: offHostFirst, catalog: mediaCatalog) else { return XCTFail("expected .failed") }
+        guard case .declined(let hostReason) = WindowsDownloadResolver.resolution(
+            in: offHostFirst, catalog: mediaCatalog) else { return XCTFail("expected .declined") }
         XCTAssertTrue(hostReason.contains("unexpected host (downloads.example.net)"), hostReason)
 
         let httpFirst = try JSONSerialization.jsonObject(with: Data("""
@@ -198,8 +198,8 @@ final class WindowsAutoDownloadTests: XCTestCase {
           {"Uri":"http://software.download.prss.microsoft.com/x/Win11_25H2_English_x64.iso"},
           {"Uri":"https://downloads.example.net/Win11_25H2_English_x64.iso"}]}
         """.utf8))
-        guard case .failed(let httpReason) = WindowsDownloadResolver.resolution(
-            in: httpFirst, catalog: mediaCatalog) else { return XCTFail("expected .failed") }
+        guard case .declined(let httpReason) = WindowsDownloadResolver.resolution(
+            in: httpFirst, catalog: mediaCatalog) else { return XCTFail("expected .declined") }
         XCTAssertTrue(httpReason.contains("not HTTPS (software.download.prss.microsoft.com)"), httpReason)
     }
 
@@ -214,7 +214,7 @@ final class WindowsAutoDownloadTests: XCTestCase {
                                           productEditionID: "3813")
         let attempt = await WindowsDownloadResolver(http: http)
             .attempt(catalog: catalog, referer: URL(string: "https://microsoft.invalid/w11")!)
-        guard case .failed(let reason) = attempt else { return XCTFail("expected .failed, got \(attempt)") }
+        guard case .declined(let reason) = attempt else { return XCTFail("expected .declined, got \(attempt)") }
         XCTAssertTrue(reason.contains("unexpected host (downloads.example.net)"), reason)
         XCTAssertTrue(http.requestedPaths.contains("/api/GetProductDownloadLinksBySku"), "\(http.requestedPaths)")
     }
@@ -296,6 +296,20 @@ final class WindowsAutoDownloadTests: XCTestCase {
         release.sha256 = resolved.sha256
         XCTAssertTrue(release.isVerifiable)
         XCTAssertEqual(DownloadArtifact.placedFileName(for: release), "Win11_25H2_English_x64v2.iso")
+    }
+
+    /// PRD F49 / F21: the sheet says "checksum-verified" only when a SHA-256
+    /// came with the link; without one it says the download is unverified.
+    func testTheSheetSaysVerifiedOnlyWhenAChecksumCameWithTheLink() {
+        let url = URL(string: "https://software.download.prss.microsoft.com/x/Win11_25H2_English_x64.iso")!
+        let withDigest = WindowsResolvedDownload(url: url, fileName: "Win11_25H2_English_x64.iso",
+                                                 sha256: String(repeating: "c", count: 64))
+        XCTAssertEqual(WindowsManualSheet.AutoAttempt.started(for: withDigest),
+                       .started(fileName: "Win11_25H2_English_x64.iso", verified: true))
+        var withoutDigest = withDigest
+        withoutDigest.sha256 = nil
+        XCTAssertEqual(WindowsManualSheet.AutoAttempt.started(for: withoutDigest),
+                       .started(fileName: "Win11_25H2_English_x64.iso", verified: false))
     }
 
     func testAnEntryWithNoConnectorConfigurationIsNeverAttempted() async {

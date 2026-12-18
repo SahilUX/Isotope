@@ -19,11 +19,13 @@ struct WindowsManualSheet: View {
     @State private var attempt: AutoAttempt = .notTried
 
     /// The attempt has four honest outcomes, and the sheet says which.
-    private enum AutoAttempt: Equatable {
+    enum AutoAttempt: Equatable {
         case notTried
         case trying
         /// Microsoft answered with a link; the normal pipeline has it now.
-        case started(String)
+        /// `verified` is whether a SHA-256 came with the link: without one the
+        /// download is unverified (PRD F21), and the sheet says so.
+        case started(fileName: String, verified: Bool)
         /// Microsoft said no. Carries their own words where they gave any; the
         /// manual steps below stand.
         case refused(String)
@@ -31,6 +33,10 @@ struct WindowsManualSheet: View {
         /// Microsoft's download hosts). Carries the reason; the manual steps
         /// below stand.
         case failed(String)
+
+        static func started(for resolved: WindowsResolvedDownload) -> AutoAttempt {
+            .started(fileName: resolved.fileName, verified: resolved.sha256 != nil)
+        }
     }
 
     let item: UpdatePlanItem
@@ -94,10 +100,15 @@ struct WindowsManualSheet: View {
                 Text("Asking Microsoft for a direct download link…")
                     .font(.body).foregroundStyle(Brand.ink)
             }
-        case .started(let fileName):
+        case .started(let fileName, let verified):
             VStack(alignment: .leading, spacing: Space.xs) {
                 statusLine(.good, "Microsoft answered. Downloading “\(fileName)”")
-                HelpText("It is being downloaded, checksum-verified and placed on “\(item.driveName)” like any other ISO. You can close this window; progress is in Activity.")
+                if verified {
+                    HelpText("It is being downloaded, checked against the SHA-256 that came with the link and placed on “\(item.driveName)”. You can close this window; progress is in Activity.")
+                } else {
+                    StatusLabel(.warning, "Unverified")
+                    HelpText("No checksum came with the link, so this download is unverified: Isotope cannot check the file it receives. It is being downloaded and placed on “\(item.driveName)”. You can close this window; progress is in Activity.")
+                }
             }
         case .refused(let reason):
             VStack(alignment: .leading, spacing: Space.xs) {
@@ -269,10 +280,10 @@ struct WindowsManualSheet: View {
             switch await store.attemptWindowsDownload(for: item) {
             case .resolved(let resolved):
                 store.startResolvedWindowsDownload(resolved, for: item)
-                attempt = .started(resolved.fileName)
+                attempt = .started(for: resolved)
             case .refused(let reason):
                 attempt = .refused(reason)
-            case .failed(let reason):
+            case .declined(let reason), .failed(let reason):
                 attempt = .failed(reason)
             }
         }

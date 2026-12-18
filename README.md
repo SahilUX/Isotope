@@ -125,9 +125,9 @@ A row therefore reads *25H2 (build 26200.6584) → 25H2 v2 (build 26200.9168)*, 
 
 Partly. Microsoft's download service has two relevant endpoints. The one that reports what is being served answers anybody, and that is what the revision tracking above uses. The one that mints a download link is behind an anti-automation check that replies `"Sentinel marked this request as rejected"` to anything that is not a browser session. It refused correctly-formed requests from an ordinary home connection during development, which is why Rufus's Fido script fails for so many people too.
 
-So there is a setting, **Try to download Windows ISOs without the browser**, off by default, that attempts it anyway and tells you which of the two things happened. When Microsoft answers with a link on its own download hosts, the ISO is downloaded and placed like any other. If the answer also carries a SHA-256, the download is checked against it; if not, it is labelled unverified. When it refuses, you see their own words for it, and the normal three-click hand-off is right there. Nothing is downloaded without your say-so either way.
+So there is a setting, **Try to download Windows ISOs without the browser**, off by default, that attempts it anyway and tells you on the hand-off sheet what happened. When Microsoft answers with an HTTPS link on its own download hosts, the ISO is downloaded and placed like any other. If the answer also carries a SHA-256, the download is checked against it; if not, the sheet marks it unverified and says Isotope cannot check the file (Activity and the update confirmation do not repeat that). When Microsoft refuses, you see their own words for it; when the attempt fails or the link is not one Isotope uses, you see why. Either way the normal three-click hand-off is right there, and you open Microsoft's page from it yourself. Nothing is downloaded without your say-so either way.
 
-Next to that setting is **Test Now**, which runs the real attempt and reports the outcome: answered, refused (quoting Microsoft), or could not be tried. It works with the setting off, because that is the question you want answered before turning it on.
+Next to that setting is **Test Now**, which runs the real attempt and reports the outcome: answered, refused (quoting Microsoft), Microsoft's link was not used (not HTTPS, or not on its download hosts), or could not be tried. It works with the setting off, because that is the question you want answered before turning it on.
 
 If you keep your own mirror, a custom source pointing at your ISO plus its checksum makes Windows behave exactly like every Linux entry. That path has always been open.
 
@@ -224,7 +224,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 347 unit tests in `IsotopeCore`, 360 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 347 unit tests in `IsotopeCore`, 361 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 
