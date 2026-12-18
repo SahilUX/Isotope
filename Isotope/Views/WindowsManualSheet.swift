@@ -18,15 +18,19 @@ struct WindowsManualSheet: View {
     /// PRD F49: where the opt-in "ask Microsoft directly" attempt has got to.
     @State private var attempt: AutoAttempt = .notTried
 
-    /// The attempt has exactly three honest outcomes, and the sheet says which.
+    /// The attempt has four honest outcomes, and the sheet says which.
     private enum AutoAttempt: Equatable {
         case notTried
         case trying
         /// Microsoft answered with a link; the normal pipeline has it now.
         case started(String)
-        /// Refused or failed. Carries Microsoft's own words where they gave any;
-        /// the manual steps below stand either way.
+        /// Microsoft said no. Carries their own words where they gave any; the
+        /// manual steps below stand.
         case refused(String)
+        /// No usable answer, or a link Isotope declined (not HTTPS, or not on
+        /// Microsoft's download hosts). Carries the reason; the manual steps
+        /// below stand.
+        case failed(String)
     }
 
     let item: UpdatePlanItem
@@ -104,6 +108,16 @@ struct WindowsManualSheet: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 HelpText("Their download service rejects clients that are not a browser, which is why this stays a manual step. Carry on below: it is three clicks.")
+            }
+        case .failed(let reason):
+            VStack(alignment: .leading, spacing: Space.xs) {
+                statusLine(.warning, "The automatic download didn't work")
+                Text(reason)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Brand.muted)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                HelpText("Carry on below and download the ISO from Microsoft's page as usual: it is three clicks.")
             }
         }
     }
@@ -256,8 +270,10 @@ struct WindowsManualSheet: View {
             case .resolved(let resolved):
                 store.startResolvedWindowsDownload(resolved, for: item)
                 attempt = .started(resolved.fileName)
-            case .refused(let reason), .failed(let reason):
+            case .refused(let reason):
                 attempt = .refused(reason)
+            case .failed(let reason):
+                attempt = .failed(reason)
             }
         }
     }

@@ -125,7 +125,7 @@ A row therefore reads *25H2 (build 26200.6584) → 25H2 v2 (build 26200.9168)*, 
 
 Partly. Microsoft's download service has two relevant endpoints. The one that reports what is being served answers anybody, and that is what the revision tracking above uses. The one that mints a download link is behind an anti-automation check that replies `"Sentinel marked this request as rejected"` to anything that is not a browser session. It refused correctly-formed requests from an ordinary home connection during development, which is why Rufus's Fido script fails for so many people too.
 
-So there is a setting, **Try to download Windows ISOs without the browser**, off by default, that attempts it anyway and tells you which of the two things happened. When Microsoft answers, the link comes with its SHA-256 and the ISO is downloaded, verified and placed like any other. When it refuses, you see their own words for it, and the normal three-click hand-off is right there. Nothing is downloaded without your say-so either way.
+So there is a setting, **Try to download Windows ISOs without the browser**, off by default, that attempts it anyway and tells you which of the two things happened. When Microsoft answers with a link on its own download hosts, the ISO is downloaded and placed like any other. If the answer also carries a SHA-256, the download is checked against it; if not, it is labelled unverified. When it refuses, you see their own words for it, and the normal three-click hand-off is right there. Nothing is downloaded without your say-so either way.
 
 Next to that setting is **Test Now**, which runs the real attempt and reports the outcome: answered, refused (quoting Microsoft), or could not be tried. It works with the setting off, because that is the question you want answered before turning it on.
 
@@ -216,7 +216,7 @@ No telemetry: no account, analytics or crash reporting, and nothing about you or
 
 - the ISO sources in the catalog, their checksum files, the mirrors the catalog lists for them, the GitHub API for entries that use it, and any custom source you add. Before each new download of an entry with mirrors, every listed mirror receives one 1 MiB range request for that ISO, unless **Download from the fastest mirror** is off;
 - Microsoft, for Windows, on every release check: its download page, the release-information pages on learn.microsoft.com and its download-connector product data, which is how the app tracks releases and media revisions;
-- Microsoft's session registration (`vlscppe.microsoft.com`) and download-link service, only when **Try to download Windows ISOs without the browser** is on (it is off by default) or you press **Test Now** next to it in Settings. Test Now runs the same requests to get a link but downloads nothing. When the setting is on and a link comes back, the ISO is downloaded only if the link is HTTPS on one of Microsoft's download hosts (`software.download.prss.microsoft.com` or the older `software-download.microsoft.com`, listed in the catalog). A link anywhere else is refused with the host it named, and the download page opens as it would after any other failure.
+- Microsoft's session registration (`vlscppe.microsoft.com`) and download-link service, only when **Try to download Windows ISOs without the browser** is on (it is off by default) or you press **Test Now** next to it in Settings. Test Now runs the same requests to get a link but downloads nothing. When the setting is on and a link comes back, the ISO is downloaded only if the link is HTTPS on one of Microsoft's download hosts (`software.download.prss.microsoft.com` or the older `software-download.microsoft.com`, listed in the catalog). A link anywhere else is not used: the hand-off sheet says why the automatic download didn't work, naming the host, and you download the ISO from Microsoft's page as usual.
 
 Microsoft's product-data, registration and download-link requests carry a random session ID that is not stored: each release check makes a new one, and a browserless attempt uses one ID for all its requests. The requests to Microsoft's pages, product data, registration and link service send a browser-style User-Agent; every other request, ISO downloads included, carries the app's name. Each server sees your IP address, as with any download.
 
@@ -224,7 +224,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 347 unit tests in `IsotopeCore`, 350 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 347 unit tests in `IsotopeCore`, 360 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

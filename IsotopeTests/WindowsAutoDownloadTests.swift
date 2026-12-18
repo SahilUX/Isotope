@@ -155,6 +155,70 @@ final class WindowsAutoDownloadTests: XCTestCase {
                        .refused("Sentinel marked this request as rejected."))
     }
 
+    // MARK: - Choosing among several links
+
+    private let goodLink = "https://software.download.prss.microsoft.com/x/Win11_25H2_English_x64.iso"
+
+    func testAnHTTPLinkBesideAGoodOneResolvesToTheGoodOne() throws {
+        // One object, two links. Sorted, the http one comes first, which is
+        // what used to sink the attempt.
+        let digest = String(repeating: "b", count: 64)
+        let json = try JSONSerialization.jsonObject(with: Data("""
+        {"ProductDownloadOptions":[
+          {"AltUri":"http://software.download.prss.microsoft.com/x/Win11_25H2_English_x64.iso",
+           "Uri":"\(goodLink)", "Sha256":"\(digest)"}]}
+        """.utf8))
+        let attempt = WindowsDownloadResolver.resolution(in: json, catalog: mediaCatalog)
+        XCTAssertEqual(attempt.download?.url.absoluteString, goodLink)
+        XCTAssertEqual(attempt.download?.sha256, digest)
+    }
+
+    func testAnOffHostLinkBesideAGoodOneResolvesToTheGoodOne() throws {
+        let json = try JSONSerialization.jsonObject(with: Data("""
+        {"ProductDownloadOptions":[
+          {"Uri":"https://downloads.example.net/Win11_25H2_English_x64.iso"},
+          {"Uri":"\(goodLink)"}]}
+        """.utf8))
+        let attempt = WindowsDownloadResolver.resolution(in: json, catalog: mediaCatalog)
+        XCTAssertEqual(attempt.download?.url.absoluteString, goodLink)
+    }
+
+    func testOnlyBadLinksFailWithTheFirstRefusedLinksReason() throws {
+        let offHostFirst = try JSONSerialization.jsonObject(with: Data("""
+        {"ProductDownloadOptions":[
+          {"Uri":"https://downloads.example.net/Win11_25H2_English_x64.iso"},
+          {"Uri":"http://software.download.prss.microsoft.com/x/Win11_25H2_English_x64.iso"}]}
+        """.utf8))
+        guard case .failed(let hostReason) = WindowsDownloadResolver.resolution(
+            in: offHostFirst, catalog: mediaCatalog) else { return XCTFail("expected .failed") }
+        XCTAssertTrue(hostReason.contains("unexpected host (downloads.example.net)"), hostReason)
+
+        let httpFirst = try JSONSerialization.jsonObject(with: Data("""
+        {"ProductDownloadOptions":[
+          {"Uri":"http://software.download.prss.microsoft.com/x/Win11_25H2_English_x64.iso"},
+          {"Uri":"https://downloads.example.net/Win11_25H2_English_x64.iso"}]}
+        """.utf8))
+        guard case .failed(let httpReason) = WindowsDownloadResolver.resolution(
+            in: httpFirst, catalog: mediaCatalog) else { return XCTFail("expected .failed") }
+        XCTAssertTrue(httpReason.contains("not HTTPS (software.download.prss.microsoft.com)"), httpReason)
+    }
+
+    // MARK: - The whole attempt, through a fake HTTP client
+
+    func testTheAttemptRefusesAnOffHostLinkEndToEnd() async {
+        // Every request is answered by the fake; nothing leaves the machine.
+        let http = FakeMicrosoftHTTPClient(
+            skuBody: #"{"Skus":[{"Id":"20046","Language":"English"}]}"#,
+            linkBody: #"{"ProductDownloadOptions":[{"Uri":"https://downloads.example.net/Win11_25H2_English_x64.iso"}]}"#)
+        let catalog = WindowsMediaCatalog(url: URL(string: "https://microsoft.invalid/api")!,
+                                          productEditionID: "3813")
+        let attempt = await WindowsDownloadResolver(http: http)
+            .attempt(catalog: catalog, referer: URL(string: "https://microsoft.invalid/w11")!)
+        guard case .failed(let reason) = attempt else { return XCTFail("expected .failed, got \(attempt)") }
+        XCTAssertTrue(reason.contains("unexpected host (downloads.example.net)"), reason)
+        XCTAssertTrue(http.requestedPaths.contains("/api/GetProductDownloadLinksBySku"), "\(http.requestedPaths)")
+    }
+
     // MARK: - Through the store
 
     private func makeStore(autoDownload: Bool, resolver: WindowsDownloadResolving) async -> AppStore {
@@ -294,5 +358,38 @@ private final class FakeWindowsResolver: WindowsDownloadResolving, @unchecked Se
             _lastCatalog = catalog
         }
         return result
+    }
+}
+
+/// Answers the resolver's requests offline: the SKU list and the link response
+/// for the fake `microsoft.invalid` catalog, and 404 for anything else.
+private final class FakeMicrosoftHTTPClient: HTTPClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private let skuBody: String
+    private let linkBody: String
+    private var _requestedPaths: [String] = []
+
+    init(skuBody: String, linkBody: String) {
+        self.skuBody = skuBody
+        self.linkBody = linkBody
+    }
+
+    var requestedPaths: [String] { lock.withLock { _requestedPaths } }
+
+    func data(from url: URL, headers: [String: String]) async throws -> HTTPResponse {
+        lock.withLock { _requestedPaths.append(url.path) }
+        guard url.host == "microsoft.invalid" else { return HTTPResponse(url: url, statusCode: 404) }
+        switch url.lastPathComponent {
+        case "getskuinformationbyproductedition":
+            return HTTPResponse(url: url, statusCode: 200, body: Data(skuBody.utf8))
+        case "GetProductDownloadLinksBySku":
+            return HTTPResponse(url: url, statusCode: 200, body: Data(linkBody.utf8))
+        default:
+            return HTTPResponse(url: url, statusCode: 404)
+        }
+    }
+
+    func head(for url: URL, headers: [String: String]) async throws -> HTTPResponse {
+        HTTPResponse(url: url, statusCode: 404)
     }
 }
