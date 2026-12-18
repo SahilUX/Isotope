@@ -119,6 +119,8 @@ protocol VersionProvider {
 ```
 Four implementations mapping to PRD §5 (`ChecksumFileProvider`, `GitHubReleasesProvider`, `StaticURLProvider`, `PageScrapeProvider`) plus `WindowsInfoProvider`. All are pure network+parse (no UI, no disk) → unit-testable with fixture data. Shared helpers: version regex extraction → `VersionToken`, HTML anchor extraction (lightweight regex over `href=` attributes — no HTML parser dependency), checksum-line parsing (`<hash>  <filename>` and `SHA256 (<file>) = <hash>` formats).
 
+`PageScrapeProvider` asks for its index and directory-listing pages with `Accept-Encoding: identity` (checksum sidecars keep the client's defaults). A CDN that caches one copy of a page per `Accept-Encoding` can leave the `gzip` copy that URLSession requests by default stale for days while the `identity` copy stays fresh: `mirror.stream.centos.org` served a listing of a CentOS Stream build the mirror had already removed, so the resolved ISO answered 404. Listings are small, so the uncompressed copy costs nothing.
+
 **Built-in catalog wiring (all use the generic providers):**
 | Entry | Mechanism |
 |---|---|
