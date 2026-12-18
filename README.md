@@ -42,10 +42,10 @@ Anything not in the catalog can be added as a custom source. There are four dete
 
 A file from your Mac, including an image outside the catalog, is reached from the drive it is meant for. There is no separate file list.
 
-- On a Ventoy drive's page, open the **+** menu (Add Assignment) and choose **Local file…**. Pick the file and confirm the copy into the drive's configured folder. An existing file with the same name is left alone.
+- On a Ventoy drive's page, open the **+** menu (Add Assignment) and choose **Local file…**. Pick the file and confirm the copy into the drive's configured folder. A file with the same name already on the drive is never replaced: the copy is refused instead.
 - On a flashed drive's page, open **Choose Image** (or **Change Image**) and choose **Local file…**. Pick an ISO or raw IMG image, then confirm the erase in the flash confirmation, which names the device. You can also pick **Local file…** as the image when you register a flashed drive.
 
-Your original file stays in place, regardless of the download cleanup settings. A local file has no published checksum, so it is labelled unverified. Local flashes offer read-back verification. Raw flashing needs a bootable disk image; Windows installer ISOs require a different layout. Watch transfers and their results in **Activity**.
+Your original file stays in place, regardless of the download cleanup settings. A local image has no published checksum, so the flash confirmation labels it unverified. Local flashes offer read-back verification and are recorded as kept as is, so Isotope offers no update for them. Raw flashing needs a bootable disk image; Windows installer ISOs require a different layout. Watch transfers and their results in **Activity**.
 
 ## Keeping updates safe
 
