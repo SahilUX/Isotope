@@ -65,7 +65,12 @@ public struct URLSessionHTTPClient: HTTPClient {
         configuration.timeoutIntervalForResource = timeout
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpAdditionalHeaders = ["User-Agent": URLSessionHTTPClient.userAgent]
-        self.session = URLSession(configuration: configuration)
+        self.init(session: URLSession(configuration: configuration), timeout: timeout)
+    }
+
+    /// Lets a test hand in a session whose `URLProtocol` answers offline.
+    init(session: URLSession, timeout: TimeInterval) {
+        self.session = session
         self.timeout = timeout
     }
 
