@@ -120,6 +120,24 @@ final class DriveManagementTests: XCTestCase {
         XCTAssertTrue(reloaded.drives.isEmpty)
     }
 
+    /// PRD F5: unregistering the drive a confirmation named never touches
+    /// the drive that happens to be selected by then (another window, a
+    /// notification), and leaves that selection alone.
+    func testUnregisterRemovesOnlyTheNamedDriveAndKeepsAnotherSelection() async throws {
+        let (urlA, infoA) = volume("/Volumes/A", uuid: "UUID-A", name: "A")
+        let (urlB, infoB) = volume("/Volumes/B", uuid: "UUID-B", name: "B")
+        let store = makeStore(volumes: [urlA: infoA, urlB: infoB])
+        await store.loadAtLaunch()
+        let driveA = try store.registerDrive(at: urlA)
+        let driveB = try store.registerDrive(at: urlB)
+        store.selection = .drive(driveB.id)
+
+        XCTAssertTrue(store.unregisterDrive(id: driveA.id))
+        XCTAssertNil(store.drive(id: driveA.id))
+        XCTAssertNotNil(store.drive(id: driveB.id))
+        XCTAssertEqual(store.selection, .drive(driveB.id))
+    }
+
     // MARK: - Connection state (PRD F2/F3)
 
     func testMarkConnectedUpdatesLastSeenNameAndCapacity() async throws {

@@ -77,8 +77,8 @@ struct DriveDetailView: View {
         // PRD F5: Unregister runs only after the settings sheet (and the
         // confirmation it presented) has closed, because it leaves this page.
         .sheet(isPresented: $showingSettings, onDismiss: runAfterSheet) {
-            DriveSettingsSheet(driveID: driveID, isoFolderDraft: $isoFolderDraft) {
-                afterSheet = { unregister() }
+            DriveSettingsSheet(driveID: driveID, isoFolderDraft: $isoFolderDraft) { confirmedID in
+                afterSheet = { unregister(confirmedID) }
             }
             .environment(store)
         }
@@ -94,10 +94,12 @@ struct DriveDetailView: View {
         work?()
     }
 
-    /// PRD F5 / F23: refused if an update started while the sheets were open.
-    private func unregister() {
-        guard !store.unregisterDrive(id: driveID) else { return }
-        actionError = store.drive(id: driveID).flatMap { store.unregisterBlocker(for: $0) }
+    /// PRD F5 / F23: unregisters the drive the confirmation named (never
+    /// whatever this page shows by now); refused if an update started while
+    /// the sheets were open.
+    private func unregister(_ confirmedID: UUID) {
+        guard !store.unregisterDrive(id: confirmedID) else { return }
+        actionError = store.drive(id: confirmedID).flatMap { store.unregisterBlocker(for: $0) }
             ?? "The drive could not be unregistered."
     }
 

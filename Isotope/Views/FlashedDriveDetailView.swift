@@ -16,7 +16,7 @@ struct FlashedDriveDetailView: View {
     @State private var showingSettings = false
     /// Set by the settings sheet's Unregister confirmation; acted on once the
     /// settings sheet has closed.
-    @State private var unregisterConfirmed = false
+    @State private var unregisterConfirmed: UUID?
     @State private var actionError: String?
     /// macOS shows one sheet at a time: a refusal returned while the flash
     /// confirmation is closing is held here and shown once it has gone.
@@ -48,17 +48,18 @@ struct FlashedDriveDetailView: View {
         // PRD F5: Unregister runs only after the settings sheet (and the
         // confirmation it presented) has closed, because it leaves this page.
         .sheet(isPresented: $showingSettings, onDismiss: unregisterIfConfirmed) {
-            FlashedDriveSettingsSheet(driveID: driveID) { unregisterConfirmed = true }
+            FlashedDriveSettingsSheet(driveID: driveID) { unregisterConfirmed = $0 }
                 .environment(store)
         }
     }
 
     /// PRD F5 / F23: refused if a flash started while the sheets were open.
     private func unregisterIfConfirmed() {
-        guard unregisterConfirmed else { return }
-        unregisterConfirmed = false
-        guard !store.unregisterDrive(id: driveID) else { return }
-        actionError = store.drive(id: driveID).flatMap { store.unregisterBlocker(for: $0) }
+        guard let confirmedID = unregisterConfirmed else { return }
+        unregisterConfirmed = nil
+        // The drive the confirmation named, never whatever this page shows now.
+        guard !store.unregisterDrive(id: confirmedID) else { return }
+        actionError = store.drive(id: confirmedID).flatMap { store.unregisterBlocker(for: $0) }
             ?? "The drive could not be unregistered."
     }
 

@@ -612,6 +612,9 @@ final class FlashEngineTests: XCTestCase {
         await engine.enqueue(flash)
         await waitUntil { gated.started.count == 1 }
         XCTAssertTrue(store.hasOperationsInFlight(drive))
+        // A flashed drive's reason names the flash, not "updates".
+        let reason = try XCTUnwrap(store.unregisterBlocker(for: drive))
+        XCTAssertTrue(reason.contains("flash"), reason)
         XCTAssertFalse(store.unregisterDrive(id: drive.id))
         store.cancelOperation(id: flash.id)
         await engine.drain()

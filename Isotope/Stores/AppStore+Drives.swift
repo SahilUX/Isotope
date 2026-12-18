@@ -196,6 +196,9 @@ extension AppStore {
         if active.contains(where: \.isPaused) {
             return "A paused download for this drive is still queued. Resume or cancel it in Activity, then unregister."
         }
+        if drive.isFlashed {
+            return "Wait for this drive's download and flash to finish, or cancel them in Activity."
+        }
         return "Wait for this drive's downloads and updates to finish, or cancel them in Activity."
     }
 

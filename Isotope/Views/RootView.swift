@@ -8,6 +8,9 @@ struct RootView: View {
     @State private var ejectError: String?
     /// PRD F5: the drive whose sidebar Unregister… is being confirmed.
     @State private var unregistering: ManagedDrive?
+    /// Set by the confirmation; acted on once it has closed, so a refusal's
+    /// error sheet is not presented while the confirmation is still up.
+    @State private var unregisterConfirmed: ManagedDrive?
     @State private var unregisterError: String?
 
     var body: some View {
@@ -35,13 +38,8 @@ struct RootView: View {
         .environment(\.unregisterFromSidebar) { unregistering = $0 }
         // PRD F5: the same confirmation as the drive's settings sheet, and the
         // same store call, which refuses while the drive has work in flight.
-        .sheet(item: $unregistering) { drive in
-            UnregisterDriveConfirm(drive: drive) {
-                if !store.unregisterDrive(id: drive.id) {
-                    unregisterError = store.unregisterBlocker(for: drive)
-                        ?? "The drive could not be unregistered."
-                }
-            }
+        .sheet(item: $unregistering, onDismiss: unregisterIfConfirmed) { drive in
+            UnregisterDriveConfirm(drive: drive) { unregisterConfirmed = drive }
         }
         .sheet(isPresented: Binding(get: { unregisterError != nil },
                                     set: { if !$0 { unregisterError = nil } })) {
@@ -52,6 +50,14 @@ struct RootView: View {
             ConfirmSheet(title: "Eject failed", message: ejectError ?? "", confirmTitle: "OK",
                          isDestructive: false, showsCancel: false) { ejectError = nil }
         }
+    }
+
+    private func unregisterIfConfirmed() {
+        guard let drive = unregisterConfirmed else { return }
+        unregisterConfirmed = nil
+        guard !store.unregisterDrive(id: drive.id) else { return }
+        unregisterError = store.drive(id: drive.id).flatMap { store.unregisterBlocker(for: $0) }
+            ?? "The drive could not be unregistered."
     }
 
     /// PRD F72 (amended): the sidebar row keeps Eject as a context-menu shortcut.
@@ -69,7 +75,11 @@ struct RootView: View {
         case .drives, .none:
             DrivesView()
         case .drive(let id):
+            // A new identity per drive: switching drives (another window, a
+            // notification) tears down the page and any sheet it had open
+            // rather than retargeting them to the newly selected drive.
             DriveDetailView(driveID: id)
+                .id(id)
         case .catalog:
             CatalogView()
         case .activity:
