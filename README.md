@@ -216,7 +216,7 @@ No telemetry: no account, analytics or crash reporting, and nothing about you or
 
 - the ISO sources in the catalog, their checksum files, the mirrors the catalog lists for them, the GitHub API for entries that use it, and any custom source you add. Before each new download of an entry with mirrors, every listed mirror receives one 1 MiB range request for that ISO, unless **Download from the fastest mirror** is off;
 - Microsoft, for Windows, on every release check: its download page, the release-information pages on learn.microsoft.com and its download-connector product data, which is how the app tracks releases and media revisions;
-- Microsoft's session registration (`vlscppe.microsoft.com`) and download-link service, only when **Try to download Windows ISOs without the browser** is on (it is off by default) or you press **Test Now** next to it in Settings. Test Now runs the same requests to get a link but downloads nothing. When the setting is on and a link comes back, the ISO is downloaded from whatever host that link names (the app does not limit it to Microsoft's domains).
+- Microsoft's session registration (`vlscppe.microsoft.com`) and download-link service, only when **Try to download Windows ISOs without the browser** is on (it is off by default) or you press **Test Now** next to it in Settings. Test Now runs the same requests to get a link but downloads nothing. When the setting is on and a link comes back, the ISO is downloaded only if the link is HTTPS on one of Microsoft's download hosts (`software.download.prss.microsoft.com` or the older `software-download.microsoft.com`, listed in the catalog). A link anywhere else is refused with the host it named, and the download page opens as it would after any other failure.
 
 Microsoft's product-data, registration and download-link requests carry a random session ID that is not stored: each release check makes a new one, and a browserless attempt uses one ID for all its requests. The requests to Microsoft's pages, product data, registration and link service send a browser-style User-Agent; every other request, ISO downloads included, carries the app's name. Each server sees your IP address, as with any download.
 
@@ -224,7 +224,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 338 unit tests in `IsotopeCore`, 350 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 347 unit tests in `IsotopeCore`, 350 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 
