@@ -6,6 +6,9 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @State private var ejectError: String?
+    /// PRD F5: the drive whose sidebar Unregister… is being confirmed.
+    @State private var unregistering: ManagedDrive?
+    @State private var unregisterError: String?
 
     var body: some View {
         @Bindable var store = store
@@ -29,6 +32,22 @@ struct RootView: View {
             AboutSheet()
         }
         .environment(\.ejectFromSidebar, eject)
+        .environment(\.unregisterFromSidebar) { unregistering = $0 }
+        // PRD F5: the same confirmation as the drive's settings sheet, and the
+        // same store call, which refuses while the drive has work in flight.
+        .sheet(item: $unregistering) { drive in
+            UnregisterDriveConfirm(drive: drive) {
+                if !store.unregisterDrive(id: drive.id) {
+                    unregisterError = store.unregisterBlocker(for: drive)
+                        ?? "The drive could not be unregistered."
+                }
+            }
+        }
+        .sheet(isPresented: Binding(get: { unregisterError != nil },
+                                    set: { if !$0 { unregisterError = nil } })) {
+            ConfirmSheet(title: "Unregister failed", message: unregisterError ?? "", confirmTitle: "OK",
+                         isDestructive: false, showsCancel: false) { unregisterError = nil }
+        }
         .sheet(isPresented: Binding(get: { ejectError != nil }, set: { if !$0 { ejectError = nil } })) {
             ConfirmSheet(title: "Eject failed", message: ejectError ?? "", confirmTitle: "OK",
                          isDestructive: false, showsCancel: false) { ejectError = nil }
@@ -68,6 +87,7 @@ struct RootView: View {
 private struct Sidebar: View {
     @Environment(AppStore.self) private var store
     @Environment(\.ejectFromSidebar) private var ejectFromSidebar
+    @Environment(\.unregisterFromSidebar) private var unregisterFromSidebar
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -83,12 +103,7 @@ private struct Sidebar: View {
                                     selection: .drive(drive.id),
                                     status: store.status(of: drive),
                                     indent: true)
-                            .contextMenu {
-                                if store.isConnected(drive) {
-                                    Button("Eject “\(drive.displayName)”") { ejectFromSidebar(drive) }
-                                        .disabled(!store.canEject(drive))
-                                }
-                            }
+                            .contextMenu { contextMenu(for: drive) }
                     }
                     Spacer().frame(height: Space.l)
                     SidebarItem(title: "Catalog", icon: "square.grid.2x2", selection: .catalog)
@@ -102,6 +117,23 @@ private struct Sidebar: View {
             footer
         }
         .background(Brand.sidebar)
+    }
+
+    /// PRD F72 / F5: Eject for a connected drive, and Unregister for every
+    /// drive, connected or not. A disabled Unregister says why underneath.
+    @ViewBuilder
+    private func contextMenu(for drive: ManagedDrive) -> some View {
+        if store.isConnected(drive) {
+            Button("Eject “\(drive.displayName)”") { ejectFromSidebar(drive) }
+                .disabled(!store.canEject(drive))
+            Divider()
+        }
+        let blocker = store.unregisterBlocker(for: drive)
+        Button("Unregister “\(drive.displayName)”…") { unregisterFromSidebar(drive) }
+            .disabled(blocker != nil)
+        if let blocker {
+            Text(blocker)
+        }
     }
 
     /// The wordmark only: the app icon already sits in the Dock and the
@@ -216,4 +248,14 @@ extension EnvironmentValues {
         get { self[EjectFromSidebarKey.self] }
         set { self[EjectFromSidebarKey.self] = newValue }
     }
+
+    /// RootView owns the Unregister confirmation; the sidebar only asks for it.
+    fileprivate var unregisterFromSidebar: (ManagedDrive) -> Void {
+        get { self[UnregisterFromSidebarKey.self] }
+        set { self[UnregisterFromSidebarKey.self] = newValue }
+    }
+}
+
+private struct UnregisterFromSidebarKey: EnvironmentKey {
+    static let defaultValue: (ManagedDrive) -> Void = { _ in }
 }

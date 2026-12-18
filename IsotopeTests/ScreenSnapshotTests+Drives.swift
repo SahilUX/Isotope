@@ -28,7 +28,9 @@ extension ScreenSnapshotTests {
             }
         }
         try captureSheet("23-drive-settings", fixture: f, width: 520) {
-            DriveSettingsSheet(driveID: field.id, isoFolderDraft: .constant(field.isoFolder))
+            DriveSettingsSheet(driveID: field.id, isoFolderDraft: .constant(field.isoFolder)) {
+                XCTFail("Snapshot must not unregister")
+            }
         }
         try captureSheet("24-files-on-drive", fixture: f, width: 520) {
             DriveFilesSheet(driveID: field.id)
@@ -46,9 +48,7 @@ extension ScreenSnapshotTests {
             }
         }
         try captureSheet("28-unregister-confirm", fixture: f, width: 460) {
-            ConfirmSheet(title: "Stop managing “\(field.displayName)”?",
-                         message: "Isotope forgets this drive and its assignments. Nothing on the drive is deleted or changed.",
-                         confirmTitle: "Unregister") { XCTFail("Snapshot must not unregister") }
+            UnregisterDriveConfirm(drive: field) { XCTFail("Snapshot must not unregister") }
         }
         try captureSheet("29-delete-file-confirm", fixture: f, width: 460) {
             ConfirmSheet(title: "Delete “mystery.iso” from the drive?",
@@ -56,7 +56,7 @@ extension ScreenSnapshotTests {
                          confirmTitle: "Delete", confirmIcon: "trash") { XCTFail("Snapshot must not delete") }
         }
         try captureSheet("30-flashed-settings", fixture: f, width: 520) {
-            FlashedDriveSettingsSheet(driveID: f.rescue.id)
+            FlashedDriveSettingsSheet(driveID: f.rescue.id) { XCTFail("Snapshot must not unregister") }
         }
         try captureSheet("31-local-copy-confirm", fixture: f, width: 460) {
             LocalCopyConfirmSheet(fileName: "debian-13.2.0-amd64-netinst.iso", drive: field) {

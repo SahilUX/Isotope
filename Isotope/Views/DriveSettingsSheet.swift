@@ -10,6 +10,9 @@ struct DriveSettingsSheet: View {
     let driveID: UUID
     /// The drive page owns the draft so it survives the sheet closing.
     @Binding var isoFolderDraft: String
+    /// Called once the user has confirmed Unregister and the confirmation has
+    /// closed; the drive page unregisters after this sheet closes as well.
+    let onUnregister: () -> Void
 
     @State private var confirmingUnregister = false
     @State private var unregistered = false
@@ -23,12 +26,17 @@ struct DriveSettingsSheet: View {
                 Color.clear.frame(width: 520, height: 200)
             }
         }
-        .sheet(isPresented: $confirmingUnregister, onDismiss: { if unregistered { dismiss() } }) {
-            ConfirmSheet(title: "Stop managing “\(store.drive(id: driveID)?.displayName ?? "")”?",
-                         message: "Isotope forgets this drive and its assignments. Nothing on the drive is deleted or changed.",
-                         confirmTitle: "Unregister") {
-                store.unregisterDrive(id: driveID)
-                unregistered = true
+        // The confirmation only records the decision. The unregister itself
+        // runs in the drive page once this sheet has closed too, so the page
+        // presenting both sheets is not torn down while they are still up.
+        .sheet(isPresented: $confirmingUnregister, onDismiss: {
+            if unregistered {
+                onUnregister()
+                dismiss()
+            }
+        }) {
+            if let drive = store.drive(id: driveID) {
+                UnregisterDriveConfirm(drive: drive) { unregistered = true }
             }
         }
     }
@@ -51,10 +59,7 @@ struct DriveSettingsSheet: View {
                 }
             }
             .padding(.top, Space.xs)
-            Button("Unregister Drive…") { confirmingUnregister = true }
-                .buttonStyle(.destructive)
-                .disabled(store.hasOperationsInFlight(drive))
-                .padding(.top, Space.l)
+            UnregisterDriveButton(drive: drive) { confirmingUnregister = true }
         } footer: {
             Spacer()
             Button("Done") { dismiss() }
