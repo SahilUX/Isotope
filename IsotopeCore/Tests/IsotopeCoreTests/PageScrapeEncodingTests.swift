@@ -90,9 +90,10 @@ final class PageScrapeEncodingTests: XCTestCase {
         XCTAssertTrue(client.requests.allSatisfy { $0.headers.isEmpty })
     }
 
-    // MARK: - The real client puts the header on the wire
+    // MARK: - The real client sets the header on the URLRequest
 
-    /// Answers every request offline and remembers what URLSession actually sent.
+    /// Answers every request offline and remembers the headers the client set on the
+    /// request. A URLProtocol stub sees only those, not headers CFNetwork adds later.
     private final class StubProtocol: URLProtocol {
         nonisolated(unsafe) static var pages: [String: String] = [:]
         nonisolated(unsafe) static var seen: [(url: String, acceptEncoding: String?)] = []
