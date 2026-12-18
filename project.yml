@@ -62,8 +62,8 @@ targets:
         # Programmatic icon (Scripts/make-app-icon.swift → iconutil). A plain
         # .icns rather than an asset catalog: one file, no build-time compiler.
         CFBundleIconFile: AppIcon
-        CFBundleShortVersionString: "0.2.23"
-        CFBundleVersion: "35"
+        CFBundleShortVersionString: "0.2.24"
+        CFBundleVersion: "36"
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.utilities
         NSHumanReadableCopyright: ""
