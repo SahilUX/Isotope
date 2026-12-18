@@ -312,6 +312,59 @@ final class WindowsAutoDownloadTests: XCTestCase {
                        .started(fileName: "Win11_25H2_English_x64.iso", verified: false))
     }
 
+    // MARK: - Confirmation before anything is downloaded or placed
+
+    private let resolvedLink = WindowsResolvedDownload(
+        url: URL(string: "https://software.download.prss.microsoft.com/x/Win11_25H2_English_x64.iso")!,
+        fileName: "Win11_25H2_English_x64.iso", sha256: String(repeating: "d", count: 64))
+
+    func testAResolvedLinkStartsNothingUntilTheUserConfirms() async {
+        // AGENTS.md: updates always need explicit confirmation. A resolved link
+        // replaces the ISO on the drive, so it waits for the user.
+        let flow = WindowsAutoDownloadFlow()
+        var started: [WindowsResolvedDownload] = []
+        let link = resolvedLink
+        await flow.run { .resolved(link) }
+        XCTAssertEqual(flow.attempt, .awaitingConfirmation(link))
+        XCTAssertTrue(started.isEmpty, "nothing may be enqueued before confirmation")
+
+        flow.confirm { started.append($0) }
+        XCTAssertEqual(started, [link])
+        XCTAssertEqual(flow.attempt, .started(fileName: link.fileName, verified: true))
+
+        // A second press, or a second run, starts nothing more.
+        flow.confirm { started.append($0) }
+        await flow.run { .resolved(link) }
+        XCTAssertEqual(started.count, 1)
+    }
+
+    func testCancellingAtTheConfirmationStartsNothing() async {
+        let flow = WindowsAutoDownloadFlow()
+        var started: [WindowsResolvedDownload] = []
+        var link = resolvedLink
+        link.sha256 = nil
+        await flow.run { .resolved(link) }
+        flow.cancel()
+        XCTAssertEqual(flow.attempt, .cancelled(fileName: link.fileName))
+        // Confirm is no longer offered, and calling it anyway does nothing.
+        flow.confirm { started.append($0) }
+        XCTAssertTrue(started.isEmpty)
+    }
+
+    func testARefusedOrDeclinedLinkNeverAsksAndStartsNothing() async {
+        var started: [WindowsResolvedDownload] = []
+        let refusedFlow = WindowsAutoDownloadFlow()
+        await refusedFlow.run { .refused("Sentinel marked this request as rejected.") }
+        XCTAssertEqual(refusedFlow.attempt, .refused("Sentinel marked this request as rejected."))
+        refusedFlow.confirm { started.append($0) }
+
+        let declinedFlow = WindowsAutoDownloadFlow()
+        await declinedFlow.run { .declined("unexpected host (downloads.example.net)") }
+        XCTAssertEqual(declinedFlow.attempt, .failed("unexpected host (downloads.example.net)"))
+        declinedFlow.confirm { started.append($0) }
+        XCTAssertTrue(started.isEmpty)
+    }
+
     func testAnEntryWithNoConnectorConfigurationIsNeverAttempted() async {
         let resolver = FakeWindowsResolver(result: .refused("unused"))
         let settings = settings()
