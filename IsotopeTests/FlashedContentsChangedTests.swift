@@ -775,4 +775,58 @@ final class FlashedContentsChangedTests: XCTestCase {
         store.attachedDevices = [device(labels: ["3.3.3-37-amd64"], serial: nil)]
         XCTAssertNotNil(store.startFlash(plan, verify: false))
     }
+
+    // MARK: - TrueNAS: a flashed image's ISOIMAGE volume (TASK-2026-00720)
+
+    private let truenas = ReleaseKey(entryID: "truenas-scale", channelID: "default")
+
+    /// A store with the bundled catalog (the real `truenas-scale` pattern) and a
+    /// stick registered as holding TrueNAS 27.0.0, as a flash by Isotope records.
+    private func registeredTrueNAS() async throws -> (AppStore, ManagedDrive) {
+        let catalog = try XCTUnwrap(Bundle.main.url(forResource: "catalog", withExtension: "json"),
+                                    "catalog.json must be bundled with the app")
+        let store = AppStore(locations: StoreLocations(root: root), catalogResourceURL: catalog)
+        await store.loadAtLaunch()
+        store.notifications = RecordingNotificationService()
+        store.setRelease(Release(version: VersionToken.parse("27.0.1")!,
+                                 isoURL: URL(string: "https://example.invalid/TrueNAS-27.0.1.iso")!,
+                                 fileName: "TrueNAS-27.0.1.iso",
+                                 sha256: String(repeating: "a", count: 64), sizeBytes: 2 << 30),
+                         for: truenas)
+        let stick = device(labels: ["ISOIMAGE", "NO NAME"])
+        let installed = VolumeLabelMatch(entryID: "truenas-scale", channelID: nil,
+                                         version: VersionToken.parse("27.0.0"), label: "TrueNAS-27.0.0")
+        let drive = try store.registerFlashedDrive(device: stick, entryID: "truenas-scale",
+                                                   channelID: "default", detected: installed)
+        XCTAssertEqual(drive.assignments.first?.installed?.version, VersionToken.parse("27.0.0"))
+        return (store, drive)
+    }
+
+    func testAFlashedTrueNASStickShowingISOIMAGEAndNoNameStaysUnchanged() async throws {
+        let (store, drive) = try await registeredTrueNAS()
+        let stick = device(labels: ["ISOIMAGE", "NO NAME"])
+        store.attachedDevices = [stick]
+
+        XCTAssertEqual(store.reconcileFlashedContents(driveID: drive.id, labels: stick.volumeNames),
+                       .unchanged)
+        XCTAssertNil(store.driveIssues[drive.id])
+        let current = try XCTUnwrap(store.drive(id: drive.id))
+        XCTAssertEqual(current.assignments[0].installed?.version, VersionToken.parse("27.0.0"))
+        XCTAssertEqual(store.staleness(of: current.assignments[0], on: current), .stale)
+        XCTAssertTrue(offersFlash(current, in: store),
+                      "TrueNAS 27.0.1 is newer, so Flash Update must be offered")
+    }
+
+    func testAReformattedTrueNASStickStillReadsContentsChanged() async throws {
+        let (store, drive) = try await registeredTrueNAS()
+        let stick = device(labels: ["UNTITLED"])
+        store.attachedDevices = [stick]
+
+        XCTAssertEqual(store.reconcileFlashedContents(driveID: drive.id, labels: stick.volumeNames),
+                       .contentsChanged)
+        XCTAssertEqual(store.driveIssues[drive.id],
+                       .contentsChanged(label: "UNTITLED", expected: "TrueNAS"))
+        let current = try XCTUnwrap(store.drive(id: drive.id))
+        XCTAssertFalse(offersFlash(current, in: store))
+    }
 }

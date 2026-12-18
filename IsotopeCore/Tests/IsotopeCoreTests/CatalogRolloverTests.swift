@@ -92,7 +92,47 @@ final class CatalogRolloverTests: XCTestCase {
     func testTrueNASKeepsItsEntryAndChannelIDs() throws {
         let truenas = try entry("truenas-scale")
         XCTAssertEqual(truenas.channels.map(\.id), ["default"])
-        XCTAssertEqual(truenas.volumeLabelPattern, "^TRUENAS")
+        XCTAssertEqual(truenas.volumeLabelPattern, "^(?:TRUENAS|ISOIMAGE$)")
+    }
+
+    /// TASK-2026-00720: a flashed TrueNAS ISO is a hybrid image. Its ISO 9660
+    /// volume id and its HFS+ volume are both "ISOIMAGE" and its EFI FAT
+    /// partition is "NO NAME", so on macOS a flashed stick shows those two
+    /// volumes and never one that starts with "TRUENAS".
+    func testTrueNASRecognisesTheISOIMAGEVolumeOfAFlashedStick() throws {
+        let truenas = try entry("truenas-scale")
+        for labels in [["ISOIMAGE", "NO NAME"], ["NO NAME", "ISOIMAGE"], ["ISOIMAGE"]] {
+            let match = try XCTUnwrap(VolumeLabelMatcher.match(labels: labels, entry: truenas,
+                                                               channelID: "default"), "\(labels)")
+            XCTAssertEqual(match.entryID, "truenas-scale")
+            XCTAssertNil(match.version, "the label names no version")
+        }
+        let best = try XCTUnwrap(VolumeLabelMatcher.bestMatch(labels: ["ISOIMAGE", "NO NAME"],
+                                                              in: try bundledCatalog()))
+        XCTAssertEqual(best.entryID, "truenas-scale")
+        // The old prefix still matches, so a label that did carry it keeps working.
+        XCTAssertNotNil(VolumeLabelMatcher.match(label: "TRUENAS-27", entry: truenas))
+    }
+
+    /// The pattern claims "ISOIMAGE" exactly: a reformatted stick, an empty
+    /// FAT volume and look-alikes stay unrecognised.
+    func testTrueNASLabelPatternIsNotLooserThanISOIMAGE() throws {
+        let truenas = try entry("truenas-scale")
+        for label in ["UNTITLED", "NO NAME", "ISOIMAGE2", "MYISOIMAGE", "isoimage", "DT50"] {
+            XCTAssertNil(VolumeLabelMatcher.match(label: label, entry: truenas), label)
+        }
+        XCTAssertNil(VolumeLabelMatcher.match(labels: ["UNTITLED", "NO NAME"], entry: truenas,
+                                              channelID: "default"))
+    }
+
+    /// No other entry (or channel) claims "ISOIMAGE" or "NO NAME", so the
+    /// matcher finds one entry and does not report ambiguity.
+    func testNoOtherCatalogEntryClaimsISOIMAGEOrNoName() throws {
+        let catalog = try bundledCatalog()
+        for label in ["ISOIMAGE", "NO NAME"] {
+            let claimants = VolumeLabelMatcher.matches(label: label, in: catalog).map(\.entryID)
+            XCTAssertEqual(claimants, label == "ISOIMAGE" ? ["truenas-scale"] : [], label)
+        }
     }
 
     // MARK: - NixOS (TASK-2026-00526)
