@@ -90,6 +90,71 @@ final class WindowsAutoDownloadTests: XCTestCase {
         XCTAssertNil(WindowsDownloadResolver.skuID(inResponse: Data("{}".utf8), language: "English"))
     }
 
+    // MARK: - Where the link points
+
+    /// The catalog block as an old catalog carried it: no `downloadHosts`.
+    private let mediaCatalog = WindowsMediaCatalog(
+        url: URL(string: "https://www.microsoft.com/software-download-connector/api")!,
+        productEditionID: "3813")
+
+    private func linkResponse(_ uri: String) throws -> Any {
+        try JSONSerialization.jsonObject(with: Data("""
+        {"ProductDownloadOptions":[{"Uri":"\(uri)","DownloadType":0}],"Errors":null}
+        """.utf8))
+    }
+
+    func testALinkOnMicrosoftsDownloadHostIsAccepted() throws {
+        let json = try linkResponse(
+            "https://software.download.prss.microsoft.com/dbazure/Win11_25H2_English_x64v2.iso?t=abc")
+        let attempt = WindowsDownloadResolver.resolution(in: json, catalog: mediaCatalog)
+        XCTAssertEqual(attempt.download?.url.host, "software.download.prss.microsoft.com")
+        XCTAssertEqual(attempt.download?.fileName, "Win11_25H2_English_x64v2.iso")
+    }
+
+    func testALinkOnAnotherHostIsRefusedAndSaysWhichHost() throws {
+        let json = try linkResponse("https://downloads.example.net/Win11_25H2_English_x64.iso")
+        let attempt = WindowsDownloadResolver.resolution(in: json, catalog: mediaCatalog)
+        guard case .failed(let reason) = attempt else { return XCTFail("expected .failed, got \(attempt)") }
+        XCTAssertTrue(reason.hasPrefix(
+            "Microsoft returned a download link on an unexpected host (downloads.example.net)"), reason)
+    }
+
+    func testLookAlikeHostsAreRefused() throws {
+        for host in ["software.download.prss.microsoft.com.evil.example", "evilmicrosoft.com"] {
+            let json = try linkResponse("https://\(host)/x/Win11_25H2_English_x64.iso")
+            let attempt = WindowsDownloadResolver.resolution(in: json, catalog: mediaCatalog)
+            guard case .failed(let reason) = attempt else { return XCTFail("\(host): got \(attempt)") }
+            XCTAssertTrue(reason.contains("unexpected host (\(host))"), reason)
+        }
+    }
+
+    func testAPlainHTTPLinkIsRefused() throws {
+        let json = try linkResponse(
+            "http://software.download.prss.microsoft.com/x/Win11_25H2_English_x64.iso")
+        let attempt = WindowsDownloadResolver.resolution(in: json, catalog: mediaCatalog)
+        guard case .failed(let reason) = attempt else { return XCTFail("expected .failed, got \(attempt)") }
+        XCTAssertTrue(reason.contains("not HTTPS"), reason)
+    }
+
+    func testTheCatalogsHostListDecidesWhatIsAccepted() throws {
+        var catalog = mediaCatalog
+        catalog.downloadHosts = ["downloads.example.net"]
+        let json = try linkResponse("https://cdn.downloads.example.net/Win11_25H2_English_x64.iso")
+        XCTAssertNotNil(WindowsDownloadResolver.resolution(in: json, catalog: catalog).download)
+        let microsoft = try linkResponse(
+            "https://software.download.prss.microsoft.com/x/Win11_25H2_English_x64.iso")
+        XCTAssertNil(WindowsDownloadResolver.resolution(in: microsoft, catalog: catalog).download)
+    }
+
+    func testARejectionIsStillReportedAsARefusal() throws {
+        let json = try JSONSerialization.jsonObject(with: Data("""
+        {"Errors":[{"Key":"ErrorSettings.SentinelReject",
+                    "Value":"Sentinel marked this request as rejected.","Type":8}]}
+        """.utf8))
+        XCTAssertEqual(WindowsDownloadResolver.resolution(in: json, catalog: mediaCatalog),
+                       .refused("Sentinel marked this request as rejected."))
+    }
+
     // MARK: - Through the store
 
     private func makeStore(autoDownload: Bool, resolver: WindowsDownloadResolving) async -> AppStore {

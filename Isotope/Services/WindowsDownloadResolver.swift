@@ -107,8 +107,24 @@ struct WindowsDownloadResolver: WindowsDownloadResolving {
         guard let root = try? JSONSerialization.jsonObject(with: response.body) else {
             return .failed("Microsoft answered the download-link request with something that is not JSON.")
         }
-        if let download = Self.download(in: root) { return .resolved(download) }
-        return .refused(Self.refusal(in: root))
+        return Self.resolution(in: root, catalog: catalog)
+    }
+
+    /// What a parsed link response amounts to. A link is used only if it is
+    /// `https` on one of the catalog's Microsoft download hosts: Windows media
+    /// ships without a published checksum (PRD F21), so the host is the one
+    /// thing that says the file came from Microsoft. Anything else fails, and
+    /// the caller falls back to the download page as for any other failure.
+    static func resolution(in json: Any, catalog: WindowsMediaCatalog) -> WindowsDownloadAttempt {
+        guard let download = download(in: json) else { return .refused(refusal(in: json)) }
+        guard catalog.allowsDownloadLink(download.url) else {
+            let host = download.url.host ?? "no host"
+            if download.url.scheme?.lowercased() != "https" {
+                return .failed("Microsoft returned a download link that is not HTTPS (\(host)), so Isotope did not use it. Download the ISO from the page instead.")
+            }
+            return .failed("Microsoft returned a download link on an unexpected host (\(host)), so Isotope did not use it. Download the ISO from the page instead.")
+        }
+        return .resolved(download)
     }
 
     /// Microsoft's own words for the refusal, so the UI quotes rather than
@@ -162,6 +178,10 @@ struct WindowsDownloadResolver: WindowsDownloadResolving {
     ///
     /// A rejection payload (`{"Errors":[{"Key":"ErrorSettings.SentinelReject"…}]}`)
     /// contains neither, so it falls out as nil without special-casing.
+    ///
+    /// Plain `http` links are found too, so `resolution(in:catalog:)` can say
+    /// why it refused one instead of reporting that no link came back. This
+    /// finds a candidate; it does not vet the host.
     static func download(in json: Any) -> WindowsResolvedDownload? {
         var found: WindowsResolvedDownload?
         walk(json) { object in
@@ -177,7 +197,8 @@ struct WindowsDownloadResolver: WindowsDownloadResolving {
     }
 
     private static func isISOLink(_ candidate: String) -> Bool {
-        guard candidate.lowercased().hasPrefix("https://"),
+        let lowered = candidate.lowercased()
+        guard lowered.hasPrefix("https://") || lowered.hasPrefix("http://"),
               let url = URL(string: candidate) else { return false }
         return url.lastPathComponent.lowercased().hasSuffix(".iso")
     }
