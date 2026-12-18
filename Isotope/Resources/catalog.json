@@ -795,14 +795,14 @@
     "organization": "System76",
     "homepage": "https://pop.system76.com/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^Pop_OS \\d+\\.\\d+ amd64",
+    "volumeLabelPattern": "^Pop_OS[ _]\\d+\\.\\d+[ _]amd64",
     "channels": [
       {
         "id": "intel",
         "name": "Intel/AMD",
         "provider": {
           "mechanism": "jsonFeed",
-          "url": "https://api.pop-os.org/builds/24.04/intel",
+          "url": "https://api.pop-os.org/builds/26.04/generic",
           "versionKeys": [
             "version",
             "build"
@@ -810,7 +810,7 @@
           "isoURLKey": "url",
           "sha256Key": "sha_sum",
           "sizeKey": "size",
-          "fileNamePattern": "^pop-os_\\d+\\.\\d+_amd64_intel_\\d+\\.iso$"
+          "fileNamePattern": "^pop-os_\\d+\\.\\d+_amd64_(?:intel|generic)_\\d+\\.iso$"
         }
       },
       {
@@ -818,7 +818,7 @@
         "name": "NVIDIA",
         "provider": {
           "mechanism": "jsonFeed",
-          "url": "https://api.pop-os.org/builds/24.04/nvidia",
+          "url": "https://api.pop-os.org/builds/26.04/nvidia",
           "versionKeys": [
             "version",
             "build"
@@ -1880,8 +1880,8 @@
         "volumeLabelPattern": "^nixos-graphical-[\\d.]+-x86_64",
         "provider": {
           "mechanism": "staticURL",
-          "url": "https://channels.nixos.org/nixos-26.05/latest-nixos-graphical-x86_64-linux.iso",
-          "checksumURL": "https://channels.nixos.org/nixos-26.05/latest-nixos-graphical-x86_64-linux.iso.sha256",
+          "url": "https://channels.nixos.org/nixos-26.11/latest-nixos-graphical-x86_64-linux.iso",
+          "checksumURL": "https://channels.nixos.org/nixos-26.11/latest-nixos-graphical-x86_64-linux.iso.sha256",
           "fileNamePattern": "^(?:latest-)?nixos-graphical-(?:[0-9A-Za-z.]+-)?x86_64-linux\\.iso$"
         }
       },
@@ -1891,8 +1891,8 @@
         "volumeLabelPattern": "^nixos-minimal-[\\d.]+-x86_64",
         "provider": {
           "mechanism": "staticURL",
-          "url": "https://channels.nixos.org/nixos-26.05/latest-nixos-minimal-x86_64-linux.iso",
-          "checksumURL": "https://channels.nixos.org/nixos-26.05/latest-nixos-minimal-x86_64-linux.iso.sha256",
+          "url": "https://channels.nixos.org/nixos-26.11/latest-nixos-minimal-x86_64-linux.iso",
+          "checksumURL": "https://channels.nixos.org/nixos-26.11/latest-nixos-minimal-x86_64-linux.iso.sha256",
           "fileNamePattern": "^(?:latest-)?nixos-minimal-(?:[0-9A-Za-z.]+-)?x86_64-linux\\.iso$"
         }
       }
@@ -2175,7 +2175,7 @@
         "provider": {
           "mechanism": "pageScrape",
           "url": "https://download.sys.truenas.net/",
-          "linkPattern": "TrueNAS-SCALE-(\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?)\\.iso$",
+          "linkPattern": "TrueNAS(?:-SCALE)?-(\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?)\\.iso$",
           "checksumSuffix": ".sha256"
         }
       }

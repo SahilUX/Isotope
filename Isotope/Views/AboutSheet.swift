@@ -57,7 +57,7 @@ struct AboutSheet: View {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "Version \(version)-alpha (build \(build))"
+        return "Version \(version) (build \(build))"
     }
 
     private func link(_ title: String, url: URL, external: Bool = true) -> some View {
