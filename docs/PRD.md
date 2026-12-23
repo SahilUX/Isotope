@@ -404,5 +404,6 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - **Found:** registered as before.
   - **Not found:** not registered yet. The sheet says Isotope didn't find Ventoy, that without it ISOs copied to the drive won't boot, and suggests installing Ventoy or registering a flashed drive, with **Register Anyway** and **Cancel**. The wording is "didn't find", because reserved space at the end of the disk plus a renamed data volume escapes the check.
   - **Can't tell** (device not listed, or its partition data incomplete): the sheet says Isotope couldn't check, with the same two buttons.
+  - Several attached devices with the same volume UUID that disagree count as "can't tell". "Register Anyway" covers only the volume it warned about; a different volume at that path is checked again.
   - Existing registrations are not re-checked.
 

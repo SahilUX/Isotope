@@ -149,4 +149,12 @@ public extension VentoyLayout {
               evidence.partitions.allSatisfy({ $0.startBytes != nil }) else { return .unknown }
         return .notFound
     }
+
+    /// Every listed device carrying the volume's UUID (a cloned stick shares
+    /// it). Unless they agree there is no telling which one was picked.
+    static func presence(across devices: [VentoyEvidence]) -> VentoyPresence {
+        let answers = devices.map { presence(in: $0) }
+        guard let first = answers.first, answers.allSatisfy({ $0 == first }) else { return .unknown }
+        return first
+    }
 }

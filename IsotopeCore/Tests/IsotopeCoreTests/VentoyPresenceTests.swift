@@ -37,4 +37,14 @@ final class VentoyPresenceTests: XCTestCase {
         noOffset[0].startBytes = nil
         XCTAssertEqual(presence(partitions: noOffset), .unknown)
     }
+
+    func testDevicesThatDisagreeCannotBeJudged() {
+        func stick(_ partitions: [PartitionInfo]) -> VentoyEvidence {
+            VentoyEvidence(volumeLabels: ["DATA"], partitions: partitions,
+                           deviceSizeBytes: size, partitionsComplete: true)
+        }
+        XCTAssertEqual(VentoyLayout.presence(across: [stick(ventoyShape), stick(plainStick)]), .unknown)
+        XCTAssertEqual(VentoyLayout.presence(across: [stick(plainStick), stick(plainStick)]), .notFound)
+        XCTAssertEqual(VentoyLayout.presence(across: []), .unknown)
+    }
 }

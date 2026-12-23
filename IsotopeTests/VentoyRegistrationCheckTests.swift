@@ -50,7 +50,7 @@ final class VentoyRegistrationCheckTests: XCTestCase {
     private func presence(with devices: [FlashDevice]) async throws -> VentoyPresence {
         let store = await makeStore()
         store.attachedDevices = devices
-        return try store.ventoyPresence(forVolumeAt: volume).presence
+        return try store.ventoyCheck(forVolumeAt: volume).presence
     }
 
     func testTheDeviceIsFoundByVolumeUUIDAndJudged() async throws {
@@ -71,13 +71,28 @@ final class VentoyRegistrationCheckTests: XCTestCase {
 
     func testCheckingRegistersNothingAndRegisterAnywayStillWorks() async throws {
         let store = await makeStore()
-        _ = try store.ventoyPresence(forVolumeAt: volume)
+        _ = try store.ventoyCheck(forVolumeAt: volume)
         XCTAssertTrue(store.drives.isEmpty)
 
         try store.registerDrive(at: volume)
         XCTAssertEqual(store.drives.map(\.displayName), ["STICK"])
-        XCTAssertThrowsError(try store.ventoyPresence(forVolumeAt: volume)) { error in
+        XCTAssertThrowsError(try store.ventoyCheck(forVolumeAt: volume)) { error in
             XCTAssertEqual(error as? DriveRegistrationError, .alreadyRegistered("STICK"))
         }
+    }
+
+    func testDevicesSharingAVolumeUUIDMustAgree() async throws {
+        let cloned = try await presence(with: [device(ventoyShaped: true), device(ventoyShaped: false)])
+        XCTAssertEqual(cloned, .unknown)
+        let same = try await presence(with: [device(ventoyShaped: true), device(ventoyShaped: true)])
+        XCTAssertEqual(same, .found)
+    }
+
+    func testPassingAWarningCoversOnlyTheVolumeItWasAbout() async throws {
+        let store = await makeStore()
+        let check = try store.ventoyCheck(forVolumeAt: volume)
+        XCTAssertFalse(check.mayRegister(warnedAbout: nil))
+        XCTAssertTrue(check.mayRegister(warnedAbout: "UUID-A"))
+        XCTAssertFalse(check.mayRegister(warnedAbout: "UUID-OF-THE-VOLUME-BEFORE"))
     }
 }

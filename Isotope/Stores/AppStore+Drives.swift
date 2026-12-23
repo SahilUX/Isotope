@@ -195,16 +195,17 @@ extension AppStore {
     /// device, from the device list alone (nothing is opened or read). Throws
     /// what `registerDrive` would, so no one is warned about a volume that
     /// cannot be registered anyway.
-    func ventoyPresence(forVolumeAt url: URL) throws -> (volumeName: String, presence: VentoyPresence) {
+    func ventoyCheck(forVolumeAt url: URL) throws -> VentoyRegistrationCheck {
         let (info, volumeUUID) = try registrableVolume(at: url)
-        let evidence = attachedDevices.first { device in
+        let evidence = attachedDevices.filter { device in
             device.volumeUUIDs.contains { $0.caseInsensitiveCompare(volumeUUID) == .orderedSame }
         }.map { device in
             VentoyEvidence(volumeLabels: device.allVolumeLabels, partitions: device.partitions,
                            deviceSizeBytes: device.sizeBytes,
                            partitionsComplete: device.partitionsScanned && device.partitionsReadable)
         }
-        return (info.name, VentoyLayout.presence(in: evidence))
+        return VentoyRegistrationCheck(volumeName: info.name, volumeUUID: volumeUUID,
+                                       presence: VentoyLayout.presence(across: evidence))
     }
 
     private func registrableVolume(at url: URL) throws -> (info: VolumeInfo, volumeUUID: String) {
@@ -608,5 +609,17 @@ enum ISODeletionError: LocalizedError, Equatable {
         let text = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
         guard !text.hasPrefix("Isotope"), let first = text.first else { return text }
         return first.lowercased() + text.dropFirst()
+    }
+}
+
+struct VentoyRegistrationCheck: Equatable {
+    var volumeName: String
+    var volumeUUID: String
+    var presence: VentoyPresence
+
+    /// `warnedAbout` is the volume whose warning the user chose to pass: it
+    /// covers that volume only, not whatever is mounted at its path now.
+    func mayRegister(warnedAbout: String?) -> Bool {
+        presence == .found || volumeUUID == warnedAbout
     }
 }

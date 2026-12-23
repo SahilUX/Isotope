@@ -26,6 +26,7 @@ struct RegisterDriveSheet: View {
 
     private struct DoubtfulVolume: Equatable {
         var url: URL
+        var volumeUUID: String
         var name: String
         var presence: VentoyPresence
 
@@ -75,7 +76,9 @@ struct RegisterDriveSheet: View {
             Spacer()
             if kind == .ventoy, let doubtfulVolume {
                 // No default shortcut: Return must not register past a warning.
-                Button("Register Anyway") { registerVentoyVolume(at: doubtfulVolume.url) }
+                Button("Register Anyway") {
+                    checkAndRegister(doubtfulVolume.url, warnedAbout: doubtfulVolume.volumeUUID)
+                }
                     .buttonStyle(.primary)
             } else {
                 Button(kind == .ventoy ? "Choose Volume…" : selectedEntryID == "local-file" ? "Continue…" : "Register") { register() }
@@ -309,19 +312,26 @@ struct RegisterDriveSheet: View {
         panel.canCreateDirectories = false
         panel.directoryURL = URL(fileURLWithPath: "/Volumes", isDirectory: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        checkAndRegister(url)
+    }
+
+    private func checkAndRegister(_ url: URL, warnedAbout: String? = nil) {
+        error = nil
         do {
             // A fresh device list: the stick may have been plugged in since the
             // sheet opened.
             monitor.refreshDevices()
-            let (name, presence) = try store.ventoyPresence(forVolumeAt: url)
-            guard presence == .found else {
-                let doubtful = DoubtfulVolume(url: url, name: name, presence: presence)
+            let check = try store.ventoyCheck(forVolumeAt: url)
+            guard check.mayRegister(warnedAbout: warnedAbout) else {
+                let doubtful = DoubtfulVolume(url: url, volumeUUID: check.volumeUUID,
+                                              name: check.volumeName, presence: check.presence)
                 doubtfulVolume = doubtful
                 AccessibilityNotification.Announcement("\(doubtful.title). \(doubtful.message)").post()
                 return
             }
             registerVentoyVolume(at: url)
         } catch {
+            doubtfulVolume = nil
             self.error = error.localizedDescription
         }
     }
