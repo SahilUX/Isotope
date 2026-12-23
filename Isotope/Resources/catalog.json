@@ -1993,7 +1993,7 @@
     "organization": "Gentoo",
     "homepage": "https://www.gentoo.org/downloads/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^(?:Gentoo |[Gg]entoo-amd64-)",
+    "volumeLabelPattern": "^(?:Gentoo |[Gg]entoo-amd64-(?:\\d{8}|livegui)$)",
     "channels": [
       {
         "id": "minimal",
@@ -2024,7 +2024,7 @@
     "organization": "Qubes",
     "homepage": "https://www.qubes-os.org/downloads/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^(?:Qubes-R(\\d+\\.\\d+(?:\\.\\d+)?)-x86_64|QUBES-R\\d+(?:-\\d+)+-X86-64$)",
+    "volumeLabelPattern": "^(?:Qubes|QUBES)-R(\\d+(?:[.-]\\d+)+)-(?:x86_64|X86-64)$",
     "channels": [
       {
         "id": "default",
@@ -2104,7 +2104,7 @@
     "organization": "BSD",
     "homepage": "https://www.freebsd.org/where/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^(?:FreeBSD_Install|\\d+_\\d+_RELEASE_AMD64_(?:CD|DVD))$",
+    "volumeLabelPattern": "^(?:FreeBSD_Install|(\\d+_\\d+)_RELEASE_AMD64_(?:CD|DVD))$",
     "mirrors": [
       {
         "from": "https://download.freebsd.org/",
@@ -2154,7 +2154,7 @@
     "organization": "BSD",
     "homepage": "https://www.ghostbsd.org/download",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^(?:GhostBSD|GHOSTBSD)",
+    "volumeLabelPattern": "^(?:GhostBSD|GHOSTBSD$)",
     "channels": [
       {
         "id": "default",
@@ -2258,7 +2258,7 @@
     "organization": "Tools & rescue",
     "homepage": "https://www.memtest.org/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^MT86PLUS_64",
+    "volumeLabelPattern": "^MT86PLUS_64$",
     "channels": [
       {
         "id": "default",
