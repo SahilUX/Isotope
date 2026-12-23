@@ -27,8 +27,8 @@ struct SettingsView: View {
                     DetailLine(label: "Per-source timeout", value: "15 seconds")
                 }
                 settingsGroup("Notifications") {
-                    Toggle("Notify me when a connected drive has updates", isOn: notificationsBinding).toggleStyle(.brand)
-                    HelpText("Isotope posts one banner per drive, and a notice when an update finishes while the app is in the background.")
+                    Toggle("Notify me when a drive has updates", isOn: notificationsBinding).toggleStyle(.brand)
+                    HelpText("Isotope announces each new release once per drive, plugged in or not, and posts a notice when an update finishes while the app is in the background.")
                 }
                 settingsGroup("Downloads") {
                     BrandPicker(title: "Concurrent downloads", selection: concurrencyBinding,

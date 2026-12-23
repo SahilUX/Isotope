@@ -47,6 +47,24 @@ final class DriveMonitor {
 
     init(store: AppStore) {
         self.store = store
+        store.announceConnectedDrive = { [weak self] driveID in
+            self?.announceAfterCatalogCheck(driveID: driveID)
+        }
+    }
+
+    /// PRD F80: a catalog check finished while `driveID` is plugged in. A drive
+    /// still being looked at is left to the attach or mount sequence, which
+    /// announces when it is done; a Ventoy drive is scanned again first.
+    func announceAfterCatalogCheck(driveID: UUID) {
+        guard let drive = store.drive(id: driveID), store.isConnected(drive),
+              !store.hasOperationsInFlight(drive), mountTasks[driveID] == nil else { return }
+        if drive.isFlashed {
+            guard attachedDriveIDs.contains(driveID), !awaitingLabels.contains(driveID),
+                  !unannounced.contains(driveID), scanIsComplete(driveID) else { return }
+        } else {
+            guard store.scanAndReconcile(driveID: driveID) != nil else { return }
+        }
+        store.announceUpdates(for: driveID)
     }
 
     // No `deinit` teardown: the observers are main-actor state and the monitor
@@ -251,8 +269,8 @@ final class DriveMonitor {
         // PRD F74: but not before the device has said what it holds. The attach
         // callback can fire before macOS has mounted anything, and an "update
         // available" notice posted for a stick that turns out to be a Ventoy
-        // drive cannot be taken back (and `lastAnnouncedUpdates` would then
-        // swallow the right answer). So a newly attached drive with no labels
+        // drive cannot be taken back (and it would be remembered
+        // as announced, swallowing the right answer). So a newly attached drive with no labels
         // yet waits for the first sweep that sees some, or `labelGracePeriod`
         // for a stick that never shows any.
         for driveID in newlyAttached {

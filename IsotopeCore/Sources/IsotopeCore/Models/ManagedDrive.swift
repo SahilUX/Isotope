@@ -32,6 +32,10 @@ public struct ManagedDrive: Codable, Identifiable, Hashable, Sendable {
     /// Set when a flash left the device half-written (DESIGN §9); cleared by the
     /// next successful flash.
     public var flashFailure: FlashFailure?
+    /// PRD F80: updates already announced for this drive
+    /// (`UpdateAnnouncement.id`), so each is announced once. Nil in files
+    /// written before it existed.
+    public var announcedReleases: [String]?
 
     public init(id: UUID = UUID(), volumeUUID: String, displayName: String, bookmark: Data,
                 isoFolder: String = "", keepOldVersions: Bool = false,
@@ -73,6 +77,7 @@ public struct ManagedDrive: Codable, Identifiable, Hashable, Sendable {
         hardwareID = try c.decodeIfPresent(HardwareID.self, forKey: .hardwareID)
         lastBSDName = try c.decodeIfPresent(String.self, forKey: .lastBSDName)
         flashFailure = try c.decodeIfPresent(FlashFailure.self, forKey: .flashFailure)
+        announcedReleases = try c.decodeIfPresent([String].self, forKey: .announcedReleases)
     }
 }
 

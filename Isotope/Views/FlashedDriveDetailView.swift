@@ -69,9 +69,12 @@ struct FlashedDriveDetailView: View {
         let device = store.attachedDevice(for: drive)
         BrandPage(drive.displayName,
                   titleAccessory: AnyView(SettingsGearButton { showingSettings = true })) {
-            Text(connectionSummary(drive: drive, device: device))
-                .font(.meta)
-                .foregroundStyle(Brand.muted)
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Text(connectionSummary(drive: drive, device: device))
+                    .font(.meta)
+                    .foregroundStyle(Brand.muted)
+                if let note = store.awayNote(for: drive) { HelpText("Update available. " + note) }
+            }
         } trailing: {
             Button("Eject") { store.ejectFlashedDrive(driveID: drive.id) }
                 .buttonStyle(.plainAction)

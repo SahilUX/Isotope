@@ -257,7 +257,10 @@ private struct DriveHero: View {
     var body: some View {
         let info = store.volumeInfo(for: drive)
         VStack(alignment: .leading, spacing: Space.s) {
-            DriveHeroLine(text: store.isConnected(drive) ? store.status(of: drive).summary : "Not connected")
+            DriveHeroLine(text: store.isConnected(drive) ? store.status(of: drive).summary
+                          : store.knownUpdatesWhileAway(on: drive).isEmpty ? "Not connected"
+                          : store.statusSummary(of: drive))
+            if let note = store.awayNote(for: drive) { HelpText(note) }
             if let capacity = info?.capacityBytes ?? drive.capacityBytes, capacity > 0,
                let free = info?.availableBytes {
                 let used = max(0, capacity - free)

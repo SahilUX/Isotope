@@ -422,8 +422,6 @@ extension AppStore {
             unknownISOFiles[driveID]?.removeAll { $0 == detected.fileName }
             refreshDetectedISOs(driveID: driveID)
         }
-        // A new tracker may have something to announce on the next connect.
-        lastAnnouncedUpdates[driveID] = nil
         return drive(id: driveID)?.assignments.first { $0.id == assignment.id }
     }
 
@@ -469,9 +467,6 @@ extension AppStore {
         else { return false }
         drive.assignments[index].updatePolicy = policy
         updateDrive(drive)
-        // A pinned assignment that becomes a tracker again may be announced on
-        // the next connect; forget what was last said about this drive.
-        lastAnnouncedUpdates[driveID] = nil
         return true
     }
 

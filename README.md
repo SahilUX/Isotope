@@ -109,6 +109,12 @@ An ISO you have assigned but that is not on the drive yet is something to **add*
 
 ---
 
+## Notices for drives that are not plugged in
+
+After every check for new releases (at launch, on the timer and when you ask), Isotope compares each registered drive's last recorded contents with what is new, plugged in or not. You get one notification per drive for the releases you have not been told about, and each release is announced once per drive, ever. A plugged-in drive is scanned first. An unplugged one says so in the notice, shows its updates in the sidebar, under All Drives and on its page "as of the last scan", and asks you to plug it in before updating. Pinned ISOs, ISOs never put on the drive, unrecognised versions, newer Windows builds of the same media, half-flashed sticks and drives with a warning stay quiet, and so does a check that fails or runs offline.
+
+---
+
 ## Pinning: choosing what updates
 
 Every assignment has an update policy. **Track latest** is the default: it counts toward staleness and gets update prompts. **Keep as is** pins the assignment, which is never counted as stale, never updated, and whose file is never touched.
@@ -232,7 +238,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 434 unit tests in `IsotopeCore`, 475 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 440 unit tests in `IsotopeCore`, 480 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

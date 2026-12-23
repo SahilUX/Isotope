@@ -51,11 +51,15 @@ struct DrivesView: View {
             if case .pending(let work) = store.status(of: drive) { total.add(work) }
         }
         let connected = store.drives.filter { store.isConnected($0) }.count
+        let away = store.drives.reduce(0) { $0 + store.knownUpdatesWhileAway(on: $1).count }
+        let awayText = "\(away) update\(away == 1 ? "" : "s") for unplugged drives"
+        let headline = !waiting.isEmpty ? waiting.summary : away > 0 ? awayText : "Everything is current"
+        let extra = !waiting.isEmpty && away > 0 ? " · \(awayText)" : ""
         return VStack(alignment: .leading, spacing: 2) {
-            Text(waiting.isEmpty ? "Everything is current" : waiting.summary)
+            Text(headline)
                 .font(.brand(18, weight: .semibold))
                 .foregroundStyle(Brand.ink)
-            Text("\(store.drives.count) drive\(store.drives.count == 1 ? "" : "s") · \(connected) connected")
+            Text("\(store.drives.count) drive\(store.drives.count == 1 ? "" : "s") · \(connected) connected\(extra)")
                 .font(.meta)
                 .foregroundStyle(Brand.muted)
         }
@@ -164,7 +168,13 @@ private struct DriveRow: View {
                  iconTint: connected ? Brand.ink : Brand.muted,
                  title: drive.displayName,
                  detail: subtitle,
-                 status: { store.status(of: drive).label },
+                 status: {
+                     if store.knownUpdatesWhileAway(on: drive).isEmpty {
+                         store.status(of: drive).label
+                     } else {
+                         StatusLabel(.idle, store.statusSummary(of: drive))
+                     }
+                 },
                  action: open)
     }
 
