@@ -228,6 +228,24 @@ extension AppStore {
             }
         }
 
+        // PRD F74: an entry with no pattern and no probe (a custom source) has
+        // only the layout to say that the stick was reused for files.
+        if entry.volumeLabelPattern(forChannel: assignment.channelID) == nil,
+           entry.contentProbes(forChannel: assignment.channelID).isEmpty {
+            if assignment.installed != nil,
+               let data = DataStickLayout.dataPartition(in: partitions, deviceSizeBytes: deviceSizeBytes) {
+                setIssue(.contentsChanged(label: data.volumeName ?? labels.first ?? "Untitled",
+                                          expected: entry.name), for: driveID)
+                return .contentsChanged
+            }
+            // Only a scan that read every partition can take the warning back.
+            if scanComplete, !partitions.isEmpty || scanned || assignment.installed == nil,
+               case .contentsChanged = driveIssues[driveID] {
+                setIssue(nil, for: driveID)
+            }
+            return .noEvidence
+        }
+
         let hasLabelEvidence = entry.volumeLabelPattern(forChannel: assignment.channelID) != nil
             && !labels.isEmpty
         guard hasLabelEvidence || probedVersion != nil else { return .noEvidence }

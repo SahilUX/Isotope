@@ -613,6 +613,52 @@ final class FlashedContentsChangedTests: XCTestCase {
         XCTAssertTrue(offersFlash(drive, in: store))
     }
 
+    // MARK: - An entry with nothing to recognise it by (PRD F74)
+
+    private let dataShape = [PartitionInfo(index: 1, sizeBytes: (32 << 30) - (1 << 20), contentType: "Windows_NTFS",
+                                           volumeName: "Photos", startBytes: 1 << 20)]
+    private let imageShape = [PartitionInfo(index: 1, sizeBytes: 450 << 20, contentType: "0x00", startBytes: 64 * 512),
+                              PartitionInfo(index: 2, sizeBytes: 5 << 20, contentType: "0xEF", startBytes: 450 << 20)]
+
+    private func flashedWithoutAPattern(in store: AppStore) throws -> ManagedDrive {
+        var drive = try store.registerFlashedDrive(device: device(labels: []), entryID: "clonezilla-live",
+                                                   channelID: "default")
+        drive.assignments[0].installed = InstalledISO(fileName: "clonezilla-live-3.3.3-37-amd64.iso",
+                                                      version: VersionToken.parse("3.3.3-37"), placedByApp: true)
+        store.updateDrive(drive)
+        return drive
+    }
+
+    func testAStickReusedForFilesIsHeldEvenWithoutALabelPattern() async throws {
+        let store = await makeStore(labelPattern: nil)
+        let drive = try flashedWithoutAPattern(in: store)
+        attach(device(labels: [], layout: imageShape), to: drive, in: store)
+        XCTAssertNil(store.driveIssues[drive.id], "freshly flashed")
+        XCTAssertTrue(offersFlash(drive, in: store))
+
+        attach(device(labels: ["Photos"], layout: dataShape), to: drive, in: store)
+        XCTAssertEqual(store.flashOfferHold(for: drive), .contentsChanged(label: "Photos", expected: "Clonezilla Live"))
+        XCTAssertFalse(offersFlash(drive, in: store))
+
+        // A scan that could not read everything takes nothing back; a full one does.
+        attach(device(labels: [], layout: [], readable: false), to: drive, in: store)
+        XCTAssertNotNil(store.flashOfferHold(for: drive))
+        attach(device(labels: [], layout: imageShape), to: drive, in: store)
+        XCTAssertNil(store.driveIssues[drive.id])
+        XCTAssertTrue(offersFlash(drive, in: store))
+    }
+
+    func testAnsweringTheDataStickWarningLetsTheUserFlashIt() async throws {
+        let store = await makeStore(labelPattern: nil)
+        let drive = try flashedWithoutAPattern(in: store)
+        let stick = device(labels: ["Photos"], layout: dataShape)
+        attach(stick, to: drive, in: store)
+        store.setFlashedAssignment(entryID: "clonezilla-live", channelID: "default", on: drive.id)
+        attach(stick, to: drive, in: store)
+        XCTAssertNil(store.driveIssues[drive.id])
+        XCTAssertTrue(offersFlash(try XCTUnwrap(store.drive(id: drive.id)), in: store))
+    }
+
     // MARK: - A partial scan is not evidence (PRD F74)
 
     func testAPartialScanDoesNotLiftARetainedVentoyHold() async throws {
