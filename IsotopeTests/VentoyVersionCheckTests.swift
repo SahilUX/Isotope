@@ -107,6 +107,17 @@ final class VentoyVersionCheckTests: XCTestCase {
         XCTAssertFalse(store.ventoyVersion(for: drive)!.needsSecureBootCANotice)
     }
 
+    /// The notice is keyed by catalog id, so a renamed entry would silence it.
+    func testTheNoticesEntriesExistInTheCatalog() async throws {
+        let catalog = try XCTUnwrap(Bundle.main.url(forResource: "catalog", withExtension: "json"))
+        let store = AppStore(locations: StoreLocations(root: root), catalogResourceURL: catalog)
+        await store.loadAtLaunch()
+        for id in ["ubuntu-server", "nixos"] {
+            XCTAssertNotNil(store.entry(id: id), id)
+            XCTAssertNotNil(VentoyVersion("1.1.18")!.notice(trackedEntryIDs: [id]), id)
+        }
+    }
+
     // MARK: - When it is available
 
     func testNotAvailableWhileTheDriveIsNotConnected() async throws {

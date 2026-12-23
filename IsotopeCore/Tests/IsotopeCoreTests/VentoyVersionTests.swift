@@ -106,6 +106,58 @@ final class VentoyVersionTests: XCTestCase {
         XCTAssertFalse(notice.lowercased().contains("revoke"))
     }
 
+    // MARK: - The notice on the drive's page
+
+    func testBelow1119ItNamesOnlyTheFixesForWhatTheDriveTracks() throws {
+        let version = try XCTUnwrap(VentoyVersion("1.1.18"))
+        let server = try XCTUnwrap(version.notice(trackedEntryIDs: ["ubuntu-server", "debian"]))
+        XCTAssertEqual(server, VentoyNotice(
+            kind: .info,
+            title: "This drive has Ventoy 1.1.18. Ventoy 1.1.19 (4 December 2026) lists a fix for a storage probe problem in Ubuntu Server 22.04, 24.04 and 26.04.",
+            message: nil))
+        let nixos = try XCTUnwrap(version.notice(trackedEntryIDs: ["nixos"]))
+        XCTAssertTrue(nixos.title.hasSuffix("lists a fix for booting NixOS 26.05 and later."))
+        XCTAssertFalse(nixos.title.contains("Ubuntu"))
+        let both = try XCTUnwrap(version.notice(trackedEntryIDs: ["nixos", "ubuntu-server"]))
+        XCTAssertTrue(both.title.contains("Ubuntu Server 22.04, 24.04 and 26.04, and a fix for booting NixOS 26.05"))
+        XCTAssertNil(version.notice(trackedEntryIDs: ["ubuntu-desktop", "debian"]))
+        XCTAssertNil(version.notice(trackedEntryIDs: []))
+    }
+
+    func testFrom1119ThereIsNothingToSay() {
+        for text in ["1.1.19", "1.1.20", "1.2"] {
+            XCTAssertNil(VentoyVersion(text)!.notice(trackedEntryIDs: ["nixos", "ubuntu-server"]), text)
+        }
+    }
+
+    func testBelow1114BothReasonsShareOneNotice() throws {
+        let version = try XCTUnwrap(VentoyVersion("1.1.10"))
+        let alone = try XCTUnwrap(version.notice(trackedEntryIDs: ["debian"]))
+        XCTAssertEqual(alone, VentoyNotice(kind: .warning, title: "Ventoy 1.1.10 is older than 1.1.14",
+                                           message: version.secureBootNotice))
+        let combined = try XCTUnwrap(version.notice(trackedEntryIDs: ["nixos"]))
+        XCTAssertEqual(combined.kind, .warning)
+        XCTAssertEqual(combined.title, alone.title)
+        XCTAssertEqual(combined.message, version.secureBootNotice
+            + " Ventoy 1.1.19 (4 December 2026) also lists a fix for booting NixOS 26.05 and later.")
+        XCTAssertNil(VentoyVersion("1.1.14")!.notice(trackedEntryIDs: ["debian"]), "1.1.14 has the new CA")
+    }
+
+    func testTheNoticeNeverClaimsAnOlderVentoyFails() throws {
+        for release in ["1.1.10", "1.1.18"] {
+            let notice = try XCTUnwrap(VentoyVersion(release)!.notice(trackedEntryIDs: ["nixos", "ubuntu-server"]))
+            let text = (notice.title + " " + (notice.message ?? "")).lowercased()
+            for claim in ["fail", "not boot", "won't", "cannot", "broken", "does not work"] {
+                XCTAssertFalse(text.contains(claim), "\(release): \(claim)")
+            }
+        }
+    }
+
+    func testAnUnknownVersionGetsNoNotice() {
+        XCTAssertNil(VentoyVersionReading.unknown("Not read").notice(trackedEntryIDs: ["nixos", "ubuntu-server"]))
+        XCTAssertNotNil(VentoyVersionReading.known(VentoyVersion("1.1.18")!).notice(trackedEntryIDs: ["nixos"]))
+    }
+
     func testSkipsCommentsAndLookalikes() {
         let text = """
         # set VENTOY_VERSION="0.0.1"

@@ -176,8 +176,9 @@ struct DriveDetailView: View {
                     message: "“\(drive.displayName)” is mounted read-only, so Isotope cannot write to it. Check the drive's write-protect switch, or remount it.")
         }
         // PRD F76: only once the version was checked, and never for an unknown one.
-        if let version = store.ventoyVersion(for: drive)?.version, version.needsSecureBootCANotice {
-            Callout(kind: .warning, title: "Ventoy \(version) is older than 1.1.14", message: version.secureBootNotice)
+        if let notice = store.ventoyVersion(for: drive)?
+            .notice(trackedEntryIDs: Set(drive.assignments.map(\.entryID))) {
+            Callout(kind: notice.kind == .warning ? .warning : .info, title: notice.title, message: notice.message)
         }
     }
 

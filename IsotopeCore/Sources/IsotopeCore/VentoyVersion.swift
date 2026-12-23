@@ -99,6 +99,46 @@ public struct VentoyVersion: Hashable, Sendable, Comparable, CustomStringConvert
     public var secureBootNotice: String {
         "This drive has Ventoy \(self). Ventoy 1.1.14 updated its Secure Boot shim to solve the UEFI CA 2023 issue and uses a new CA, so with Secure Boot on you enrol the new key the first time you boot an updated drive. Update Ventoy on this drive to the latest release with Ventoy2Disk; 1.1.15 and 1.1.16 fixed boot issues. Isotope does not update Ventoy itself."
     }
+
+    // MARK: - Boot fixes in 1.1.19
+
+    /// Ventoy 1.1.19 (4 December 2026) lists boot fixes for the systems below.
+    public static let bootFixes2026 = VentoyVersion("1.1.19")!
+
+    /// What 1.1.19's release notes list, by the catalog entry it concerns, in
+    /// the order it is shown.
+    static let bootFixesByEntry: [(entryID: String, fix: String)] = [
+        ("ubuntu-server", "a fix for a storage probe problem in Ubuntu Server 22.04, 24.04 and 26.04"),
+        ("nixos", "a fix for booting NixOS 26.05 and later"),
+    ]
+
+    /// What to show on the page of a drive that has this release and tracks
+    /// `trackedEntryIDs`; nil when there is nothing to say. One notice, also
+    /// when both reasons apply.
+    ///
+    /// The 1.1.19 text says what the release lists and stops there: whether
+    /// those systems fail on an older Ventoy is not established.
+    public func notice(trackedEntryIDs: Set<String>) -> VentoyNotice? {
+        let fixes = self < Self.bootFixes2026
+            ? Self.bootFixesByEntry.filter { trackedEntryIDs.contains($0.entryID) }.map(\.fix) : []
+        let listed = fixes.joined(separator: ", and ")
+        if needsSecureBootCANotice {
+            let more = fixes.isEmpty ? "" : " Ventoy 1.1.19 (4 December 2026) also lists \(listed)."
+            return VentoyNotice(kind: .warning, title: "Ventoy \(self) is older than 1.1.14",
+                                message: secureBootNotice + more)
+        }
+        guard !fixes.isEmpty else { return nil }
+        return VentoyNotice(kind: .info, title: "This drive has Ventoy \(self). Ventoy 1.1.19 (4 December 2026) lists \(listed).",
+                            message: nil)
+    }
+}
+
+/// A notice about a drive's Ventoy release (PRD F76). It never blocks anything.
+public struct VentoyNotice: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable { case warning, info }
+    public var kind: Kind
+    public var title: String
+    public var message: String?
 }
 
 /// What the app knows about a connected Ventoy drive's Ventoy install.
@@ -115,6 +155,11 @@ public enum VentoyVersionReading: Equatable, Sendable {
     /// True only for a known version older than 1.1.14. An unknown version
     /// gets no warning: Isotope does not claim what it could not read.
     public var needsSecureBootCANotice: Bool { version?.needsSecureBootCANotice ?? false }
+
+    /// The notice for a drive that tracks `trackedEntryIDs`; none for an unknown version.
+    public func notice(trackedEntryIDs: Set<String>) -> VentoyNotice? {
+        version?.notice(trackedEntryIDs: trackedEntryIDs)
+    }
 }
 
 // MARK: - Which partition may be read
