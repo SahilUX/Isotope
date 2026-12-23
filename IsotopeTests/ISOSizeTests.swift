@@ -83,6 +83,60 @@ final class ISOSizeTests: XCTestCase {
         XCTAssertNil(store.isoSize(fileName: nil, on: drive.id))
     }
 
+    /// The free space shown was the figure from when the stick was plugged in.
+    func testAScanAndAFinishedOperationRefreshTheFreeSpace() async throws {
+        let store = AppStore(locations: StoreLocations(root: root.appendingPathComponent("state")),
+                             catalogResourceURL: nil)
+        let volumeURL = volume!
+        // Free space is 32 GiB less whatever ISOs the folder holds.
+        store.driveProbe = DriveProbe(
+            info: { url in
+                var info = Self.volumeInfo(url)
+                let used = (try? DriveAccess.isoSizes(inFolder: volumeURL))?.values.reduce(0, +) ?? 0
+                info.availableBytes = (32 << 30) - used
+                return info
+            },
+            bookmark: { url in Data(url.path.utf8) },
+            listISOs: { _, _ in [] },
+            isoSizes: { _, _ in [:] })
+        await store.loadAtLaunch()
+        let drive = try store.registerDrive(at: volume)
+        XCTAssertEqual(store.volumeInfo(for: drive)?.availableBytes, 32 << 30)
+
+        try TestFiles.write(volume.appendingPathComponent("new.iso"), size: 4096)
+        store.scanAndReconcile(driveID: drive.id)
+        XCTAssertEqual(store.volumeInfo(for: drive)?.availableBytes, (32 << 30) - 4096)
+
+        // The end of an operation re-reads it as well, without a scan.
+        store.notifications = RecordingNotificationService()
+        try TestFiles.write(volume.appendingPathComponent("second.iso"), size: 2048)
+        let request = UpdateRequest(driveID: drive.id, driveName: "VENTOY", assignmentID: UUID(),
+                                    entryID: "ubuntu", channelID: "lts", title: "Ubuntu Desktop · LTS",
+                                    release: Release(version: .parse("24.04.4")!, fileName: "second.iso"))
+        store.finishOperation(request: request, result: .failure(.cancelled))
+        XCTAssertEqual(store.volumeInfo(for: drive)?.availableBytes, (32 << 30) - 6144)
+    }
+
+    func testAScanKeepsTheVolumeItKnowsWhenAnotherOneAnswers() async throws {
+        let store = AppStore(locations: StoreLocations(root: root.appendingPathComponent("state")),
+                             catalogResourceURL: nil)
+        store.driveProbe = DriveProbe(
+            info: { url in Self.volumeInfo(url) },
+            bookmark: { url in Data(url.path.utf8) },
+            listISOs: { _, _ in [] },
+            isoSizes: { _, _ in [:] })
+        await store.loadAtLaunch()
+        let drive = try store.registerDrive(at: volume)
+        store.driveProbe.info = { url in
+            var info = Self.volumeInfo(url)
+            info.volumeUUID = "UUID-B"
+            info.availableBytes = 1
+            return info
+        }
+        store.scanAndReconcile(driveID: drive.id)
+        XCTAssertEqual(store.volumeInfo(for: drive)?.availableBytes, 32 << 30)
+    }
+
     func testSizesFollowTheDriveAndAreDroppedWithIt() async throws {
         try TestFiles.write(volume.appendingPathComponent("ubuntu-24.04.4-desktop-amd64.iso"), size: 4096)
         let store = AppStore(locations: StoreLocations(root: root.appendingPathComponent("state")),

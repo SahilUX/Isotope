@@ -638,6 +638,8 @@ extension AppStore {
                                  message: error.errorDescription)
         }
         appendHistory(event)
+        // A failed update can have freed or filled space on the drive too.
+        refreshVolumeInfo(driveID: request.driveID)
         releaseInFlight(driveID: request.driveID)
         notifyCompletion(request: request, result: result, placement: isAddition ? .added : .updated)
     }
