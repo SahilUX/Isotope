@@ -112,6 +112,7 @@ private struct Sidebar: View {
                                     icon: drive.isFlashed ? "memorychip" : "externaldrive.fill",
                                     selection: .drive(drive.id),
                                     status: store.status(of: drive),
+                                    awayUpdates: store.knownUpdatesWhileAway(on: drive).count,
                                     indent: true)
                             .contextMenu { contextMenu(for: drive) }
                     }
@@ -202,10 +203,19 @@ private struct SidebarItem: View {
     let selection: SidebarSelection
     var status: DriveStatus?
     var badge: Int?
+    /// Updates known for an unplugged drive: a muted number beside its grey dot.
+    var awayUpdates = 0
     var indent = false
     @State private var hovering = false
 
     private var isSelected: Bool { (store.selection ?? .drives) == selection }
+
+    private var spokenLabel: String {
+        var parts = [title]
+        if let status { parts.append(status.summary) }
+        if awayUpdates > 0 { parts.append("\(PendingWork(updates: awayUpdates).summary), as of the last scan") }
+        return parts.joined(separator: ", ")
+    }
 
     var body: some View {
         Button {
@@ -220,6 +230,13 @@ private struct SidebarItem: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: Space.xs)
+                if awayUpdates > 0 {
+                    Text("\(awayUpdates)")
+                        .font(.metaStrong)
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? Brand.onAccent : Brand.muted)
+                        .help("\(PendingWork(updates: awayUpdates).summary), as of the last scan")
+                }
                 if let status {
                     DriveStatusDot(status: status, onLime: isSelected)
                 }
@@ -245,7 +262,7 @@ private struct SidebarItem: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .accessibilityLabel(status.map { "\(title), \($0.summary)" } ?? title)
+        .accessibilityLabel(spokenLabel)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
     }
 }

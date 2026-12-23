@@ -154,7 +154,7 @@ Orchestrates one `UpdateOperation` per confirmed assignment:
 Failure at any step rolls back the `.part` file and surfaces a typed `UpdateError` with the PRD's actionable messages.
 
 ### 4.6 NotificationService
-`UNUserNotificationCenter`; permission requested on first drive registration (in context, N2). One notification per drive-connect summarizing available updates (F16); action deep-links to the drive via `AppStore.selectedDrive`.
+`UNUserNotificationCenter`; permission requested on first drive registration (in context, N2). One notification per drive listing the updates not yet announced, plugged in or not (F16, F80, §26); action deep-links to the drive via `AppStore.selectedDrive`.
 
 ## 5. UI design
 
@@ -397,4 +397,8 @@ The hold is **not** released by an unplug, unmount or unregister. Those forget t
 ## 25. Add and update (implements PRD F78, F79)
 
 `Staleness.needsUpdate` still means "Isotope can act on this", which plans rely on. The split is made where it is counted: `AppStore.pendingWork(on:)` sorts those assignments by whether anything is recorded as installed into `PendingWork` (IsotopeCore: updates, additions, first flashes), which also words the summaries and verbs. `DriveStatus.pending(PendingWork)` carries it to the dot and the pages, and `UpdatePlanItem.isAddition` to the confirmation. Whether a finished operation was an addition is read when it begins (`UpdateOperationState.isAddition`), because placing the file fills `installed`. `OperationActions` is the one view of Pause/Resume and Cancel, used by Activity, the assignment sheet and the row's context menu.
+
+## 26. Update notices (implements PRD F80)
+
+`UpdateAnnouncement.unannounced(on:releases:)` (IsotopeCore) decides from the drive's record what is new; `ManagedDrive.announcedReleases` holds what was handed over, keyed `entry#channel@version[#mediaRevision]` on the drive rather than the assignment, so re-adding an assignment does not repeat a notice. A nil media revision is read as unknown, never as a different issue; the first revision seen for a version announced without one is recorded without a notice (`quietBaselines`), and a release older than one already told for that channel on that drive is quiet. The app adds the conditions only it knows: notifications on, no drive issue or flash hold, a catalog entry that still exists, no operation on that assignment, and a channel checked successfully in this run. A plugged-in drive with a cached release younger than `AppStore.releaseCacheMaxAge` also passes without a check, because its mount skips one and the connect notice would otherwise be lost. A drive, connected or not, that shares a channel with a drive whose mount check is running is skipped while that channel is checking, and may be told only after the next catalog check. `NotificationPosting.postDriveUpdates` returns true only when the system accepted the request, and `AppStore.announcementsInFlight` covers the gap until the record is written. `refreshCatalog` ends with `announceAfterCatalogCheck`; connected drives go through `DriveMonitor`, which rescans a Ventoy drive unless a copy to it is running, and leaves a drive still mounting or waiting for labels to its own sequence. A flashed stick's contents warning is in memory only, so after a relaunch an unplugged stick is judged by its record.
 

@@ -385,3 +385,15 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 - **F16 (amended)** A connect notice never lists an ISO that was never on the drive.
 - **F79** **A running download is controlled where the ISO is.** The assignment's sheet and its row's context menu offer the same **Pause** / **Resume** and **Cancel** as Activity, for the same states.
 - **F75 (amended)** About has **Support my work**, opening `https://pay.ziina.com/sahil` in the browser when clicked. It unlocks nothing.
+
+## 34. Update notices for drives that are not plugged in (2026-12-23)
+
+- **F80** **A drive is told about an update whether or not it is plugged in, once.** A notice was posted only when a drive connected, and was remembered until the app quit, so an unplugged stick stayed silent and a replug after a relaunch repeated itself.
+  - **When.** After each catalog check (launch, periodic, manual), every registered drive's last recorded contents are compared with the latest releases.
+  - **Once.** One notification per drive listing the updates not yet announced; each release is announced once per drive, ever, across relaunches and reconnects. It is remembered only when the system accepted the notification, so with notifications off or not allowed nothing is marked. `drives.json` gains an optional `announcedReleases` list per drive.
+  - **Quiet:** pinned, not installed, unknown version, build behind, a flashed drive on hold or with a failed flash, a drive with a warning, an unregistered drive. Only a release checked successfully since launch is announced, so a failed or offline check announces nothing; a plugged-in drive whose cached releases are under 6 hours old, which its mount does not re-check, is the exception. A removed source announces nothing, and a running or paused operation silences only its own ISO.
+  - **Windows reissues.** A check that cannot read the media revision says nothing about a release already announced. A revision first seen after that announces only if the drive holds that release in an older issue. A higher revision than the one announced is announced, including one that follows a revision seen quietly. A release older than one already announced for that channel on that drive says nothing.
+  - **Connected drives** are announced only after their scan, and flashed drives after the label wait, never from what was recorded earlier.
+  - **An unplugged drive** with known updates says so in the sidebar, All Drives and its page, "as of the last scan" with the last-seen date, and asks to be plugged in first. Its dot stays grey (F42), and Update, Add and Flash stay unavailable. Its notification says it is not plugged in, and clicking it opens the drive's page.
+- **F16 (amended)** The notice is no longer only a connect notice, and the in-memory "already announced" rule is replaced by F80's. A drive plugged in with an announced update shows it in the app and posts nothing.
+

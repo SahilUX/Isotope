@@ -14,8 +14,10 @@ enum PlacementKind: String, Sendable {
 /// `RecordingNotificationService`, the app injects the real one.
 protocol NotificationPosting: Sendable {
     func requestAuthorization() async
-    /// PRD F16: one notification per drive-connect, summarising its updates.
-    func postDriveUpdates(driveID: UUID, driveName: String, summaries: [String]) async
+    /// PRD F16/F80: one notification per drive listing its new updates. True
+    /// only when the system accepted it.
+    func postDriveUpdates(driveID: UUID, driveName: String, summaries: [String],
+                          connected: Bool) async -> Bool
     /// Completion notice for a finished or failed update (only when the app is
     /// not frontmost — the caller decides).
     func postOperationFinished(title: String, driveName: String,
@@ -45,8 +47,11 @@ struct UserNotificationService: NotificationPosting {
             .requestAuthorization(options: [.alert, .sound])
     }
 
-    func postDriveUpdates(driveID: UUID, driveName: String, summaries: [String]) async {
-        guard Self.isAvailable, !summaries.isEmpty else { return }
+    func postDriveUpdates(driveID: UUID, driveName: String, summaries: [String],
+                          connected: Bool) async -> Bool {
+        guard Self.isAvailable, !summaries.isEmpty else { return false }
+        let authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        guard authorization == .authorized || authorization == .provisional else { return false }
         let content = UNMutableNotificationContent()
         if summaries.count == 1 {
             // "Ubuntu 24.04.4 available for 'SanDisk 64GB'" (PRD F16).
@@ -55,9 +60,15 @@ struct UserNotificationService: NotificationPosting {
             content.title = "\(summaries.count) updates available for “\(driveName)”"
             content.body = summaries.joined(separator: ", ")
         }
+        if !connected {
+            let away = "Not plugged in, as of the last scan. Plug it in to update."
+            content.body = content.body.isEmpty ? away : "\(content.body). \(away)"
+        }
         content.userInfo = [Self.driveIDKey: driveID.uuidString]
         content.categoryIdentifier = Self.driveCategory
-        await post(content, identifier: "drive-\(driveID.uuidString)")
+        // Each notice has its own identifier, so a later one does not replace
+        // releases that will not be announced again.
+        return await post(content, identifier: "drive-\(driveID.uuidString)-\(summaries.joined(separator: "|"))")
     }
 
     func postOperationFinished(title: String, driveName: String,
@@ -66,12 +77,17 @@ struct UserNotificationService: NotificationPosting {
         let content = UNMutableNotificationContent()
         content.title = succeeded ? "\(title) \(placement.rawValue) “\(driveName)”" : "\(title) failed on “\(driveName)”"
         if let message { content.body = message }
-        await post(content, identifier: "op-\(UUID().uuidString)")
+        _ = await post(content, identifier: "op-\(UUID().uuidString)")
     }
 
-    private func post(_ content: UNMutableNotificationContent, identifier: String) async {
+    private func post(_ content: UNMutableNotificationContent, identifier: String) async -> Bool {
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
-        try? await UNUserNotificationCenter.current().add(request)
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+            return true
+        } catch {
+            return false
+        }
     }
 }
 
@@ -104,6 +120,7 @@ final class RecordingNotificationService: NotificationPosting, Sendable {
         var driveID: UUID
         var driveName: String
         var summaries: [String]
+        var connected = true
     }
 
     private struct State {
@@ -111,6 +128,7 @@ final class RecordingNotificationService: NotificationPosting, Sendable {
         var completions: [String] = []
         var placements: [PlacementKind] = []
         var authorizationRequests = 0
+        var refusesDriveNotices = false
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -119,14 +137,22 @@ final class RecordingNotificationService: NotificationPosting, Sendable {
     var completions: [String] { state.withLock { $0.completions } }
     var placements: [PlacementKind] { state.withLock { $0.placements } }
     var authorizationRequests: Int { state.withLock { $0.authorizationRequests } }
+    /// Tests only: behave as when the system does not accept the notice.
+    func refuseDriveNotices(_ refuses: Bool) { state.withLock { $0.refusesDriveNotices = refuses } }
 
     func requestAuthorization() async {
         state.withLock { $0.authorizationRequests += 1 }
     }
 
-    func postDriveUpdates(driveID: UUID, driveName: String, summaries: [String]) async {
-        let notice = DriveNotice(driveID: driveID, driveName: driveName, summaries: summaries)
-        state.withLock { $0.driveNotices.append(notice) }
+    func postDriveUpdates(driveID: UUID, driveName: String, summaries: [String],
+                          connected: Bool) async -> Bool {
+        let notice = DriveNotice(driveID: driveID, driveName: driveName, summaries: summaries,
+                                 connected: connected)
+        return state.withLock {
+            guard !$0.refusesDriveNotices else { return false }
+            $0.driveNotices.append(notice)
+            return true
+        }
     }
 
     func postOperationFinished(title: String, driveName: String,

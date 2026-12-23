@@ -20,9 +20,12 @@ final class AppStore {
     var operations: [UpdateOperationState] = []
     /// PRD F19: downloads interrupted by a quit or a failure, offered on relaunch.
     var interruptedDownloads: [InterruptedDownload] = []
-    /// Last set of update summaries announced per drive, so replugging a stick
-    /// does not re-post the same notification (PRD F16).
-    var lastAnnouncedUpdates: [UUID: [String]] = [:]
+    /// Announcements handed to the notification service and not yet recorded in
+    /// `drives.json`, so two checks finishing together post once (PRD F80).
+    var announcementsInFlight: [UUID: Set<String>] = [:]
+    /// Set by `DriveMonitor`: a connected drive is announced only once it has
+    /// been looked at, which the monitor knows and the store does not.
+    var announceConnectedDrive: ((UUID) -> Void)?
     private(set) var isCheckingCatalog = false
     private(set) var lastLoadError: String?
     /// Per-channel check status keyed by `ReleaseKey.description` (PRD F14).
@@ -369,6 +372,8 @@ final class AppStore {
     }
 
     static let historyLimit = 500
+    /// DESIGN §4.3: how old a cached release may be before a mount checks again.
+    nonisolated static let releaseCacheMaxAge: TimeInterval = 6 * 60 * 60
 
     /// Settings' "Clear history" (PRD F24). Only the log is discarded; nothing
     /// on any drive is touched.
@@ -394,6 +399,7 @@ final class AppStore {
             await self?.apply(outcome, for: key)
         }
         isCheckingCatalog = false
+        announceAfterCatalogCheck()
     }
 
     /// Targeted check of a subset of channels — the drive-mount trigger only

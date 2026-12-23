@@ -160,7 +160,7 @@ extension AppStore {
 
     /// True when any of this drive's channels has no cached release, or one
     /// older than `maxAge` (DESIGN §4.3: check on mount only if the cache is stale).
-    func releaseCacheIsStale(for drive: ManagedDrive, maxAge: TimeInterval = 6 * 60 * 60,
+    func releaseCacheIsStale(for drive: ManagedDrive, maxAge: TimeInterval = AppStore.releaseCacheMaxAge,
                              now: Date = Date()) -> Bool {
         drive.assignments.contains { assignment in
             guard let cached = release(for: assignment) else { return true }
@@ -422,8 +422,6 @@ extension AppStore {
             unknownISOFiles[driveID]?.removeAll { $0 == detected.fileName }
             refreshDetectedISOs(driveID: driveID)
         }
-        // A new tracker may have something to announce on the next connect.
-        lastAnnouncedUpdates[driveID] = nil
         return drive(id: driveID)?.assignments.first { $0.id == assignment.id }
     }
 
@@ -469,9 +467,6 @@ extension AppStore {
         else { return false }
         drive.assignments[index].updatePolicy = policy
         updateDrive(drive)
-        // A pinned assignment that becomes a tracker again may be announced on
-        // the next connect; forget what was last said about this drive.
-        lastAnnouncedUpdates[driveID] = nil
         return true
     }
 

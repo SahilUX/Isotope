@@ -5,8 +5,8 @@ import XCTest
 /// PRD F74 — the attach-time "update available" notice waits until the device
 /// has said what it holds. Driven through `DriveMonitor.applyDevices` with fake
 /// devices; no DiskArbitration. Positive outcomes are polled for with a deadline
-/// rather than a fixed sleep; negative ones also assert the synchronous
-/// `lastAnnouncedUpdates`, which is set before any notice is posted.
+/// rather than a fixed sleep; negative ones also assert `hasAnnounced`, which is true as soon
+/// as a notice is handed to the service.
 @MainActor
 final class FlashedAnnouncementTests: XCTestCase {
     private var root: URL!
@@ -85,7 +85,7 @@ final class FlashedAnnouncementTests: XCTestCase {
 
         monitor.applyDevices([device(labels: [])])      // attached, nothing mounted yet
         XCTAssertTrue(monitor.isAwaitingLabels(drive.id))
-        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertFalse(store.hasAnnounced(drive.id))
 
         monitor.applyDevices([device(labels: ["3.3.3-37-amd64"])])   // the volume mounts
         XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
@@ -102,7 +102,7 @@ final class FlashedAnnouncementTests: XCTestCase {
 
         monitor.applyDevices([device(labels: [], partitions: ["DT50", "EFI"])])
         XCTAssertTrue(monitor.isAwaitingLabels(drive.id), "still waiting for the mount")
-        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertFalse(store.hasAnnounced(drive.id))
 
         // The mount shows a label that fits nothing recorded: contents changed, nothing posted.
         monitor.applyDevices([device(labels: ["DT50"], partitions: ["DT50", "EFI"])])
@@ -110,7 +110,7 @@ final class FlashedAnnouncementTests: XCTestCase {
         XCTAssertNotNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
         try await settle()
         XCTAssertTrue(recorder.driveNotices.isEmpty)
-        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertFalse(store.hasAnnounced(drive.id))
     }
 
     func testAVentoyLayoutIsKnownAtAttachWithoutAnyMountedVolume() async throws {
@@ -122,7 +122,7 @@ final class FlashedAnnouncementTests: XCTestCase {
         monitor.applyDevices([device(labels: [], partitions: ["Ventoy"])])
         XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
         XCTAssertNotNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
-        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertFalse(store.hasAnnounced(drive.id))
         try await settle()
         XCTAssertTrue(recorder.driveNotices.isEmpty)
     }
@@ -138,7 +138,7 @@ final class FlashedAnnouncementTests: XCTestCase {
                                    startBytes: (32 << 30) - (32 << 20))]
         monitor.applyDevices([device(labels: [], layout: shape)])
         XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
-        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertFalse(store.hasAnnounced(drive.id))
         try await settle()
         XCTAssertTrue(recorder.driveNotices.isEmpty)
     }
@@ -152,7 +152,7 @@ final class FlashedAnnouncementTests: XCTestCase {
 
         monitor.applyDevices([device(labels: ["3.3.3-37-amd64"], readable: false)])
         XCTAssertTrue(monitor.isAwaitingLabels(drive.id))
-        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertFalse(store.hasAnnounced(drive.id))
         try await settle()
         XCTAssertTrue(recorder.driveNotices.isEmpty)
 
@@ -175,7 +175,7 @@ final class FlashedAnnouncementTests: XCTestCase {
         XCTAssertTrue(recorder.driveNotices.isEmpty)
         XCTAssertNotNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
         // And nothing is remembered as announced, so a later honest answer is not swallowed.
-        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertFalse(store.hasAnnounced(drive.id))
     }
 
     func testAStickThatNeverShowsALabelIsAnnouncedAfterTheGracePeriod() async throws {
@@ -204,7 +204,7 @@ final class FlashedAnnouncementTests: XCTestCase {
         XCTAssertFalse(monitor.isAwaitingLabels(drive.id))
         try await Task.sleep(nanoseconds: 200_000_000)   // well past the grace period
         XCTAssertTrue(recorder.driveNotices.isEmpty)
-        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertFalse(store.hasAnnounced(drive.id))
     }
 
     // MARK: - The timer re-reads the device
@@ -245,7 +245,7 @@ final class FlashedAnnouncementTests: XCTestCase {
         XCTAssertTrue(finished)
         try await settle()
         XCTAssertTrue(recorder.driveNotices.isEmpty)
-        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertFalse(store.hasAnnounced(drive.id))
         XCTAssertNotNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
     }
 
@@ -269,7 +269,7 @@ final class FlashedAnnouncementTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(reads, 3, "it kept waiting while the scan was incomplete")
         try await settle()
         XCTAssertTrue(recorder.driveNotices.isEmpty)
-        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertFalse(store.hasAnnounced(drive.id))
         XCTAssertNotNil(store.flashOfferHold(for: try XCTUnwrap(store.drive(id: drive.id))))
     }
 
@@ -291,7 +291,7 @@ final class FlashedAnnouncementTests: XCTestCase {
         try await settle()
         XCTAssertEqual(reads, 3, "and nothing keeps polling")
         XCTAssertTrue(recorder.driveNotices.isEmpty)
-        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertFalse(store.hasAnnounced(drive.id))
     }
 
     /// Giving up on the timer must not give up on the notice: a later sweep that
@@ -360,7 +360,7 @@ final class FlashedAnnouncementTests: XCTestCase {
         XCTAssertFalse(monitor.isUnannounced(drive.id))
         try await settle()
         XCTAssertTrue(recorder.driveNotices.isEmpty)
-        XCTAssertNil(store.lastAnnouncedUpdates[drive.id])
+        XCTAssertFalse(store.hasAnnounced(drive.id))
     }
 
     /// Unplug forgets a skipped notice: the same stick plugged back in is a new
@@ -440,5 +440,13 @@ final class FlashedAnnouncementTests: XCTestCase {
             XCTAssertEqual(installed.version, VersionToken.parse("3.3.3-37"), "\(phase)")
             XCTAssertTrue(installed.placedByApp, "\(phase)")
         }
+    }
+}
+
+@MainActor
+private extension AppStore {
+    func hasAnnounced(_ driveID: UUID) -> Bool {
+        announcementsInFlight[driveID]?.isEmpty == false
+            || drive(id: driveID)?.announcedReleases?.isEmpty == false
     }
 }

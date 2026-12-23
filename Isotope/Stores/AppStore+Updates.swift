@@ -624,33 +624,99 @@ extension AppStore {
         body(&operations[index])
     }
 
-    // MARK: Drive-connect notification (PRD F16)
+    // MARK: Update notifications (PRD F16, F80)
 
-    /// Called by `DriveMonitor` *after* the targeted catalog check, so the
-    /// summary reflects post-check staleness rather than a stale cache.
+    /// After a catalog check, every registered drive is compared with what it
+    /// is recorded as holding, plugged in or not.
+    func announceAfterCatalogCheck() {
+        for drive in drives {
+            if isConnected(drive) {
+                announceConnectedDrive?(drive.id)
+            } else {
+                announceUpdates(for: drive.id)
+            }
+        }
+    }
+
+    /// Posts one notice listing the drive's updates that have not been
+    /// announced before. For a connected drive, call only after it has been
+    /// scanned (or, flashed, has said what it holds).
     func announceUpdates(for driveID: UUID) {
-        guard let drive = drive(id: driveID) else { return }
-        // PRD F74: an update that is not offered is not announced either.
-        // PRD F78: an ISO that was never on the drive is not an update to announce.
-        let stale = flashOfferHold(for: drive) == nil
-            ? staleAssignments(on: drive).filter { $0.installed != nil } : []
-        guard !stale.isEmpty else {
-            lastAnnouncedUpdates[driveID] = nil
-            return
+        // With notifications off nothing is handed over, so nothing is marked.
+        // A drive with a warning, or a flash offer held back (PRD F74), is
+        // not what its record says it is.
+        guard settings.notificationsEnabled, let drive = drive(id: driveID),
+              driveIssues[driveID] == nil, flashOfferHold(for: drive) == nil else { return }
+        let inFlight = announcementsInFlight[driveID] ?? []
+        let mayJudge = { [self] (item: UpdateAnnouncement) -> Bool in
+            guard entry(id: item.assignment.entryID) != nil else { return false }
+            // Only what was checked in this run. A plugged-in drive's mount
+            // skips the check while its cache is fresh, so that counts too.
+            switch status(for: item.assignment.releaseKey) {
+            case .ok: break
+            case .never:
+                guard isConnected(drive),
+                      Date().timeIntervalSince(item.release.checkedAt) <= Self.releaseCacheMaxAge
+                else { return false }
+            case .failed, .checking: return false
+            }
+            return !inFlight.contains(item.id)
+                && !operations.contains { $0.assignmentID == item.assignment.id && $0.isActive }
         }
-        let summaries = stale.map { assignment -> String in
-            let version = release(for: assignment)?.version.raw
-            let name = entry(id: assignment.entryID)?.name ?? assignment.entryID
-            return version.map { "\(name) \($0)" } ?? name
+        let baselines = UpdateAnnouncement.quietBaselines(on: drive, releases: releases).filter(mayJudge)
+        if !baselines.isEmpty { recordAnnounced(baselines.map(\.id), on: driveID) }
+        let found = UpdateAnnouncement.unannounced(on: drive, releases: releases).filter(mayJudge)
+        guard !found.isEmpty else { return }
+        let ids = found.map(\.id)
+        announcementsInFlight[driveID, default: []].formUnion(ids)
+        let summaries = found.map { item in
+            let name = entry(id: item.assignment.entryID)?.name ?? item.assignment.entryID
+            return "\(name) \(item.release.displayRelease)"
         }
-        // One notice per drive per set of updates: replugging the same stick
-        // five times must not produce five identical banners.
-        guard lastAnnouncedUpdates[driveID] != summaries else { return }
-        lastAnnouncedUpdates[driveID] = summaries
-        guard settings.notificationsEnabled else { return }
         let service = notifications
         let name = drive.displayName
-        Task { await service.postDriveUpdates(driveID: driveID, driveName: name, summaries: summaries) }
+        let connected = isConnected(drive)
+        Task {
+            let delivered = await service.postDriveUpdates(driveID: driveID, driveName: name,
+                                                           summaries: summaries, connected: connected)
+            if delivered { recordAnnounced(ids, on: driveID) }
+            announcementsInFlight[driveID]?.subtract(ids)
+        }
+    }
+
+    private func recordAnnounced(_ ids: [String], on driveID: UUID) {
+        guard var drive = drive(id: driveID) else { return }
+        let known = drive.announcedReleases ?? []
+        drive.announcedReleases = known + ids.filter { !known.contains($0) }
+        updateDrive(drive)
+    }
+
+    /// Updates known for a drive that is not plugged in, from what the last
+    /// scan recorded. Empty for a connected drive, and for one whose record is
+    /// in doubt.
+    func knownUpdatesWhileAway(on drive: ManagedDrive) -> [Assignment] {
+        guard !isConnected(drive), driveIssues[drive.id] == nil, drive.flashFailure == nil else { return [] }
+        return drive.assignments.filter {
+            $0.installed != nil && entry(id: $0.entryID) != nil && staleness(of: $0) == .stale
+        }
+    }
+
+    /// The drive's status in words, naming the updates an unplugged drive is
+    /// known to be waiting for.
+    func statusSummary(of drive: ManagedDrive) -> String {
+        let status = status(of: drive)
+        let away = knownUpdatesWhileAway(on: drive).count
+        guard status == .disconnected, away > 0 else { return status.summary }
+        return "\(status.summary) · \(PendingWork(updates: away).summary)"
+    }
+
+    /// The line under an unplugged drive's status, or nil when there is nothing
+    /// to say about it.
+    func awayNote(for drive: ManagedDrive) -> String? {
+        guard !knownUpdatesWhileAway(on: drive).isEmpty else { return nil }
+        let seen = drive.lastSeenAt
+            .map { " (last seen \($0.formatted(date: .abbreviated, time: .shortened)))" } ?? ""
+        return "As of the last scan\(seen). Plug the drive in to update."
     }
 
     // MARK: History from scans (Phase 3 left this open)
