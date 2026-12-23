@@ -438,15 +438,53 @@ extension AppStore {
         Task { await downloads.discardResumable(key: download.id) }
     }
 
+    /// The record says neither which release was confirmed beyond its cache key,
+    /// nor whether the old ISO was to be kept (PRD F84). So a resume goes ahead
+    /// only for that same file, and never deletes what is on the drive.
     private func resumeRequest(for download: InterruptedDownload) -> UpdateRequest? {
-        guard let driveID = download.driveID, let assignmentID = download.assignmentID,
-              let drive = drive(id: driveID),
-              let assignment = drive.assignments.first(where: { $0.id == assignmentID }),
+        guard let (drive, assignment) = resumeTarget(of: download),
+              resumeNeedsConfirmation(download) == nil,
               let release = release(for: assignment) else { return nil }
-        return UpdateRequest(driveID: driveID, driveName: drive.displayName,
-                             assignmentID: assignmentID, entryID: assignment.entryID,
+        return UpdateRequest(driveID: drive.id, driveName: drive.displayName,
+                             assignmentID: assignment.id, entryID: assignment.entryID,
                              channelID: assignment.channelID,
-                             title: title(for: assignment), release: release)
+                             title: title(for: assignment), release: release,
+                             keepReplacedAsPinned: true)
+    }
+
+    private func resumeTarget(of download: InterruptedDownload) -> (ManagedDrive, Assignment)? {
+        guard let driveID = download.driveID, let drive = drive(id: driveID),
+              let assignment = drive.assignments.first(where: { $0.id == download.assignmentID })
+        else { return nil }
+        return (drive, assignment)
+    }
+
+    /// Why this download has to be confirmed again on its drive's page, or nil.
+    func resumeNeedsConfirmation(_ download: InterruptedDownload) -> String? {
+        guard let (drive, assignment) = resumeTarget(of: download) else { return nil }
+        if drive.isFlashed { return "Flashing erases the device, so it has to be confirmed again." }
+        if assignment.isPinned { return "This ISO is now set to “Keep as is”, so it is not updated." }
+        guard let release = release(for: assignment),
+              UpdateEngine.cacheKey(for: release) == download.id else {
+            return "The release has changed since this download was confirmed. Confirm the update again on the drive's page."
+        }
+        if let installed = assignment.installed?.fileName,
+           installed.caseInsensitiveCompare(DownloadArtifact.placedFileName(for: release) ?? "") == .orderedSame {
+            return "This replaces “\(installed)” with a file of the same name. Confirm the update again on the drive's page; it carries on from what is already downloaded."
+        }
+        return nil
+    }
+
+    /// The ISO a resume would leave on the drive as a pinned copy, although the
+    /// confirmation may have said to replace it.
+    func isoKeptByResuming(_ download: InterruptedDownload) -> String? {
+        guard let (drive, assignment) = resumeTarget(of: download), !drive.keepOldVersions,
+              canResumeInterruptedDownload(download) else { return nil }
+        return assignment.installed?.fileName
+    }
+
+    func driveToConfirm(_ download: InterruptedDownload) -> ManagedDrive? {
+        resumeNeedsConfirmation(download) == nil ? nil : resumeTarget(of: download)?.0
     }
 
     // MARK: Engine callbacks

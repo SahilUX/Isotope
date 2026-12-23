@@ -9,7 +9,8 @@ enum UpdateError: LocalizedError, Equatable {
     case bookmarkUnresolvable(String)
     case noDownloadURL(entryName: String)
     case windowsManual(entryName: String)
-    case insufficientSpace(shortfallBytes: Int64, driveName: String)
+    /// `keptOldVersion`: the ISO on the drive was not to be deleted for this one.
+    case insufficientSpace(shortfallBytes: Int64, driveName: String, keptOldVersion: Bool)
     case checksumMismatch(fileName: String)
     case downloadFailed(String)
     case extractionFailed(String)
@@ -29,8 +30,11 @@ enum UpdateError: LocalizedError, Equatable {
             return "The latest release of \(entryName) does not publish a direct ISO link, so Isotope cannot download it automatically."
         case .windowsManual(let entryName):
             return "\(entryName) has to be downloaded from Microsoft by hand: its links are session-generated and expire. Use “Get Windows ISO…” to start."
-        case .insufficientSpace(let shortfall, let driveName):
+        case .insufficientSpace(let shortfall, let driveName, let keptOldVersion):
             let needed = ByteCountFormatter.string(fromByteCount: shortfall, countStyle: .file)
+            if keptOldVersion {
+                return "“\(driveName)” does not have room for this ISO while the version on it is kept. It is \(needed) short, and nothing was deleted. Free up space and try again."
+            }
             return "“\(driveName)” does not have room for this ISO. It is \(needed) short, even after removing the version being replaced. Free up space and try again."
         case .checksumMismatch(let fileName):
             return "Checksum mismatch on “\(fileName)”. The download was corrupted or the source's checksum file is stale. The file was discarded; try again."
@@ -385,10 +389,14 @@ actor UpdateEngine {
 
     /// The cache key an update will use, known before it starts running.
     private static func cacheKey(for request: UpdateRequest) -> String? {
-        guard let sourceURL = request.release.isoURL else { return nil }
-        let published = request.release.fileName.isEmpty
-            ? sourceURL.lastPathComponent : request.release.fileName
-        return DownloadArtifact.cacheKey(sha256: request.release.sha256,
+        cacheKey(for: request.release)
+    }
+
+    static func cacheKey(for release: Release) -> String? {
+        guard let sourceURL = release.isoURL else { return nil }
+        let published = release.fileName.isEmpty
+            ? sourceURL.lastPathComponent : release.fileName
+        return DownloadArtifact.cacheKey(sha256: release.sha256,
                                          sourceURL: sourceURL, fileName: published)
     }
 
@@ -493,7 +501,8 @@ actor UpdateEngine {
                              reclaimableBytes: reclaimable)
         guard plan.fits else {
             throw UpdateError.insufficientSpace(shortfallBytes: plan.shortfallBytes,
-                                                driveName: snapshot.driveName)
+                                                driveName: snapshot.driveName,
+                                                keptOldVersion: keepsOldFile && installedName != nil)
         }
 
         // PRD F18: when it only fits once the old file is gone, the old file
@@ -552,7 +561,8 @@ actor UpdateEngine {
                 // pre-flight's estimate was evidently optimistic, so quote the
                 // shortfall the copy discovered rather than the one it predicted.
                 throw UpdateError.insufficientSpace(shortfallBytes: max(0, local.sizeBytes - bytesWritten),
-                                                    driveName: snapshot.driveName)
+                                                    driveName: snapshot.driveName,
+                                                    keptOldVersion: keepsOldFile && installedName != nil)
             case .io(let message): throw UpdateError.copyFailed(message)
             }
         }

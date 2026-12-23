@@ -411,3 +411,11 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 ## 36. Naming the download server (2026-12-23)
 
 - **F82** **The server is named while downloading.** Activity's detail and the ISO's sheet show the host that is sending the file, after any redirect. Nothing is shown while probing, verifying, copying or paused, or if the host is unknown.
+
+
+## 37. Resuming never deletes an ISO (2026-12-23)
+
+- **F84** **A resumed download keeps the ISO it would have replaced.** An interrupted download did not record whether the user had chosen "Keep current version" (F35), so Resume deleted the old ISO, and it took the newest release instead of the confirmed one. Until both are recorded:
+  - Resume leaves the old ISO on the drive as a pinned copy, and its sheet says so. If both don't fit, the update stops and nothing is deleted.
+  - Resume is refused, with the reason and **Show Drive**, when the release has changed, when the new ISO has the same file name as the installed one, when the assignment is now "Keep as is", and for a flashed drive. Confirming again on the drive's page carries on from the partial file if the release is the same.
+  - "Resume downloads automatically" (F19) follows the same rules; what it can't resume stays offered in Activity.
