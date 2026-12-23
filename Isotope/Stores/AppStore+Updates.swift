@@ -112,6 +112,17 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
 
     var isActive: Bool { !phase.isTerminal }
 
+    /// The symbol at the start of its Activity row.
+    var rowSymbol: String {
+        switch phase {
+        case .completed: return "checkmark.circle"
+        case .failed: return "xmark.octagon"
+        case .cancelled: return "minus.circle"
+        case .queued, .findingMirror, .downloading, .verifying, .extracting, .waitingForDrive, .copying,
+             .flashing, .verifyingDevice, .finishing: return "arrow.down.circle"
+        }
+    }
+
     /// Only a download can be paused; a copy is short and local.
     var canPause: Bool { (phase == .downloading || phase == .findingMirror) && cacheKey != nil }
 
