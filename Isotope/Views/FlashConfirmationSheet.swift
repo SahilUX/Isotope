@@ -7,13 +7,16 @@ import SwiftUI
 struct FlashConfirmationSheet: View {
     @Environment(\.dismiss) private var dismiss
     let plan: FlashPlan
-    let onConfirm: (Bool) -> Void
+    /// Starts the flash. Returns why it was not started (nil when it was), and
+    /// the sheet then stays open and says so.
+    let onConfirm: (Bool) -> String?
 
     /// Starts at the Settings default (`AppSettings.flashVerification`); the
     /// toggle here changes this one flash, not the setting.
     @State private var verify: Bool
+    @State private var refusal: String?
 
-    init(plan: FlashPlan, verifyByDefault: Bool, onConfirm: @escaping (Bool) -> Void) {
+    init(plan: FlashPlan, verifyByDefault: Bool, onConfirm: @escaping (Bool) -> String?) {
         self.plan = plan
         self.onConfirm = onConfirm
         _verify = State(initialValue: verifyByDefault)
@@ -64,6 +67,10 @@ struct FlashConfirmationSheet: View {
                 Callout(kind: .failure, title: hold.reason)
             }
 
+            if let refusal {
+                Callout(kind: .failure, title: Self.refusalText(refusal))
+            }
+
             VStack(alignment: .leading, spacing: Space.s) {
                 Toggle("Verify the device after writing", isOn: $verify)
                     .toggleStyle(.brandCheckbox)
@@ -78,12 +85,25 @@ struct FlashConfirmationSheet: View {
                 .keyboardShortcut(.cancelAction)
             Spacer()
             Button("Erase and Flash") {
-                onConfirm(verify)
-                dismiss()
+                refusal = onConfirm(verify)
+                if refusal == nil { dismiss() }
             }
             .keyboardShortcut(.defaultAction)
             .buttonStyle(.destructive)
             .disabled(!plan.canFlash)
         }
+    }
+
+    /// "Not started: <reason>." with the reason's own full stop dropped, and "try
+    /// again once that is done" only when waiting is what helps.
+    static func refusalText(_ reason: String) -> String {
+        var trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasSuffix(".") { trimmed.removeLast() }
+        let waitable = [AppStore.ventoyReadHoldReason, AppStore.admissionPendingReason,
+                        LocalFileError.busy.errorDescription ?? ""].map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+            .contains(trimmed)
+        // Some reasons say it themselves.
+        let untouched = trimmed.contains("Nothing was written") ? "" : " Nothing was written."
+        return "Not started: \(trimmed).\(untouched)" + (waitable ? " Try again once that is done." : "")
     }
 }

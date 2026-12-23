@@ -36,9 +36,14 @@ struct LocalFileActionModifier: ViewModifier {
                     }
                 }
             }
-            .sheet(item: $flashPlan, onDismiss: showPendingError) { plan in
+            .sheet(item: $flashPlan) { plan in
                 FlashConfirmationSheet(plan: plan, verifyByDefault: store.settings.flashVerification) { verify in
-                    performAfterSheet { try store.startLocalFlash(plan, verify: verify) }
+                    do {
+                        try store.startLocalFlash(plan, verify: verify)
+                        return nil
+                    } catch {
+                        return error.localizedDescription
+                    }
                 }
             }
             .sheet(item: $copyFile, onDismiss: showPendingError) { file in

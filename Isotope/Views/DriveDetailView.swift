@@ -135,6 +135,7 @@ struct DriveDetailView: View {
             Button("Eject") { eject() }
                 .buttonStyle(.plainAction)
                 .disabled(info == nil || store.hasOperationsInFlight(drive))
+                .help(store.hasOperationsInFlight(drive) ? store.busyReason(for: drive) : "")
             Button("Rescan") {
                 monitor.rescan(driveID: drive.id)
             }
@@ -173,6 +174,11 @@ struct DriveDetailView: View {
         if store.volumeInfo(for: drive)?.isReadOnly == true {
             Callout(kind: .warning, title: "Mounted read-only",
                     message: "“\(drive.displayName)” is mounted read-only, so Isotope cannot write to it. Check the drive's write-protect switch, or remount it.")
+        }
+        // PRD F76: only once the version was checked, and never for an unknown one.
+        if let notice = store.ventoyVersion(for: drive)?
+            .notice(trackedEntryIDs: Set(drive.assignments.map(\.entryID))) {
+            Callout(kind: notice.kind == .warning ? .warning : .info, title: notice.title, message: notice.message)
         }
     }
 
@@ -261,6 +267,7 @@ private struct DriveHero: View {
             Text(detailLine(info: info))
                 .font(.meta)
                 .foregroundStyle(Brand.muted)
+            if info != nil { VentoyVersionRow(drive: drive) }
         }
     }
 
@@ -282,6 +289,48 @@ private struct DriveHero: View {
         let total = ByteCountFormatter.string(fromByteCount: capacity, countStyle: .file)
         guard let free else { return "\(total) capacity" }
         return "\(ByteCountFormatter.string(fromByteCount: free, countStyle: .file)) free of \(total)"
+    }
+}
+
+// MARK: - Ventoy version (PRD F76)
+
+/// "Ventoy 1.1.18" or "Ventoy version unknown" and the button that makes it so.
+/// Nothing reads the stick until the button is pressed.
+private struct VentoyVersionRow: View {
+    @Environment(AppStore.self) private var store
+    let drive: ManagedDrive
+
+    var body: some View {
+        let blocker = store.ventoyCheckBlocker(for: drive)
+        let reading = store.ventoyVersion(for: drive)
+        HStack(spacing: Space.s) {
+            if store.isCheckingVentoyVersion(drive) {
+                ProgressView().controlSize(.small)
+                Text("Checking Ventoy version…")
+                    .font(.meta)
+                    .foregroundStyle(Brand.muted)
+            } else if let reading {
+                Text(summary(reading))
+                    .font(.meta)
+                    .foregroundStyle(Brand.muted)
+                    .help(help(reading))
+            }
+            Button("Check Ventoy version") { store.checkVentoyVersion(driveID: drive.id) }
+                .buttonStyle(PlainActionStyle(size: 12))
+                .disabled(blocker != nil)
+                .help(blocker ?? "Reads the drive's small VTOYEFI partition, read-only. macOS asks for an administrator password.")
+        }
+    }
+
+    private func summary(_ reading: VentoyVersionReading) -> String {
+        reading.version.map { "Ventoy \($0)" } ?? "Ventoy version unknown"
+    }
+
+    private func help(_ reading: VentoyVersionReading) -> String {
+        switch reading {
+        case .known: return "Read from the drive's VTOYEFI partition"
+        case .unknown(let reason): return reason
+        }
     }
 }
 
@@ -418,7 +467,7 @@ struct AssignmentFacts {
             return "Nothing is installed for this assignment, so only the tracking is removed."
         }
         if let blocker = deleteBlocker {
-            return "“\(fileName)” stays on the drive: \(blocker.lowercased())."
+            return "“\(fileName)” stays on the drive: \(ISODeletionError.midSentence(blocker))."
         }
         let size = isoSizeText(store.isoSize(fileName: fileName, on: driveID))
         let freed = size.isEmpty ? "" : ", freeing\(size.dropFirst(2))"

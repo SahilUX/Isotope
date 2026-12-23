@@ -70,8 +70,9 @@ struct RegisterDriveSheet: View {
                         store.selection = .drive(drive.id)
                     }
                     dismiss()
+                    return nil
                 } catch {
-                    self.error = error.localizedDescription
+                    return error.localizedDescription
                 }
             }
         }

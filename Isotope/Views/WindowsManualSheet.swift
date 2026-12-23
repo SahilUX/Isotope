@@ -15,6 +15,7 @@ struct WindowsManualSheet: View {
     @State private var hash: String?
     @State private var isHashing = false
     @State private var hashError: String?
+    @State private var placeRefusal: String?
     /// PRD F49: where the opt-in "ask Microsoft directly" attempt has got to.
     @State private var flow = WindowsAutoDownloadFlow()
 
@@ -176,11 +177,18 @@ struct WindowsManualSheet: View {
                 StatusLabel(.warning, "Unverified").padding(.top, Space.xs)
                 HelpText("No SHA-256 came with the link, so this download is unverified: Isotope cannot check the file it receives before it is placed.")
             }
+            if let refusal = flow.startRefusal {
+                Callout(kind: .warning, title: "The download was not started",
+                        message: refusal + ". Then press the button again.")
+                    .padding(.top, Space.xs)
+            }
             HStack(spacing: Space.m) {
                 Button("Cancel") { flow.cancel() }
                     .buttonStyle(.plainAction)
                 Button(verified ? "Download and Place" : "Download Unverified and Place") {
-                    flow.confirm { store.startResolvedWindowsDownload($0, for: item) }
+                    flow.confirm {
+                        store.startResolvedWindowsDownload($0, for: item) ? nil : AppStore.ventoyReadHoldReason
+                    }
                 }
                 .buttonStyle(.primary)
             }
@@ -278,6 +286,7 @@ struct WindowsManualSheet: View {
             selected = candidate
             hash = nil
             hashError = nil
+            placeRefusal = nil
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: Space.m) {
                 SheetChoiceMark(isSelected: isSelected)
@@ -318,6 +327,7 @@ struct WindowsManualSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HelpText("Compare this with the checksum Microsoft publishes for the build you downloaded. Isotope cannot verify it for you.")
             }
+            if let placeRefusal { Callout(kind: .warning, title: placeRefusal) }
             if let hashError {
                 Callout(kind: .warning, title: hashError)
                     .padding(.top, Space.xs)
@@ -356,12 +366,14 @@ struct WindowsManualSheet: View {
                             modifiedAt: values?.contentModificationDate ?? Date())
         hash = nil
         hashError = nil
+        placeRefusal = nil
     }
 
     private func computeHash() {
         guard let selected else { return }
         isHashing = true
         hashError = nil
+        placeRefusal = nil
         let hashing = store.hashing
         let url = selected.url
         Task {
@@ -381,7 +393,10 @@ struct WindowsManualSheet: View {
 
     private func place() {
         guard let selected else { return }
-        store.placeManualISO(selected, for: item)
+        guard store.placeManualISO(selected, for: item) else {
+            placeRefusal = AppStore.ventoyReadHoldReason + "."
+            return
+        }
         dismiss()
     }
 

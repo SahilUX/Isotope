@@ -191,6 +191,8 @@ private struct InterruptedDownloadSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             if !store.canResumeInterruptedDownload(download) {
                 HelpText("This download can't be resumed right now.")
+            } else if let blocker = store.resumeBlocker(download) {
+                HelpText(blocker + ".")
             }
             Button(role: .destructive) { confirmingDiscard = true } label: {
                 Label("Discard Download…", systemImage: "trash")
@@ -203,12 +205,11 @@ private struct InterruptedDownloadSheet: View {
                 .keyboardShortcut(.cancelAction)
             Spacer()
             Button("Resume") {
-                store.resumeInterruptedDownload(download)
-                dismiss()
+                if store.resumeInterruptedDownload(download) { dismiss() }
             }
             .buttonStyle(.primary)
             .keyboardShortcut(.defaultAction)
-            .disabled(!store.canResumeInterruptedDownload(download))
+            .disabled(!store.canResumeInterruptedDownload(download) || store.resumeBlocker(download) != nil)
         }
         .sheet(isPresented: $confirmingDiscard) {
             ConfirmSheet(title: "Discard this download?",

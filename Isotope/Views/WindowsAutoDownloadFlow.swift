@@ -12,6 +12,9 @@ import Observation
 @Observable
 final class WindowsAutoDownloadFlow {
     private(set) var attempt: WindowsManualSheet.AutoAttempt = .notTried
+    /// Why the last confirmed download was not started (PRD F76). The attempt
+    /// keeps waiting for the user, who can press the button again.
+    private(set) var startRefusal: String?
 
     /// Asks once. Later calls do nothing, so reopening the view cannot ask twice.
     func run(_ resolve: @MainActor () async -> WindowsDownloadAttempt) async {
@@ -29,11 +32,11 @@ final class WindowsAutoDownloadFlow {
 
     /// The user pressed "Download and Place" (or "Download Unverified and
     /// Place"). Calls `start` once with the link the user saw, and only while
-    /// the sheet is asking.
-    func confirm(start: (WindowsResolvedDownload) -> Void) {
+    /// the sheet is asking. `start` returns why it did not start, or nil.
+    func confirm(start: (WindowsResolvedDownload) -> String?) {
         guard case .awaitingConfirmation(let resolved) = attempt else { return }
-        start(resolved)
-        attempt = .started(for: resolved)
+        startRefusal = start(resolved)
+        if startRefusal == nil { attempt = .started(for: resolved) }
     }
 
     /// The user said no. Nothing is downloaded or placed; the manual steps stand.

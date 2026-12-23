@@ -328,12 +328,12 @@ final class WindowsAutoDownloadTests: XCTestCase {
         XCTAssertEqual(flow.attempt, .awaitingConfirmation(link))
         XCTAssertTrue(started.isEmpty, "nothing may be enqueued before confirmation")
 
-        flow.confirm { started.append($0) }
+        flow.confirm { started.append($0); return nil }
         XCTAssertEqual(started, [link])
         XCTAssertEqual(flow.attempt, .started(fileName: link.fileName, verified: true))
 
         // A second press, or a second run, starts nothing more.
-        flow.confirm { started.append($0) }
+        flow.confirm { started.append($0); return nil }
         await flow.run { .resolved(link) }
         XCTAssertEqual(started.count, 1)
     }
@@ -347,7 +347,7 @@ final class WindowsAutoDownloadTests: XCTestCase {
         flow.cancel()
         XCTAssertEqual(flow.attempt, .cancelled(fileName: link.fileName))
         // Confirm is no longer offered, and calling it anyway does nothing.
-        flow.confirm { started.append($0) }
+        flow.confirm { started.append($0); return nil }
         XCTAssertTrue(started.isEmpty)
     }
 
@@ -356,12 +356,12 @@ final class WindowsAutoDownloadTests: XCTestCase {
         let refusedFlow = WindowsAutoDownloadFlow()
         await refusedFlow.run { .refused("Sentinel marked this request as rejected.") }
         XCTAssertEqual(refusedFlow.attempt, .refused("Sentinel marked this request as rejected."))
-        refusedFlow.confirm { started.append($0) }
+        refusedFlow.confirm { started.append($0); return nil }
 
         let declinedFlow = WindowsAutoDownloadFlow()
         await declinedFlow.run { .declined("unexpected host (downloads.example.net)") }
         XCTAssertEqual(declinedFlow.attempt, .failed("unexpected host (downloads.example.net)"))
-        declinedFlow.confirm { started.append($0) }
+        declinedFlow.confirm { started.append($0); return nil }
         XCTAssertTrue(started.isEmpty)
     }
 
