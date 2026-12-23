@@ -85,6 +85,26 @@ final class MirrorSelectionTests: XCTestCase {
         await manager.endUse(cacheKey: local.cacheKey)
     }
 
+    /// PRD F82: progress names the server that is sending the file.
+    func testProgressNamesTheServerSendingTheFile() async throws {
+        let request = request(alternates: ["fast.test"])
+        let prober = FakeProber { urls in
+            [self.answered(urls[0], seconds: 1.0), self.answered(urls[1], seconds: 0.1)]
+        }
+        let manager = makeManager(prober: prober)
+        let hosts = HostLog()
+
+        let local = try await manager.ensureLocalISO(request) { stage, progress in
+            hosts.record(progress.serverHost, stage: stage)
+        }
+        // Progress hops through the actor; the last report may still be queued.
+        for _ in 0..<100 where hosts.downloading.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+
+        XCTAssertEqual(hosts.downloading, ["fast.test"])
+        XCTAssertTrue(hosts.otherStages.isEmpty)
+        await manager.endUse(cacheKey: local.cacheKey)
+    }
+
     // MARK: - Not probing
 
     func testTheSettingTurnsProbingOff() async throws {
@@ -332,6 +352,20 @@ private final class StageLog: @unchecked Sendable {
     private var _stages: [DownloadStage] = []
     var stages: [DownloadStage] { lock.withLock { _stages } }
     func record(_ stage: DownloadStage) { lock.withLock { _stages.append(stage) } }
+}
+
+private final class HostLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _downloading: Set<String> = []
+    private var _other: Set<String> = []
+    var downloading: Set<String> { lock.withLock { _downloading } }
+    var otherStages: Set<String> { lock.withLock { _other } }
+    func record(_ host: String?, stage: DownloadStage) {
+        guard let host else { return }
+        lock.withLock {
+            if stage == .downloading { _downloading.insert(host) } else { _other.insert(host) }
+        }
+    }
 }
 
 /// Serves a small file from `origin.test` and `fast.test`, a 404 from

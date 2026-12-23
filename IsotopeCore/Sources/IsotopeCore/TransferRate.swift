@@ -59,13 +59,17 @@ public struct TransferProgress: Sendable, Equatable, Hashable {
     public var totalBytes: Int64?
     public var bytesPerSecond: Double?
     public var eta: TimeInterval?
+    /// PRD F82: the host sending a download's bytes. Nil for anything else.
+    public var serverHost: String?
 
     public init(completedBytes: Int64, totalBytes: Int64? = nil,
-                bytesPerSecond: Double? = nil, eta: TimeInterval? = nil) {
+                bytesPerSecond: Double? = nil, eta: TimeInterval? = nil,
+                serverHost: String? = nil) {
         self.completedBytes = completedBytes
         self.totalBytes = totalBytes
         self.bytesPerSecond = bytesPerSecond
         self.eta = eta
+        self.serverHost = serverHost
     }
 
     /// Nil total → indeterminate progress, which the UI shows as a spinner.

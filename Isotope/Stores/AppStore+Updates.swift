@@ -69,6 +69,12 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
     var totalBytes: Int64?
     var bytesPerSecond: Double?
     var eta: TimeInterval?
+    /// PRD F82: the host the download is coming from.
+    var serverHost: String?
+    /// Set only while bytes are arriving from it.
+    var downloadServer: String? {
+        phase == .downloading && !isPaused && !isCancelling ? serverHost : nil
+    }
     var startedAt = Date()
     var finishedAt: Date?
     /// Set once the download is identified, so pause/cancel can reach it.
@@ -490,6 +496,7 @@ extension AppStore {
             if let total = progress.totalBytes, total > 0 { operation.totalBytes = total }
             operation.bytesPerSecond = progress.bytesPerSecond
             operation.eta = progress.eta
+            operation.serverHost = progress.serverHost
         }
     }
 
@@ -500,6 +507,7 @@ extension AppStore {
             if let totalBytes { operation.totalBytes = totalBytes }
             operation.bytesPerSecond = nil
             operation.eta = nil
+            operation.serverHost = nil
         }
     }
 

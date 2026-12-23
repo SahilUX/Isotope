@@ -163,7 +163,7 @@ struct FlashedDriveDetailView: View {
                     .foregroundStyle(Brand.ink)
                     .padding(.top, -Space.xs)
                 if let operation = activeOperation(assignment) {
-                    OperationProgressView(operation: operation, barWidth: nil)
+                    OperationProgressView(operation: operation, barWidth: nil, showsServer: true)
                         .frame(maxWidth: 520)
                 } else if let hold {
                     StatusLabel(.warning, hold.isVentoyLayout ? "Ventoy drive" : "Contents changed")

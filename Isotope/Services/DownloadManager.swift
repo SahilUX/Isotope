@@ -535,7 +535,7 @@ actor DownloadManager: ISOProviding {
             let task: URLSessionDownloadTask = resumeData.map { session.downloadTask(withResumeData: $0) }
                 ?? session.downloadTask(with: url)
             sessionDelegate.register(task, handlers: DownloadSessionDelegate.Handlers(
-                progress: { [weak self] written, total in
+                progress: { [weak self, weak task] written, total in
                     let snapshot = progressBox.record(written: written, total: total > 0 ? total : expected)
                     // URLSession reports every few kilobytes — hundreds of times
                     // a second on a fast line. Forwarding each one queued work on
@@ -544,7 +544,9 @@ actor DownloadManager: ISOProviding {
                     // already throttles the copy for the same reason).
                     guard throttle.shouldEmit(force: snapshot.total.map { written >= $0 } ?? false)
                     else { return }
-                    Task { await self?.reportProgress(key: key, snapshot: snapshot) }
+                    // PRD F82: where a redirect led, not where it started.
+                    let host = task?.currentRequest?.url?.host
+                    Task { await self?.reportProgress(key: key, snapshot: snapshot, host: host) }
                 },
                 finish: { [weak self] result in
                     Task { await self?.finishTransfer(key: key, result: result,
@@ -559,7 +561,8 @@ actor DownloadManager: ISOProviding {
         }
     }
 
-    private func reportProgress(key: String, snapshot: (written: Int64, total: Int64?)) {
+    private func reportProgress(key: String, snapshot: (written: Int64, total: Int64?),
+                                host: String?) {
         lastKnownBytes[key] = snapshot.written
         var estimator = rateEstimators[key] ?? TransferRateEstimator()
         estimator.record(totalBytes: snapshot.written, at: Date())
@@ -568,7 +571,8 @@ actor DownloadManager: ISOProviding {
         emit(key, .downloading, TransferProgress(completedBytes: snapshot.written,
                                                  totalBytes: snapshot.total,
                                                  bytesPerSecond: estimator.bytesPerSecond,
-                                                 eta: estimator.eta(remainingBytes: remaining)))
+                                                 eta: estimator.eta(remainingBytes: remaining),
+                                                 serverHost: host))
     }
 
     private var rateEstimators: [String: TransferRateEstimator] = [:]

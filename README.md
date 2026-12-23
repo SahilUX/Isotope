@@ -68,6 +68,7 @@ One distribution server can be slow or far away from you. For entries whose publ
 - If the chosen mirror refuses the download or fails before sending any data, Isotope moves to the next server. The original server is always on that list.
 - The SHA-256 checksum still comes from the original server and is verified as usual, whichever server sent the file.
 - The history line names the mirror when one was used.
+- While a download runs, Activity and the ISO's sheet name the server sending it.
 - To turn it off, clear **Download from the fastest mirror** in Settings. Every download then comes from the original server, and no mirror is contacted.
 
 ## The awkward cases
@@ -240,7 +241,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 447 unit tests in `IsotopeCore`, 487 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 447 unit tests in `IsotopeCore`, 489 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

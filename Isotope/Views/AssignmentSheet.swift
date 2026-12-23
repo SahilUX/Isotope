@@ -49,7 +49,7 @@ struct AssignmentSheet: View {
                     .font(.brand(20, weight: .semibold))
                     .foregroundStyle(Brand.ink)
                 if let operation = facts.activeOperation {
-                    OperationProgressView(operation: operation, barWidth: nil)
+                    OperationProgressView(operation: operation, barWidth: nil, showsServer: true)
                     HStack(spacing: Space.s) {
                         OperationActions(operation: operation)
                     }
