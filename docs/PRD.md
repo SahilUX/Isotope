@@ -416,6 +416,7 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 ## 37. Resuming never deletes an ISO (2026-12-23)
 
 - **F84** **A resumed download keeps the ISO it would have replaced.** An interrupted download did not record whether the user had chosen "Keep current version" (F35), so Resume deleted the old ISO, and it took the newest release instead of the confirmed one. Until both are recorded:
-  - Resume leaves the old ISO on the drive as a pinned copy, and its sheet says so. If both don't fit, the update stops and nothing is deleted.
-  - Resume is refused, with the reason and **Show Drive**, when the release has changed, when the new ISO has the same file name as the installed one, when the assignment is now "Keep as is", and for a flashed drive. Confirming again on the drive's page carries on from the partial file if the release is the same.
-  - "Resume downloads automatically" (F19) follows the same rules; what it can't resume stays offered in Activity.
+  - Resume leaves the old ISO on the drive as a pinned copy (a plain extra file on a drive set to keep old versions), and its sheet says so. If both don't fit, the update stops and nothing is deleted.
+  - The engine refuses to overwrite any file on the drive for a resume, before the download, before the copy and before the rename.
+  - Resume is refused, with the reason and **Show Drive**, when the release has changed or has no checksum to compare, when an ISO tracked on the drive has the same file name, when the assignment is now "Keep as is", and for a flashed drive. Confirming again on the drive's page carries on from the partial file if the release is the same.
+  - "Resume downloads automatically" (F19) follows the same rules; what they refuse stays offered in Activity. Resume waits while the same ISO is already being updated.
