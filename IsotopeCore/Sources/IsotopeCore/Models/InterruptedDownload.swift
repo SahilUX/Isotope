@@ -23,6 +23,10 @@ public struct InterruptedDownload: Codable, Identifiable, Hashable, Sendable {
     public var entryID: String?
     public var channelID: String?
     public var assignmentID: UUID?
+    /// The installed ISO the update was confirmed for, and the one it may
+    /// delete. Nil in records written before they existed: nothing is deleted.
+    public var installedFileName: String?
+    public var replacesFileName: String?
     public var interruptedAt: Date
     /// True when the user paused it deliberately rather than losing it to a
     /// crash, a network drop or a quit — the resume offer words itself differently.
@@ -33,7 +37,8 @@ public struct InterruptedDownload: Codable, Identifiable, Hashable, Sendable {
                 driveID: UUID? = nil, driveName: String? = nil, entryID: String? = nil,
                 channelID: String? = nil, assignmentID: UUID? = nil,
                 interruptedAt: Date = Date(), wasPaused: Bool = false,
-                startedFromURL: URL? = nil) {
+                startedFromURL: URL? = nil, installedFileName: String? = nil,
+                replacesFileName: String? = nil) {
         self.id = id
         self.sourceURL = sourceURL
         self.startedFromURL = startedFromURL
@@ -46,6 +51,8 @@ public struct InterruptedDownload: Codable, Identifiable, Hashable, Sendable {
         self.entryID = entryID
         self.channelID = channelID
         self.assignmentID = assignmentID
+        self.installedFileName = installedFileName
+        self.replacesFileName = replacesFileName
         self.interruptedAt = interruptedAt
         self.wasPaused = wasPaused
     }

@@ -11,10 +11,13 @@ import IsotopeCore
 final class FakeDriveWriter: DriveWriting, @unchecked Sendable {
     private let lock = NSLock()
     private var _availableBytes: Int64
+    private var _volumeCapacity: Int64?
     private var _isReadOnly: Bool
     private var _refreshedBookmark: Data?
     private var _resolveError: Error?
     private(set) var accessBalance = 0
+    /// Runs whenever the free space is read, the last step before a copy.
+    var onVolumeInfo: (@Sendable () -> Void)?
 
     init(availableBytes: Int64 = 64 << 30, isReadOnly: Bool = false) {
         self._availableBytes = availableBytes
@@ -24,6 +27,19 @@ final class FakeDriveWriter: DriveWriting, @unchecked Sendable {
     var availableBytes: Int64 {
         get { lock.withLock { _availableBytes } }
         set { lock.withLock { _availableBytes = newValue } }
+    }
+
+    /// When set, the free space is this less the files at the volume's root,
+    /// so it changes as files come and go. `availableBytes` is then ignored.
+    var volumeCapacity: Int64? {
+        get { lock.withLock { _volumeCapacity } }
+        set { lock.withLock { _volumeCapacity = newValue } }
+    }
+
+    private func freeBytes(at url: URL) -> Int64 {
+        guard let capacity = volumeCapacity else { return availableBytes }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+        return names.reduce(capacity) { $0 - max(0, TestFiles.size(url.appendingPathComponent($1))) }
     }
 
     var isReadOnly: Bool {
@@ -49,9 +65,10 @@ final class FakeDriveWriter: DriveWriting, @unchecked Sendable {
     }
 
     func volumeInfo(at url: URL) throws -> VolumeInfo {
-        VolumeInfo(url: url, volumeUUID: "FAKE-UUID", name: url.lastPathComponent,
-                   capacityBytes: 64 << 30, availableBytes: availableBytes,
-                   isReadOnly: isReadOnly, isRemovable: true)
+        onVolumeInfo?()
+        return VolumeInfo(url: url, volumeUUID: "FAKE-UUID", name: url.lastPathComponent,
+                          capacityBytes: 64 << 30, availableBytes: freeBytes(at: url),
+                          isReadOnly: isReadOnly, isRemovable: true)
     }
 
     func beginAccess(_ url: URL) -> Bool {
@@ -123,7 +140,10 @@ final class FakeISOProvider: ISOProviding, @unchecked Sendable {
         }
         return discard ? 1_234 : 0
     }
-    func pause(cacheKey: String) async { lock.withLock { _pausedKeys.append(cacheKey) } }
+    func pause(cacheKey: String) async -> Bool {
+        lock.withLock { _pausedKeys.append(cacheKey) }
+        return true
+    }
     func resume(cacheKey: String) async {}
     func cancel(cacheKey: String) async { lock.withLock { _cancelledKeys.append(cacheKey) } }
 }
@@ -173,7 +193,7 @@ final class GatedISOProvider: ISOProviding, @unchecked Sendable {
 
     @discardableResult
     func endUse(cacheKey: String, discard: Bool) async -> Int64 { 0 }
-    func pause(cacheKey: String) async {}
+    func pause(cacheKey: String) async -> Bool { lock.withLock { waiters[cacheKey] != nil } }
     func resume(cacheKey: String) async {}
     func cancel(cacheKey: String) async {
         let waiter = lock.withLock {

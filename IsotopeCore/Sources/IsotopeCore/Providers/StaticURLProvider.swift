@@ -20,7 +20,7 @@ public struct StaticURLProvider: VersionProvider {
         let response = try await http.head(for: url)
         guard response.isSuccess else { throw ProviderError.httpStatus(response.statusCode, url) }
 
-        let size = contentLength(response)
+        let size = response.resourceSizeBytes
         let (date, raw) = changeSignature(response, size: size)
 
         var sha: String?
@@ -32,15 +32,6 @@ public struct StaticURLProvider: VersionProvider {
 
         return Release(version: .date(date, raw: raw), isoURL: url,
                        fileName: url.lastPathComponent, sha256: sha, sizeBytes: size)
-    }
-
-    private func contentLength(_ response: HTTPResponse) -> Int64? {
-        // A ranged fallback GET reports Content-Range, not the full Content-Length.
-        if let range = response.header("Content-Range"),
-           let total = range.split(separator: "/").last, let value = Int64(total) {
-            return value
-        }
-        return response.header("Content-Length").flatMap(Int64.init)
     }
 
     private func changeSignature(_ response: HTTPResponse, size: Int64?) -> (Date, String) {

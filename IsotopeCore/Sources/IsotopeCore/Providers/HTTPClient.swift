@@ -25,6 +25,14 @@ public struct HTTPResponse: Sendable {
 
     public var isSuccess: Bool { (200..<300).contains(statusCode) }
 
+    /// The size of the whole resource. The one-byte ranged GET that replaces a
+    /// refused HEAD reports it in Content-Range; its Content-Length is only the
+    /// part's. Nil when the total is not given (`bytes 0-0/*`).
+    public var resourceSizeBytes: Int64? {
+        if let range = header("Content-Range") { return MirrorRanking.contentRangeTotal(range) }
+        return header("Content-Length").flatMap(Int64.init)
+    }
+
     /// Decodes as UTF-8, falling back to ISO Latin-1 so a stray byte in a
     /// checksum file or HTML page never fails the whole check.
     public var text: String {
@@ -76,6 +84,11 @@ public struct URLSessionHTTPClient: HTTPClient {
 
     public func data(from url: URL, headers: [String: String]) async throws -> HTTPResponse {
         try await perform(url: url, method: "GET", headers: headers)
+    }
+
+    /// A HEAD with no ranged GET when it is refused.
+    public func headOnly(for url: URL, headers: [String: String] = [:]) async throws -> HTTPResponse {
+        try await perform(url: url, method: "HEAD", headers: headers)
     }
 
     public func head(for url: URL, headers: [String: String]) async throws -> HTTPResponse {

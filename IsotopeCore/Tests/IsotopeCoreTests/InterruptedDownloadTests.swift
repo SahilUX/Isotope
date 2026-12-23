@@ -18,7 +18,8 @@ final class InterruptedDownloadTests: XCTestCase {
         InterruptedDownload(id: "abc", sourceURL: URL(string: "https://origin.test/a.iso")!,
                             fileName: "a.iso", bytesDownloaded: 10,
                             interruptedAt: Date(timeIntervalSince1970: 1_700_000_000),
-                            wasPaused: true, startedFromURL: startedFrom)
+                            wasPaused: true, startedFromURL: startedFrom,
+                            installedFileName: "old.iso", replacesFileName: "old.iso")
     }
 
     func testStartedFromURLRoundTrips() throws {
@@ -26,6 +27,22 @@ final class InterruptedDownloadTests: XCTestCase {
         let url = directory.appendingPathComponent("resume.json")
         try JSONStore.save([original], to: url)
         XCTAssertEqual(try JSONStore.load([InterruptedDownload].self, from: url), [original])
+    }
+
+    /// What builds without the confirmed file names wrote.
+    func testManifestWithoutTheConfirmedNamesLoadsAndNamesNothingToDelete() throws {
+        let url = directory.appendingPathComponent("resume.json")
+        try JSONStore.save([record(startedFrom: nil)], to: url)
+        var objects = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url))
+                                    as? [[String: Any]])
+        XCTAssertNotNil(objects[0].removeValue(forKey: "installedFileName"))
+        XCTAssertNotNil(objects[0].removeValue(forKey: "replacesFileName"))
+        try JSONSerialization.data(withJSONObject: objects).write(to: url)
+
+        let loaded = try XCTUnwrap(JSONStore.load([InterruptedDownload].self, from: url))
+        XCTAssertEqual(loaded.map(\.id), ["abc"])
+        XCTAssertNil(loaded[0].installedFileName)
+        XCTAssertNil(loaded[0].replacesFileName)
     }
 
     func testManifestWrittenBeforeTheFieldExistedStillLoads() throws {

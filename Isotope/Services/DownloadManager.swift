@@ -6,6 +6,8 @@ import IsotopeCore
 /// What an update operation needs: "give me this ISO on local disk".
 /// A protocol so `UpdateEngine` can be tested without a network (DESIGN §7).
 protocol ISOProviding: Sendable {
+    /// The returned file is held against eviction until `endUse`; a call that
+    /// throws leaves no hold behind.
     func ensureLocalISO(_ request: ISORequest,
                         progress: @escaping @Sendable (DownloadStage, TransferProgress) -> Void)
         async throws -> LocalISO
@@ -15,7 +17,10 @@ protocol ISOProviding: Sendable {
     /// that freed.
     @discardableResult
     func endUse(cacheKey: String, discard: Bool) async -> Int64
-    func pause(cacheKey: String) async
+    /// False when there was no transfer to pause: still queued for a slot, or
+    /// already finished.
+    @discardableResult
+    func pause(cacheKey: String) async -> Bool
     func resume(cacheKey: String) async
     func cancel(cacheKey: String) async
 }
@@ -58,6 +63,10 @@ struct DownloadContext: Sendable, Hashable {
     var entryID: String
     var channelID: String
     var assignmentID: UUID
+    /// What the user confirmed about the installed ISO (see `UpdateRequest`), so
+    /// an update resumed after a relaunch does not go beyond it.
+    var installedFileName: String? = nil
+    var replacesFileName: String? = nil
 }
 
 /// A ready-to-copy ISO in the local cache. The caller holds a cache retain
@@ -134,13 +143,19 @@ actor DownloadManager: ISOProviding {
 
     /// PRD F19: max 2 concurrent downloads, configurable.
     private var maxConcurrent: Int
-    private var runningCount = 0
+    private(set) var runningCount = 0
     /// Resumed with `true` when handed a slot, `false` when cancelled first.
     private var slotWaiters: [(key: String, continuation: CheckedContinuation<Bool, Never>)] = []
+    var queuedCount: Int { slotWaiters.count }
+    /// Set for good by `suspendForQuit`. Parking a transfer frees its slot, and
+    /// a queued download must not take it while the app is quitting.
+    private var isQuitting = false
     /// Set while a download's checksum is being computed, so cancel can stop it.
     private var verifyFlags: [String: CancellationFlag] = [:]
 
     private var inFlight: [String: Task<LocalISO, Error>] = [:]
+    /// How many `ensureLocalISO` calls share each run; every one is owed a hold.
+    private(set) var callers: [String: Int] = [:]
     private var observers: [String: [UUID: @Sendable (DownloadStage, TransferProgress) -> Void]] = [:]
     private var activeTasks: [String: URLSessionDownloadTask] = [:]
     /// What each in-flight transfer is for, so a quit can record it as
@@ -186,7 +201,7 @@ actor DownloadManager: ISOProviding {
     func setMaxConcurrent(_ value: Int) {
         maxConcurrent = max(1, value)
         // A raised limit should let queued work start immediately.
-        while runningCount < maxConcurrent, !slotWaiters.isEmpty {
+        while !isQuitting, runningCount < maxConcurrent, !slotWaiters.isEmpty {
             slotWaiters.removeFirst().continuation.resume(returning: true)
             runningCount += 1
         }
@@ -222,6 +237,12 @@ actor DownloadManager: ISOProviding {
     /// Returns the keys it parked, which is what the tests assert on.
     @discardableResult
     func suspendForQuit() async -> [String] {
+        isQuitting = true
+        // Still timing mirrors: nothing to save, only a transfer to prevent.
+        for (key, probe) in probeTasks {
+            pausedKeys.insert(key)
+            probe.cancel()
+        }
         let keys = activeTasks.keys.sorted()
         guard !keys.isEmpty else { return [] }
         var collected: [(key: String, data: Data?)] = []
@@ -253,10 +274,9 @@ actor DownloadManager: ISOProviding {
         let key = request.cacheKey
 
         // Fast path: already cached and verified (PRD F20).
-        if let ready = await cachedISO(for: request) {
+        if inFlight[key] == nil, let ready = await cachedISO(for: request) {
             progress(.cached, TransferProgress(completedBytes: ready.sizeBytes,
                                                totalBytes: ready.sizeBytes))
-            await cache.retain(key: ready.cacheKey)
             return ready
         }
 
@@ -276,13 +296,9 @@ actor DownloadManager: ISOProviding {
             }
             inFlight[key] = task
         }
-        do {
-            let result = try await task.value
-            await cache.retain(key: result.cacheKey)
-            return result
-        } catch {
-            throw error
-        }
+        // `run` takes this caller's hold before it returns.
+        callers[key, default: 0] += 1
+        return try await task.value
     }
 
     /// PRD F47: releasing the hold is the moment the file becomes deletable, so
@@ -298,21 +314,25 @@ actor DownloadManager: ISOProviding {
 
     // MARK: - Pause / resume / cancel
 
-    func pause(cacheKey: String) {
+    @discardableResult
+    func pause(cacheKey: String) -> Bool {
         // Still timing mirrors: nothing has been downloaded, so there is no
         // resume data to keep — stop probing and park before the transfer.
         if let probe = probeTasks[cacheKey] {
             pausedKeys.insert(cacheKey)
             probe.cancel()
-            return
+            return true
         }
-        guard let task = activeTasks[cacheKey] else { return }
+        // Without a transfer the answer is whether it is already parked, which
+        // is so when another drive's operation paused the download they share.
+        guard let task = activeTasks[cacheKey] else { return pausedKeys.contains(cacheKey) }
         pausedKeys.insert(cacheKey)
         pauseRequested.insert(cacheKey)
         task.cancel(byProducingResumeData: { [weak self] data in
             guard let self else { return }
             Task { await self.storeResumeData(data, key: cacheKey) }
         })
+        return true
     }
 
     func resume(cacheKey: String) {
@@ -338,15 +358,13 @@ actor DownloadManager: ISOProviding {
 
     // MARK: - Pipeline
 
+    /// A cache hit, already held for the caller.
     private func cachedISO(for request: ISORequest) async -> LocalISO? {
-        guard let artifact = await cache.hit(sourceURL: request.sourceURL, sha256: request.sha256)
-        else { return nil }
         // An archive's cache entry is the zip; the usable ISO is its child.
-        if DownloadArtifact.isZipArchive(artifact.fileName) || DownloadArtifact.isZipArchive(request.fileName) {
-            guard let child = await cache.extracted(fromKey: artifact.key) else { return nil }
-            return LocalISO(url: await cache.fileURL(child), fileName: request.isoFileName,
-                            sizeBytes: child.sizeBytes, cacheKey: child.key)
-        }
+        guard let artifact = await cache.holdHit(
+            sourceURL: request.sourceURL, sha256: request.sha256,
+            isArchive: DownloadArtifact.isZipArchive(request.fileName))
+        else { return nil }
         return LocalISO(url: await cache.fileURL(artifact), fileName: request.isoFileName,
                         sizeBytes: artifact.sizeBytes, cacheKey: artifact.key)
     }
@@ -355,6 +373,7 @@ actor DownloadManager: ISOProviding {
         let key = request.cacheKey
         defer {
             inFlight[key] = nil
+            callers[key] = nil
             observers[key] = nil
             activeTasks[key] = nil
             sourcesInUse[key] = nil
@@ -378,20 +397,38 @@ actor DownloadManager: ISOProviding {
         // Cached under the catalog's URL whichever server sent it, so a later
         // cache lookup — which only knows that URL — still finds it.
         let artifact = try await cache.adopt(fileAt: downloaded, key: key, fileName: request.fileName,
-                                             sha256: request.sha256, sourceURL: request.sourceURL)
-        let mirrorHost = source.flatMap { $0 == request.sourceURL ? nil : $0.host }
-        guard DownloadArtifact.isZipArchive(request.fileName) else {
-            return LocalISO(url: await cache.fileURL(artifact), fileName: request.isoFileName,
-                            sizeBytes: artifact.sizeBytes, cacheKey: artifact.key,
-                            mirrorHost: mirrorHost)
+                                             sha256: request.sha256, sourceURL: request.sourceURL,
+                                             holds: 1)
+        var local: LocalISO
+        if DownloadArtifact.isZipArchive(request.fileName) {
+            // The archive's hold only has to last until the ISO is out of it.
+            do {
+                local = try await unpack(artifact, request: request)
+            } catch {
+                await cache.release(key: artifact.key)
+                throw error
+            }
+            await cache.release(key: artifact.key)
+        } else {
+            local = LocalISO(url: await cache.fileURL(artifact), fileName: request.isoFileName,
+                             sizeBytes: artifact.sizeBytes, cacheKey: artifact.key)
         }
-        var unpacked = try await unpack(artifact, request: request)
-        unpacked.mirrorHost = mirrorHost
-        return unpacked
+        local.mirrorHost = source.flatMap { $0 == request.sourceURL ? nil : $0.host }
+
+        // One hold exists; each caller is owed one. Callers can join during the
+        // `await`, so this repeats until none did. Nothing may suspend between
+        // the last check and the return, which closes the run to new callers.
+        var held = 1
+        while let owed = callers[key], owed > held {
+            await cache.retain(key: local.cacheKey, count: owed - held)
+            held = owed
+        }
+        return local
     }
 
     /// Memtest86+ is only published as a zip; unpack once and cache the ISO so a
-    /// second drive copies it straight out of the cache.
+    /// second drive copies it straight out of the cache. The ISO comes back with
+    /// one hold on it.
     private func unpack(_ archive: CachedArtifact, request: ISORequest) async throws -> LocalISO {
         emit(request.cacheKey, .extracting, TransferProgress(completedBytes: 0))
         let archiveURL = await cache.fileURL(archive)
@@ -405,7 +442,7 @@ actor DownloadManager: ISOProviding {
         let child = try await cache.adopt(fileAt: extracted, key: childKey,
                                           fileName: request.isoFileName,
                                           sha256: nil, sourceURL: nil,
-                                          derivedFromKey: archive.key)
+                                          derivedFromKey: archive.key, holds: 1)
         return LocalISO(url: await cache.fileURL(child), fileName: request.isoFileName,
                         sizeBytes: child.sizeBytes, cacheKey: child.key)
     }
@@ -527,6 +564,9 @@ actor DownloadManager: ISOProviding {
     private func transfer(_ request: ISORequest, resumeData: Data?, from url: URL,
                           canFailOver: Bool) async throws -> URL {
         let key = request.cacheKey
+        // The slot was granted before the quit began. `download` gives it back
+        // and then waits for one that never comes.
+        if isQuitting { throw DownloadPause(resumeData: resumeData) }
         let expected = request.expectedSizeBytes
         let progressBox = ProgressBox()
         let throttle = ProgressThrottle()
@@ -585,6 +625,9 @@ actor DownloadManager: ISOProviding {
         rateEstimators[key] = nil
         switch result {
         case .success(let url):
+            // Finished before a pause could stop it, so there is no pause.
+            pauseRequested.remove(key)
+            pausedKeys.remove(key)
             continuation.resume(returning: url)
         case .failure(let error):
             let nsError = error as NSError
@@ -680,7 +723,7 @@ actor DownloadManager: ISOProviding {
     // MARK: - Slots
 
     private func acquireSlot(key: String) async throws {
-        if runningCount < maxConcurrent {
+        if !isQuitting, runningCount < maxConcurrent {
             runningCount += 1
             return
         }
@@ -691,7 +734,8 @@ actor DownloadManager: ISOProviding {
     }
 
     private func releaseSlot() {
-        if slotWaiters.isEmpty {
+        // Over the limit after it was lowered: this slot goes, it is not passed on.
+        if isQuitting || slotWaiters.isEmpty || runningCount > maxConcurrent {
             runningCount = max(0, runningCount - 1)
         } else {
             // Hand the slot straight over rather than decrementing and racing.
@@ -734,7 +778,8 @@ actor DownloadManager: ISOProviding {
             bytesDownloaded: bytes, driveID: context?.driveID, driveName: context?.driveName,
             entryID: context?.entryID, channelID: context?.channelID,
             assignmentID: context?.assignmentID, interruptedAt: Date(), wasPaused: paused,
-            startedFromURL: sourcesInUse[request.cacheKey])
+            startedFromURL: sourcesInUse[request.cacheKey],
+            installedFileName: context?.installedFileName, replacesFileName: context?.replacesFileName)
     }
 
     private func persistInterrupted() {

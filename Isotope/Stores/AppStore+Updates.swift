@@ -14,6 +14,8 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
         case downloading
         case verifying
         case extracting
+        /// PRD F83: the ISO is ready and another one is being written to the drive.
+        case waitingForDrive
         case copying
         /// PRD §8: writing the image to a raw device.
         case flashing
@@ -31,6 +33,23 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
             }
         }
 
+        /// The steps `DownloadStage` reports. Reports reach the main actor on
+        /// their own tasks, so one can arrive after the operation has moved on.
+        var isFetching: Bool {
+            switch self {
+            case .queued, .findingMirror, .downloading, .verifying, .extracting: return true
+            default: return false
+            }
+        }
+
+        /// The steps a pause can apply to; checking and unpacking always run on.
+        var isPausable: Bool {
+            switch self {
+            case .queued, .findingMirror, .downloading: return true
+            default: return false
+            }
+        }
+
         var label: String {
             switch self {
             case .queued: return "Queued"
@@ -38,6 +57,7 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
             case .downloading: return "Downloading"
             case .verifying: return "Verifying"
             case .extracting: return "Unpacking"
+            case .waitingForDrive: return "Waiting for the drive"
             case .copying: return "Copying to drive"
             case .flashing: return "Writing to device"
             case .verifyingDevice: return "Verifying device"
@@ -85,12 +105,23 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
 
     var fractionCompleted: Double? {
         if phase == .completed { return 1 }
-        // Probing moves no bytes of the ISO; an empty bar would say it stalled.
-        guard phase != .findingMirror, let totalBytes, totalBytes > 0 else { return nil }
+        // Neither moves any bytes; an empty bar would say it stalled.
+        guard phase != .findingMirror, phase != .waitingForDrive, let totalBytes, totalBytes > 0 else { return nil }
         return min(1, max(0, Double(completedBytes) / Double(totalBytes)))
     }
 
     var isActive: Bool { !phase.isTerminal }
+
+    /// The symbol at the start of its Activity row.
+    var rowSymbol: String {
+        switch phase {
+        case .completed: return "checkmark.circle"
+        case .failed: return "xmark.octagon"
+        case .cancelled: return "minus.circle"
+        case .queued, .findingMirror, .downloading, .verifying, .extracting, .waitingForDrive, .copying,
+             .flashing, .verifyingDevice, .finishing: return "arrow.down.circle"
+        }
+    }
 
     /// Only a download can be paused; a copy is short and local.
     var canPause: Bool { (phase == .downloading || phase == .findingMirror) && cacheKey != nil }
@@ -153,7 +184,7 @@ struct UpdatePlanItem: Identifiable, Sendable {
     /// placing itself.
     var canKeepReplacedAsPinned: Bool {
         guard !needsManualDownload, !driveKeepsOldVersions else { return false }
-        guard let installedFileName, installedFileName != fileName else { return false }
+        guard let installedFileName, !DriveUpdateSnapshot.sameFile(installedFileName, fileName) else { return false }
         return true
     }
 }
@@ -247,6 +278,8 @@ extension AppStore {
             UpdateRequest(driveID: item.driveID, driveName: item.driveName,
                           assignmentID: item.id, entryID: item.entryID,
                           channelID: item.channelID, title: item.title, release: item.release,
+                          installedFileName: item.installedFileName,
+                          replacesFileName: item.replacesFileName,
                           keepReplacedAsPinned: item.keepReplacedAsPinned)
         }
         // PRD F76: the check and the admission are one synchronous step, so a
@@ -266,7 +299,9 @@ extension AppStore {
         let request = UpdateRequest(driveID: item.driveID, driveName: item.driveName,
                                     assignmentID: item.id, entryID: item.entryID,
                                     channelID: item.channelID, title: item.title,
-                                    release: item.release)
+                                    release: item.release,
+                                    installedFileName: item.installedFileName,
+                                    replacesFileName: item.replacesFileName)
         guard admitUpdate(request) else { return false }
         let engine = updateEngine
         launchAdmitted([request.id], work: engine.map { engine in
@@ -367,6 +402,8 @@ extension AppStore {
                                     assignmentID: item.id, entryID: item.entryID,
                                     channelID: item.channelID, title: item.title,
                                     release: release,
+                                    installedFileName: item.installedFileName,
+                                    replacesFileName: item.replacesFileName,
                                     keepReplacedAsPinned: item.keepReplacedAsPinned)
         guard admitUpdate(request) else { return false }
         let engine = updateEngine
@@ -413,7 +450,8 @@ extension AppStore {
     /// False when nothing was started; the offer then stands.
     @discardableResult
     func resumeInterruptedDownload(_ download: InterruptedDownload) -> Bool {
-        guard let request = resumeRequest(for: download), let engine = updateEngine else { return false }
+        guard let request = resumeRequest(for: download), let engine = updateEngine,
+              resumeBlocker(download) == nil else { return false }
         // PRD F76: the offer stays when a read has the disk, so the user can resume afterwards.
         guard admitUpdate(request, recordRefusal: false) else { return false }
         interruptedDownloads.removeAll { $0.id == download.id }
@@ -427,15 +465,72 @@ extension AppStore {
         Task { await downloads.discardResumable(key: download.id) }
     }
 
+    /// The record tells which release was confirmed only by the file's checksum,
+    /// so a resume goes ahead only for that same file (PRD F84). If it names the
+    /// installed ISO of the confirmation, that is what may be replaced. It does
+    /// not when the old ISO was to be kept, or an earlier version wrote it, and
+    /// then the resume deletes nothing on the drive.
     private func resumeRequest(for download: InterruptedDownload) -> UpdateRequest? {
-        guard let driveID = download.driveID, let assignmentID = download.assignmentID,
-              let drive = drive(id: driveID),
-              let assignment = drive.assignments.first(where: { $0.id == assignmentID }),
+        guard let (drive, assignment) = resumeTarget(of: download),
+              resumeNeedsConfirmation(download) == nil,
               let release = release(for: assignment) else { return nil }
-        return UpdateRequest(driveID: driveID, driveName: drive.displayName,
-                             assignmentID: assignmentID, entryID: assignment.entryID,
+        let recordsConfirmation = download.installedFileName != nil
+        return UpdateRequest(driveID: drive.id, driveName: drive.displayName,
+                             assignmentID: assignment.id, entryID: assignment.entryID,
                              channelID: assignment.channelID,
-                             title: title(for: assignment), release: release)
+                             title: title(for: assignment), release: release,
+                             installedFileName: download.installedFileName,
+                             replacesFileName: download.replacesFileName,
+                             keepReplacedAsPinned: !recordsConfirmation,
+                             deletesNothing: !recordsConfirmation)
+    }
+
+    private func resumeTarget(of download: InterruptedDownload) -> (ManagedDrive, Assignment)? {
+        guard let driveID = download.driveID, let drive = drive(id: driveID),
+              let assignment = drive.assignments.first(where: { $0.id == download.assignmentID })
+        else { return nil }
+        return (drive, assignment)
+    }
+
+    /// Why this download has to be confirmed again on its drive's page, or nil.
+    func resumeNeedsConfirmation(_ download: InterruptedDownload) -> String? {
+        guard let (drive, assignment) = resumeTarget(of: download) else { return nil }
+        if drive.isFlashed { return "Flashing erases the device, so it has to be confirmed again." }
+        if assignment.isPinned { return "This ISO is now set to “Keep as is”, so it is not updated." }
+        // Without a checksum the key is only the address, where a newer build
+        // may have replaced the confirmed one.
+        guard let release = release(for: assignment), release.sha256?.isEmpty == false,
+              download.sha256?.isEmpty == false, let key = UpdateEngine.cacheKey(for: release) else {
+            return "Isotope can't tell whether this is still the release you confirmed. Confirm the update again on the drive's page."
+        }
+        guard key == download.id else {
+            return "The release has changed since this download was confirmed. Confirm the update again on the drive's page."
+        }
+        let newName = DownloadArtifact.placedFileName(for: release) ?? ""
+        let holder = drive.assignments.first {
+            $0.installed?.fileName.caseInsensitiveCompare(newName) == .orderedSame
+        }
+        if let holder, let existing = holder.installed?.fileName {
+            guard holder.id == assignment.id else {
+                return "“\(existing)” is already on the drive and belongs to another ISO you track. Move or rename that file, then start the update from the drive's page."
+            }
+            // The user agreed to replace this very file.
+            if DriveUpdateSnapshot.sameFile(download.installedFileName, existing) { return nil }
+            return "“\(existing)” is already on the drive under the same name. Confirm the update again on the drive's page; it carries on from what is already downloaded."
+        }
+        return nil
+    }
+
+    /// The ISO a resume would leave on the drive as a pinned copy, although the
+    /// confirmation may have said to replace it.
+    func isoKeptByResuming(_ download: InterruptedDownload) -> String? {
+        guard let (drive, assignment) = resumeTarget(of: download), !drive.keepOldVersions,
+              download.installedFileName == nil, canResumeInterruptedDownload(download) else { return nil }
+        return assignment.installed?.fileName
+    }
+
+    func driveToConfirm(_ download: InterruptedDownload) -> ManagedDrive? {
+        resumeNeedsConfirmation(download) == nil ? nil : resumeTarget(of: download)?.0
     }
 
     // MARK: Engine callbacks
@@ -443,12 +538,17 @@ extension AppStore {
     func updateSnapshot(driveID: UUID, assignmentID: UUID) -> DriveUpdateSnapshot? {
         guard let drive = drive(id: driveID) else { return nil }
         let assignment = drive.assignments.first { $0.id == assignmentID }
+        let others = drive.assignments.filter { $0.id != assignmentID }
         return DriveUpdateSnapshot(driveID: drive.id,
                                    driveName: drive.displayName,
                                    bookmark: drive.bookmark,
                                    isoFolder: drive.isoFolder,
                                    keepOldVersions: drive.keepOldVersions,
                                    installedFileName: assignment?.installed?.fileName,
+                                   assignmentIsPinned: assignment?.isPinned ?? false,
+                                   otherFileNames: others.compactMap(\.installed?.fileName),
+                                   otherPinnedFileNames: others.filter(\.isPinned)
+                                       .compactMap(\.installed?.fileName),
                                    isConnected: isConnected(drive))
     }
 
@@ -485,12 +585,14 @@ extension AppStore {
     func updateOperationProgress(id: UUID, stage: DownloadStage?, progress: TransferProgress) {
         mutateOperation(id: id) { operation in
             if let stage {
+                guard operation.phase.isFetching else { return }
                 switch stage {
                 case .probing: operation.phase = .findingMirror
                 case .cached, .downloading: operation.phase = .downloading
                 case .verifying: operation.phase = .verifying
                 case .extracting: operation.phase = .extracting
                 }
+                if !operation.phase.isPausable { operation.isPaused = false }
             }
             operation.completedBytes = progress.completedBytes
             if let total = progress.totalBytes, total > 0 { operation.totalBytes = total }
@@ -503,9 +605,13 @@ extension AppStore {
 
     func updateOperationPhase(id: UUID, phase: UpdateOperationState.Phase, totalBytes: Int64?) {
         mutateOperation(id: id) { operation in
+            // The copy reports from its own task, so this can come after the end.
+            guard !operation.phase.isTerminal else { return }
             operation.phase = phase
-            operation.completedBytes = 0
+            operation.isPaused = false
             if let totalBytes { operation.totalBytes = totalBytes }
+            // An ISO waiting for the drive is all there.
+            operation.completedBytes = phase == .waitingForDrive ? operation.totalBytes ?? 0 : 0
             operation.bytesPerSecond = nil
             operation.eta = nil
             operation.serverHost = nil
@@ -514,9 +620,18 @@ extension AppStore {
 
     func markOperationPaused(id: UUID, paused: Bool) {
         mutateOperation(id: id) {
+            // A pause that lost the race with the end of the download.
+            if paused, !$0.phase.isPausable { return }
             $0.isPaused = paused
             $0.serverHost = nil
         }
+    }
+
+    /// PRD F25: whether a copy to the drive has a `.part` file open, which the
+    /// clean-up on connect must leave alone. The engine enters `.copying` before
+    /// it creates the file.
+    func isWritingToDrive(id driveID: UUID) -> Bool {
+        operations.contains { $0.driveID == driveID && ($0.phase == .copying || $0.phase == .finishing) }
     }
 
     /// Terminal step: write the assignment back, log history, release the
@@ -536,6 +651,10 @@ extension AppStore {
                 operation.eta = nil
             }
             applyPlacement(placed, request: request)
+            // Its partial file is gone, whichever way this download was started.
+            if let key = UpdateEngine.cacheKey(for: request.release) {
+                interruptedDownloads.removeAll { $0.id == key }
+            }
             let replaced = placed.removedFileName.map { " (replaced \($0))" } ?? ""
             // PRD F47: say so when the download was deleted again, so the
             // reclaimed space is visible rather than mysterious.

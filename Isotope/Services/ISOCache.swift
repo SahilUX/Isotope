@@ -25,6 +25,9 @@ actor ISOCache {
 
     var totalBytes: Int64 { index.totalBytes }
 
+    /// The cache limit; `<= 0` means none.
+    var capacityBytes: Int64 { index.capacityBytes }
+
     func fileURL(_ artifact: CachedArtifact) -> URL {
         locations.isos.appendingPathComponent(artifact.fileName)
     }
@@ -43,6 +46,17 @@ actor ISOCache {
         return index.artifact(key: candidate.key)
     }
 
+    /// `hit`, narrowed to the ISO a copy can read (for an archive, the ISO
+    /// unpacked from it) and held in the same step, so nothing can evict it
+    /// before its user has it. The caller owes one `release`.
+    func holdHit(sourceURL: URL?, sha256: String?, isArchive: Bool) -> CachedArtifact? {
+        guard let found = hit(sourceURL: sourceURL, sha256: sha256) else { return nil }
+        let unpacked = isArchive || DownloadArtifact.isZipArchive(found.fileName)
+        guard let usable = unpacked ? extracted(fromKey: found.key) : found else { return nil }
+        retain(key: usable.key)
+        return usable
+    }
+
     func artifact(key: String) -> CachedArtifact? {
         guard let artifact = index.artifact(key: key),
               FileManager.default.fileExists(atPath: fileURL(artifact).path) else { return nil }
@@ -57,11 +71,13 @@ actor ISOCache {
     // MARK: - Writes
 
     /// Moves a finished download (or an extracted ISO) into the cache and
-    /// enforces the cap, deleting whatever the index evicts.
+    /// enforces the cap, deleting whatever the index evicts. `holds` are taken in
+    /// the same step: a hold taken later leaves a gap in which another drive's
+    /// `adopt` or `release` can evict this file.
     @discardableResult
     func adopt(fileAt source: URL, key: String, fileName: String,
                sha256: String?, sourceURL: URL?, derivedFromKey: String? = nil,
-               at date: Date = Date()) throws -> CachedArtifact {
+               holds taken: Int = 0, at date: Date = Date()) throws -> CachedArtifact {
         try locations.ensureDirectoriesExist()
         let storedName = DownloadArtifact.cacheFileName(key: key, fileName: fileName)
         let destination = locations.isos.appendingPathComponent(storedName)
@@ -81,6 +97,7 @@ actor ISOCache {
                                       sha256: sha256, sourceURL: sourceURL,
                                       derivedFromKey: derivedFromKey,
                                       addedAt: date, lastUsedAt: date)
+        retain(key: key, count: taken)
         let evicted = index.insert(artifact, protecting: Set(holds.keys))
         delete(evicted)
         persist()
@@ -139,7 +156,10 @@ actor ISOCache {
 
     // MARK: - Holds
 
-    func retain(key: String) { holds[key, default: 0] += 1 }
+    func retain(key: String, count: Int = 1) {
+        guard count > 0 else { return }
+        holds[key, default: 0] += count
+    }
 
     func release(key: String) {
         guard let count = holds[key] else { return }

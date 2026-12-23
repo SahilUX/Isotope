@@ -9,7 +9,11 @@ enum UpdateError: LocalizedError, Equatable {
     case bookmarkUnresolvable(String)
     case noDownloadURL(entryName: String)
     case windowsManual(entryName: String)
-    case insufficientSpace(shortfallBytes: Int64, driveName: String)
+    /// `keptFileName`: the ISO on the drive that this update may not delete.
+    case insufficientSpace(shortfallBytes: Int64, driveName: String, keptFileName: String?)
+    /// The new name belongs to a file this update may not replace.
+    case wouldReplace(fileName: String, driveName: String)
+    case nowKeptAsIs(title: String)
     case checksumMismatch(fileName: String)
     case downloadFailed(String)
     case extractionFailed(String)
@@ -29,9 +33,16 @@ enum UpdateError: LocalizedError, Equatable {
             return "The latest release of \(entryName) does not publish a direct ISO link, so Isotope cannot download it automatically."
         case .windowsManual(let entryName):
             return "\(entryName) has to be downloaded from Microsoft by hand: its links are session-generated and expire. Use “Get Windows ISO…” to start."
-        case .insufficientSpace(let shortfall, let driveName):
+        case .insufficientSpace(let shortfall, let driveName, let keptFileName):
             let needed = ByteCountFormatter.string(fromByteCount: shortfall, countStyle: .file)
+            if let keptFileName {
+                return "“\(driveName)” does not have room for this ISO while “\(keptFileName)” is kept. It is \(needed) short, and nothing was deleted. Free up space and try again."
+            }
             return "“\(driveName)” does not have room for this ISO. It is \(needed) short, even after removing the version being replaced. Free up space and try again."
+        case .wouldReplace(let fileName, let driveName):
+            return "“\(fileName)” is already on “\(driveName)”, and nothing was replaced. Move or rename that file, then start the update from the drive's page."
+        case .nowKeptAsIs(let title):
+            return "\(title) was set to be kept as it is after this update started, so nothing was replaced."
         case .checksumMismatch(let fileName):
             return "Checksum mismatch on “\(fileName)”. The download was corrupted or the source's checksum file is stale. The file was discarded; try again."
         case .downloadFailed(let message):
@@ -61,10 +72,19 @@ struct UpdateRequest: Sendable, Identifiable {
     /// "Ubuntu Desktop — LTS", for the UI and history.
     var title: String
     var release: Release
+    /// The installed ISO the confirmation was about, whatever happens to it.
+    /// Only a file of this name may be overwritten by one with the same name.
+    var installedFileName: String?
+    /// The ISO the confirmation said would be replaced. Nothing else on the
+    /// drive is ever deleted; nil deletes nothing.
+    var replacesFileName: String?
     /// PRD F35: the confirmation offered to keep the ISO being replaced, and the
     /// user took it — the old file is not deleted, and the store turns it into a
     /// pinned assignment afterwards.
     var keepReplacedAsPinned = false
+    /// PRD F84: a resume, whose confirmation was not recorded. No file on the
+    /// drive may be deleted or overwritten for it.
+    var deletesNothing = false
     /// A one-off copy preserves the source and refuses destination collisions.
     var isLocalFile = false
 }
@@ -78,7 +98,27 @@ struct DriveUpdateSnapshot: Sendable {
     var isoFolder: String
     var keepOldVersions: Bool
     var installedFileName: String?
+    /// This one is set to "Keep as is".
+    var assignmentIsPinned: Bool
+    /// Files the drive's other assignments hold, pinned ones included.
+    var otherFileNames: [String] = []
+    /// Those of them set to "Keep as is", which no update may touch (PRD F33).
+    var otherPinnedFileNames: [String] = []
     var isConnected: Bool
+
+    func isHeldByAnother(_ name: String) -> Bool { Self.holds(otherFileNames, name) }
+
+    func isPinnedByAnother(_ name: String) -> Bool { Self.holds(otherPinnedFileNames, name) }
+
+    private static func holds(_ names: [String], _ name: String) -> Bool {
+        names.contains { sameFile($0, name) }
+    }
+
+    /// exFAT ignores case, so names that differ only in case are one file.
+    static func sameFile(_ one: String?, _ other: String?) -> Bool {
+        guard let one, let other else { return false }
+        return one.caseInsensitiveCompare(other) == .orderedSame
+    }
 }
 
 /// The result of a successful operation, written back to the assignment.
@@ -102,116 +142,172 @@ struct PlacedISO: Sendable {
 
 // MARK: - Engine
 
-/// DESIGN §4.5. Operations for one drive run strictly in order (a single USB
-/// stick has one write head and one free-space budget); different drives
-/// interleave, and their downloads are shared by `DownloadManager` (PRD F20).
+/// DESIGN §4.5. An operation has two stages:
+///
+/// 1. Get the ISO: download, verify, unpack. Several of one drive's operations
+///    can be here at once (PRD F83). `DownloadAhead` decides when one may start
+///    before those ahead of it are placed; `DownloadManager` alone limits how
+///    many transfers run (PRD F19) and shares one between drives (PRD F20).
+/// 2. The drive's turn: pre-flight, copy, rename, delete the old ISO. One
+///    operation at a time per drive, in the order their ISOs became ready. One
+///    that is short of room gives the turn back while an operation confirmed
+///    before it is unfinished, because that one may free the room.
+///
+/// Every operation ends in `end(_:)`, the one place that gives back its claim,
+/// its admission and its turn. That runs without suspending, so nothing can see
+/// an operation half ended.
 actor UpdateEngine {
     private let store: AppStore
     private let downloads: ISOProviding
     private let drives: DriveWriting
+    private let headroom: DownloadHeadroom
 
-    /// One serial chain per drive; new work is appended to its predecessor.
-    private var chains: [UUID: Task<Void, Never>] = [:]
+    /// Every operation that has not ended.
+    private var tasks: [UUID: Task<Void, Never>] = [:]
     private var cancellations: [UUID: CancellationFlag] = [:]
+    /// Set only while `DownloadManager` is working for the operation, so Pause
+    /// and Cancel cannot reach a download that is over.
     private var cacheKeys: [UUID: String] = [:]
-    /// Queued behind another operation on the same drive and not started yet.
-    /// Cancelling one of these ends it on the spot instead of when its turn
-    /// would have come.
-    private var waiting: [UUID: UpdateRequest] = [:]
-    /// PRD F47: cache keys the queue still has work for, counted. A placed ISO
-    /// is deleted straight away — but not while a *later* item in the same
-    /// batch is going to want the identical file, which is exactly what
-    /// "Update All" across two sticks holding the same distro produces.
-    private var queuedCacheKeys: [String: Int] = [:]
-    /// Requests that have already given up their claim on a cache key, so the
-    /// bookkeeping stays right whether the operation ended in a placement or a
-    /// failure.
-    private var releasedRequests: Set<UUID> = []
+    /// PRD F47: the cached ISO each unfinished operation still needs. A placed
+    /// ISO is deleted straight away, but not while another operation is going to
+    /// want the identical file, which is exactly what "Update All" across two
+    /// sticks holding the same distro produces.
+    private var claims: [UUID: String] = [:]
+
+    /// Downloads not let through yet, in the order they were confirmed.
+    private var admissionQueue: [Download] = []
+    /// Downloads let through whose operation has not ended.
+    private var admitted: [UUID: Download] = [:]
+    /// Operations whose size has been asked for, so each asks once.
+    private var sizeLookups: Set<UUID> = []
+
+    /// The operation writing to each drive. While there is none, that drive's
+    /// queue is empty, except when quitting.
+    private var turnHolders: [UUID: UUID] = [:]
+    private var turnQueues: [UUID: [Waiter]] = [:]
+    /// Operations whose ISO did not fit, by drive. Each tries again when any
+    /// other operation on that drive ends.
+    private var shortOfRoom: [UUID: [Waiter]] = [:]
+    /// The order the unfinished operations were confirmed in.
+    private var confirmations: [UUID: (driveID: UUID, number: Int)] = [:]
+    private var lastConfirmation = 0
+    /// Set for good by `stopGrantingTurns`.
+    private var isQuitting = false
+
+    /// What Isotope wrote since launch, by path. Two channels of one system can
+    /// resolve to the same ISO, and the second must recognise the first's file.
+    private var writtenFiles: [String: WrittenFile] = [:]
+    private struct WrittenFile: Equatable {
+        var cacheKey: String
+        var sizeBytes: Int64?
+        var modified: Date?
+    }
 
     var copyChunkSize = ChunkedCopy.defaultChunkSize
 
-    init(store: AppStore, downloads: ISOProviding, drives: DriveWriting = LiveDriveWriter()) {
+    init(store: AppStore, downloads: ISOProviding, drives: DriveWriting = LiveDriveWriter(),
+         headroom: DownloadHeadroom = .none) {
         self.store = store
         self.downloads = downloads
         self.drives = drives
+        self.headroom = headroom
     }
 
     func setCopyChunkSize(_ size: Int) { copyChunkSize = max(4096, size) }
 
     // MARK: Queueing
 
+    /// Where an operation's ISO comes from.
+    private enum Source {
+        case download(Waiter)
+        case file(URL, name: String)
+    }
+
     /// PRD F17: called only after the user confirmed. "Update All" passes the
     /// whole batch at once.
     func enqueue(_ requests: [UpdateRequest]) async {
         // PRD F47: every claim on a cached ISO is registered before any work
-        // starts. Counting them as each operation is queued would let the first
-        // one finish — `beginOperation` suspends — while the second is still
+        // starts. Registering them as each operation is queued would let the
+        // first one finish (`beginOperation` suspends) while the second is still
         // uncounted, and delete the file that second one was about to copy.
-        for request in requests where Self.cacheKey(for: request) != nil {
-            queuedCacheKeys[Self.cacheKey(for: request)!, default: 0] += 1
-        }
+        for request in requests { claims[request.id] = Self.cacheKey(for: request) }
         for request in requests {
-            cancellations[request.id] = CancellationFlag()
-            waiting[request.id] = request
+            let flag = CancellationFlag()
+            cancellations[request.id] = flag
             await store.beginOperation(for: request)
-            let previous = chains[request.driveID]
-            chains[request.driveID] = Task { [weak self] in
-                _ = await previous?.result
-                await self?.perform(request)
+            // In the same step as joining the admission queue. If the two orders
+            // differed, one operation could wait for room behind another that is
+            // itself held in the admission queue behind the first.
+            confirm(request)
+            let waiter = Waiter(operationID: request.id)
+            if flag.isSet {
+                waiter.settle(granted: false)
+            } else {
+                admissionQueue.append(Download(request: request, waiter: waiter,
+                                               plan: Self.plan(for: request)))
             }
+            start(request, from: .download(waiter))
+            reviewAdmissions()
         }
     }
 
     /// PRD §5.4 Windows flow: place a file the user downloaded themselves.
     func enqueueManual(_ request: UpdateRequest, sourceFile: URL, fileName: String) async {
         cancellations[request.id] = CancellationFlag()
-        waiting[request.id] = request
         await store.beginOperation(for: request)
-        let previous = chains[request.driveID]
-        chains[request.driveID] = Task { [weak self] in
-            _ = await previous?.result
+        confirm(request)
+        start(request, from: .file(sourceFile, name: fileName))
+    }
+
+    private func confirm(_ request: UpdateRequest) {
+        lastConfirmation += 1
+        confirmations[request.id] = (driveID: request.driveID, number: lastConfirmation)
+    }
+
+    private func start(_ request: UpdateRequest, from source: Source) {
+        tasks[request.id] = Task { [weak self] in
             guard let self else { return }
-            await self.performManual(request, sourceFile: sourceFile, fileName: fileName)
+            await self.perform(request, from: source)
         }
     }
 
-    private func performManual(_ request: UpdateRequest, sourceFile: URL, fileName: String) async {
-        defer { cancellations[request.id] = nil }
-        // Already finished by `cancel` while it was queued.
-        guard waiting.removeValue(forKey: request.id) != nil else { return }
-        do {
-            let placed = try await executeManual(request, sourceFile: sourceFile, fileName: fileName)
-            await store.finishOperation(request: request, result: .success(placed))
-        } catch let error as UpdateError {
-            await store.finishOperation(request: request, result: .failure(error))
-        } catch {
-            await store.finishOperation(request: request,
-                                        result: .failure(.copyFailed(error.localizedDescription)))
-        }
-    }
-
-    /// Waits for every queued operation to finish — used by tests and by a
-    /// clean quit.
+    /// Waits for every queued operation to finish. Used by tests. After
+    /// `stopGrantingTurns` it returns only if none is waiting for a drive.
     func drain() async {
-        let running = chains.values
-        for chain in running { _ = await chain.result }
+        // `end` removes each task, so this also covers work queued meanwhile.
+        while let task = tasks.values.first { await task.value }
     }
 
     func cancel(operationID: UUID) async {
         guard let flag = cancellations[operationID] else { return }
         flag.set()
-        if let request = waiting.removeValue(forKey: operationID) {
-            // Nothing has started, so there is nothing to wind down. Its chain
-            // task still runs when its turn comes, finds it gone and returns.
-            await store.finishOperation(request: request, result: .failure(.cancelled))
+        // Waiting in a queue: leave it, which ends the operation at once.
+        if let index = admissionQueue.firstIndex(where: { $0.waiter.operationID == operationID }) {
+            admissionQueue.remove(at: index).waiter.settle(granted: false)
+            return
+        }
+        for (driveID, queue) in turnQueues {
+            guard let index = queue.firstIndex(where: { $0.operationID == operationID }) else { continue }
+            turnQueues[driveID]?.remove(at: index)
+            queue[index].settle(granted: false)
+            return
+        }
+        for (driveID, waiting) in shortOfRoom {
+            guard let index = waiting.firstIndex(where: { $0.operationID == operationID }) else { continue }
+            shortOfRoom[driveID]?.remove(at: index)
+            waiting[index].settle(granted: false)
             return
         }
         if let key = cacheKeys[operationID] { await downloads.cancel(cacheKey: key) }
     }
 
+    /// The app is quitting: no further copy may start. One already running is
+    /// left alone, and a waiting one can still be cancelled.
+    func stopGrantingTurns() { isQuitting = true }
+
     func pause(operationID: UUID) async {
-        guard let key = cacheKeys[operationID] else { return }
-        await downloads.pause(cacheKey: key)
+        guard let key = cacheKeys[operationID], await downloads.pause(cacheKey: key),
+              cacheKeys[operationID] != nil else { return }
         await store.markOperationPaused(id: operationID, paused: true)
     }
 
@@ -223,35 +319,238 @@ actor UpdateEngine {
 
     // MARK: One operation
 
-    private func perform(_ request: UpdateRequest) async {
-        defer {
-            cancellations[request.id] = nil
-            cacheKeys[request.id] = nil
-            // Safety net: an operation that never reached the placement still
-            // has to stop counting against the ISO it was going to want.
-            releaseClaim(of: request)
-            releasedRequests.remove(request.id)
-        }
-        // Already finished by `cancel` while it was queued.
-        guard waiting.removeValue(forKey: request.id) != nil else { return }
-        if cancellations[request.id]?.isSet == true {
-            await store.finishOperation(request: request, result: .failure(.cancelled))
-            return
-        }
+    private func perform(_ request: UpdateRequest, from source: Source) async {
+        let result = await outcome(of: request, from: source)
+        // The turn is still held here: the next operation on this drive must
+        // find what this one installed in its snapshot.
+        await store.finishOperation(request: request, result: result)
+        end(request)
+    }
+
+    private func outcome(of request: UpdateRequest, from source: Source) async -> UpdateOutcome {
         do {
-            let placed = try await execute(request)
-            await store.finishOperation(request: request, result: .success(placed))
+            switch source {
+            case .download(let admission):
+                guard await isGranted(admission) else { throw UpdateError.cancelled }
+                return .success(try await execute(request))
+            case .file(let url, let name):
+                return .success(try await executeManual(request, sourceFile: url, fileName: name))
+            }
         } catch let error as UpdateError {
-            await store.finishOperation(request: request, result: .failure(error))
+            return .failure(error)
         } catch let error as DownloadError {
-            await store.finishOperation(request: request, result: .failure(Self.map(error)))
+            return .failure(Self.map(error))
         } catch is CancellationError {
-            await store.finishOperation(request: request, result: .failure(.cancelled))
+            return .failure(.cancelled)
         } catch {
-            await store.finishOperation(request: request,
-                                        result: .failure(.copyFailed(error.localizedDescription)))
+            return .failure(.copyFailed(error.localizedDescription))
         }
     }
+
+    private func end(_ request: UpdateRequest) {
+        cancellations[request.id] = nil
+        cacheKeys[request.id] = nil
+        claims[request.id] = nil
+        admitted[request.id] = nil
+        sizeLookups.remove(request.id)
+        tasks[request.id] = nil
+        confirmations[request.id] = nil
+        retryShortOfRoom(on: request.driveID)
+        passOnTurn(of: request)
+        reviewAdmissions()
+    }
+
+    private func throwIfCancelled(_ request: UpdateRequest) throws {
+        if cancellations[request.id]?.isSet == true { throw UpdateError.cancelled }
+    }
+
+    // MARK: Waiting
+
+    /// One operation's place in a queue. Whoever takes it out of the queue
+    /// settles it, in the same actor step, so it is settled exactly once.
+    /// `@unchecked`: only ever touched on the engine's actor.
+    private final class Waiter: @unchecked Sendable {
+        let operationID: UUID
+        private(set) var granted: Bool?
+        var continuation: CheckedContinuation<Void, Never>?
+
+        init(operationID: UUID) { self.operationID = operationID }
+
+        func settle(granted: Bool) {
+            self.granted = granted
+            continuation?.resume()
+            continuation = nil
+        }
+    }
+
+    /// Suspends until `waiter` is settled, which may already have happened.
+    private func isGranted(_ waiter: Waiter) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            if waiter.granted == nil {
+                waiter.continuation = continuation
+            } else {
+                continuation.resume()
+            }
+        }
+        return waiter.granted == true
+    }
+
+    // MARK: Admission (PRD F83)
+
+    private struct Download {
+        let request: UpdateRequest
+        let waiter: Waiter
+        var plan: DownloadAhead.Plan
+    }
+
+    private static func plan(for request: UpdateRequest) -> DownloadAhead.Plan {
+        DownloadAhead.Plan(driveID: request.driveID, cacheKey: cacheKey(for: request),
+                           footprintBytes: DownloadAhead.footprint(
+                            fileName: publishedName(of: request.release),
+                            publishedBytes: request.release.sizeBytes))
+    }
+
+    /// Lets through what may start now. Called after every change that could
+    /// allow more: an operation queued, ready or ended, or a size learnt.
+    private func reviewAdmissions() {
+        // Without the room only a drive's first operation starts. That must not
+        // wait for anything, so it happens in this step.
+        admit(room: nil)
+        guard !admissionQueue.isEmpty else { return }
+        Task { [weak self] in await self?.admitAhead() }
+        lookUpMissingSizes()
+    }
+
+    private func admitAhead() async {
+        let capacity = await headroom.cacheCapacityBytes()
+        guard let free = headroom.freeBytes() else { return }
+        admit(room: DownloadAhead.Room(cacheCapacityBytes: capacity, freeBytes: free))
+    }
+
+    private func admit(room: DownloadAhead.Room?) {
+        var held: [Download] = []
+        var heldDrives: Set<UUID> = []
+        for download in admissionQueue {
+            // First come, first served on each drive.
+            guard !heldDrives.contains(download.plan.driveID),
+                  DownloadAhead.mayStart(download.plan, alongside: admitted.values.map(\.plan), room: room)
+            else {
+                heldDrives.insert(download.plan.driveID)
+                held.append(download)
+                continue
+            }
+            admitted[download.request.id] = download
+            download.waiter.settle(granted: true)
+        }
+        admissionQueue = held
+    }
+
+    /// Most checksum files and download pages do not say how big an ISO is, and
+    /// nothing goes ahead next to an unknown size. So once a download has to
+    /// wait, the servers are asked for the sizes that are missing.
+    private func lookUpMissingSizes() {
+        for download in admissionQueue + Array(admitted.values) {
+            let request = download.request
+            guard download.plan.footprintBytes == nil, let url = request.release.isoURL,
+                  sizeLookups.insert(request.id).inserted else { continue }
+            Task { [weak self, headroom] in
+                guard let bytes = await headroom.remoteSize(url) else { return }
+                await self?.learnSize(bytes, of: request)
+            }
+        }
+    }
+
+    private func learnSize(_ bytes: Int64, of request: UpdateRequest) {
+        let footprint = DownloadAhead.footprint(fileName: Self.publishedName(of: request.release),
+                                                publishedBytes: bytes)
+        if let index = admissionQueue.firstIndex(where: { $0.request.id == request.id }) {
+            admissionQueue[index].plan.footprintBytes = footprint
+        } else if admitted[request.id]?.plan.isOnDisk == false {
+            admitted[request.id]?.plan.footprintBytes = footprint
+        } else {
+            return
+        }
+        reviewAdmissions()
+    }
+
+    /// The ISO is in the cache: its real size is known and its bytes are gone
+    /// from the Mac's free space, which may make room for the next one.
+    private func markReady(_ request: UpdateRequest, local: LocalISO) {
+        // An unpacked ISO still has its archive beside it.
+        let archive = DownloadArtifact.isZipArchive(Self.publishedName(of: request.release))
+            ? request.release.sizeBytes ?? local.sizeBytes : 0
+        admitted[request.id]?.plan.footprintBytes = local.sizeBytes + archive
+        admitted[request.id]?.plan.isOnDisk = true
+        reviewAdmissions()
+    }
+
+    // MARK: The drive's turn (PRD F83)
+
+    /// Returns once `request` is the only operation writing to its drive. The
+    /// turn is given back by `end`, whatever happens in between.
+    private func takeTurn(_ request: UpdateRequest, totalBytes: Int64?) async throws {
+        try throwIfCancelled(request)
+        guard isQuitting || turnHolders[request.driveID] != nil else {
+            turnHolders[request.driveID] = request.id
+            return
+        }
+        // In line before the first suspension, so the order is that of arrival.
+        let waiter = Waiter(operationID: request.id)
+        turnQueues[request.driveID, default: []].append(waiter)
+        await store.updateOperationPhase(id: request.id, phase: .waitingForDrive, totalBytes: totalBytes)
+        guard await isGranted(waiter) else { throw UpdateError.cancelled }
+    }
+
+    private func passOnTurn(of request: UpdateRequest) {
+        if turnHolders[request.driveID] == request.id { turnHolders[request.driveID] = nil }
+        grantNextTurn(on: request.driveID)
+    }
+
+    private func grantNextTurn(on driveID: UUID) {
+        guard !isQuitting, turnHolders[driveID] == nil else { return }
+        guard var queue = turnQueues[driveID], !queue.isEmpty else {
+            turnQueues[driveID] = nil
+            return
+        }
+        let next = queue.removeFirst()
+        turnQueues[driveID] = queue
+        turnHolders[driveID] = next.operationID
+        next.settle(granted: true)
+    }
+
+    /// The pre-flight found too little room. Nothing on the drive was changed.
+    private struct ShortOfRoom: Error {
+        let reason: UpdateError
+    }
+
+    /// Gives the turn back and returns with it once another operation on the
+    /// drive has ended. Throws when none confirmed earlier is left to free room.
+    ///
+    /// The earliest unfinished operation on a drive never waits here, so one of
+    /// them can always go on.
+    private func waitForRoom(_ request: UpdateRequest, _ short: ShortOfRoom) async throws {
+        guard let own = confirmations[request.id],
+              confirmations.values.contains(where: { $0.driveID == own.driveID && $0.number < own.number })
+        else { throw short.reason }
+        try throwIfCancelled(request)
+        let waiter = Waiter(operationID: request.id)
+        shortOfRoom[request.driveID, default: []].append(waiter)
+        passOnTurn(of: request)
+        await store.updateOperationPhase(id: request.id, phase: .waitingForDrive, totalBytes: nil)
+        guard await isGranted(waiter) else { throw UpdateError.cancelled }
+    }
+
+    /// Puts the ones short of room ahead of the drive's queue, so a later
+    /// operation cannot take the space that has just been freed.
+    private func retryShortOfRoom(on driveID: UUID) {
+        guard let waiting = shortOfRoom.removeValue(forKey: driveID) else { return }
+        let ordered = waiting.sorted {
+            (confirmations[$0.operationID]?.number ?? 0) < (confirmations[$1.operationID]?.number ?? 0)
+        }
+        turnQueues[driveID] = ordered + (turnQueues[driveID] ?? [])
+    }
+
+    // MARK: Stages
 
     private static func map(_ error: DownloadError) -> UpdateError {
         switch error {
@@ -261,7 +560,7 @@ actor UpdateEngine {
         }
     }
 
-    /// Steps 1–2 of DESIGN §4.5, shared by the automatic and the manual
+    /// Step 1 of DESIGN §4.5, shared by the automatic and the manual
     /// (Windows) paths: resolve the bookmark, take security scope, refuse a
     /// read-only mount.
     private func openDrive(_ request: UpdateRequest) async throws
@@ -292,24 +591,39 @@ actor UpdateEngine {
     }
 
     private func execute(_ request: UpdateRequest) async throws -> PlacedISO {
-        let (snapshot, volume, scoped) = try await openDrive(request)
-        defer { if scoped { drives.endAccess(volume) } }
+        // 1 — an unplugged or read-only drive fails here, not after a 4 GB
+        //     download. Only a check: the drive is opened again for the copy.
+        let checked = try await openDrive(request)
+        let placedName = DownloadArtifact.placedFileName(for: request.release)
+        let nameIsFree = placedName.map { name in
+            let folder = DriveAccess.isoFolderURL(volume: checked.volume, isoFolder: checked.snapshot.isoFolder)
+            let replacement = Replacement(request: request, snapshot: checked.snapshot, finalName: name)
+            return mayTake(folder.appendingPathComponent(name), for: nil, under: replacement.overwriting)
+        } ?? true
+        if checked.scoped { drives.endAccess(checked.volume) }
 
         // 2 — what we are placing.
-        guard request.release.isoURL != nil,
-              let finalName = DownloadArtifact.placedFileName(for: request.release)
+        guard request.release.isoURL != nil, let finalName = placedName
         else { throw UpdateError.noDownloadURL(entryName: request.title) }
+        guard nameIsFree else {
+            throw UpdateError.wouldReplace(fileName: finalName, driveName: checked.snapshot.driveName)
+        }
         let sourceURL = request.release.isoURL!
-        let publishedName = request.release.fileName.isEmpty
-            ? sourceURL.lastPathComponent : request.release.fileName
 
         // 3 — ensure the ISO is in the local cache (download + verify + unzip).
         let isoRequest = ISORequest(
-            sourceURL: sourceURL, fileName: publishedName, sha256: request.release.sha256,
+            sourceURL: sourceURL, fileName: Self.publishedName(of: request.release),
+            sha256: request.release.sha256,
             expectedSizeBytes: request.release.sizeBytes,
-            context: DownloadContext(driveID: snapshot.driveID, driveName: snapshot.driveName,
+            context: DownloadContext(driveID: request.driveID, driveName: checked.snapshot.driveName,
                                      entryID: request.entryID, channelID: request.channelID,
-                                     assignmentID: request.assignmentID),
+                                     assignmentID: request.assignmentID,
+                                     // The choice to keep the old ISO as a pin is
+                                     // not recorded, so a resume deletes nothing.
+                                     installedFileName: request.keepReplacedAsPinned
+                                         ? nil : request.installedFileName,
+                                     replacesFileName: request.keepReplacedAsPinned
+                                         ? nil : request.replacesFileName),
             alternateURLs: await store.mirrorAlternates(entryID: request.entryID,
                                                         channelID: request.channelID,
                                                         for: sourceURL))
@@ -317,7 +631,7 @@ actor UpdateEngine {
         await store.setOperationCacheKey(id: request.id, key: isoRequest.cacheKey)
         // A cancel that landed before the cache key was known had no download
         // to stop, so it is honoured here rather than after the download.
-        if cancellations[request.id]?.isSet == true { throw UpdateError.cancelled }
+        try throwIfCancelled(request)
 
         let operationID = request.id
         let store = self.store
@@ -331,71 +645,78 @@ actor UpdateEngine {
         } catch let error as ArchiveExtractionError {
             throw UpdateError.extractionFailed(error.localizedDescription)
         }
+        // Nothing left for Pause or Cancel to stop in the download manager.
+        cacheKeys[request.id] = nil
+        markReady(request, local: local)
         do {
-            let placed = try await place(local, request: request, snapshot: snapshot,
-                                         volume: volume, finalName: finalName)
+            // 4 — the drive's turn.
+            try await takeTurn(request, totalBytes: local.sizeBytes)
+            var placed = try await place(local, request: request, finalName: finalName)
             // PRD F47: it is on the drive now. Unless the user turned it off, or
             // something else still needs this exact file, the cached copy goes.
-            let discard = await shouldDiscard(cacheKey: local.cacheKey, request: request)
-            let freed = await downloads.endUse(cacheKey: local.cacheKey, discard: discard)
-            var result = placed
-            result.reclaimedCacheBytes = freed
-            result.mirrorHost = local.mirrorHost
-            return result
+            let discard = await shouldDiscard(request)
+            placed.reclaimedCacheBytes = await downloads.endUse(cacheKey: local.cacheKey, discard: discard)
+            placed.mirrorHost = local.mirrorHost
+            return placed
         } catch {
-            // A failed copy leaves the download cached: retrying should not mean
-            // downloading four gigabytes a second time.
+            // A failed or cancelled copy leaves the download cached: retrying
+            // should not mean downloading four gigabytes a second time. Nothing
+            // after `endUse` above throws, so the hold is given back once.
             await downloads.endUse(cacheKey: local.cacheKey, discard: false)
             throw error
         }
     }
 
     /// True when the placed ISO should be deleted from the cache now: the
-    /// setting is on, and no other queued operation is waiting for the same file.
+    /// setting is on, and no other unfinished operation needs the same file.
     ///
     /// This request gives up its own claim *first*, then asks whether anything
     /// is left. Deciding before releasing would let two drives copying the same
     /// ISO concurrently each see the other's claim and neither delete — the
     /// order is what makes the outcome independent of how they interleave.
-    private func shouldDiscard(cacheKey: String, request: UpdateRequest) async -> Bool {
+    private func shouldDiscard(_ request: UpdateRequest) async -> Bool {
         // The setting is read *first*, before the claim is given up: awaiting the
         // main actor in between would suspend this operation mid-decision, and
         // two drives finishing the same ISO could both release, both resume, and
         // both conclude they were last. Release and check must happen in one
         // uninterrupted run of the actor.
         let wanted = await store.discardsCacheAfterPlacement
-        releaseClaim(of: request)
-        guard wanted, !cacheKey.isEmpty else { return false }
-        return queuedCacheKeys[cacheKey] == nil
-    }
-
-    /// Drops one request's claim on its cache key. Idempotent: it runs at the
-    /// end of a placement and again from `perform`'s defer, and must not
-    /// double-count either way.
-    private func releaseClaim(of request: UpdateRequest) {
-        guard !releasedRequests.contains(request.id),
-              let key = Self.cacheKey(for: request) else { return }
-        releasedRequests.insert(request.id)
-        if let count = queuedCacheKeys[key], count > 1 {
-            queuedCacheKeys[key] = count - 1
-        } else {
-            queuedCacheKeys[key] = nil
-        }
+        guard let key = claims.removeValue(forKey: request.id), wanted else { return false }
+        return !claims.values.contains(key)
     }
 
     /// The cache key an update will use, known before it starts running.
     private static func cacheKey(for request: UpdateRequest) -> String? {
-        guard let sourceURL = request.release.isoURL else { return nil }
-        let published = request.release.fileName.isEmpty
-            ? sourceURL.lastPathComponent : request.release.fileName
-        return DownloadArtifact.cacheKey(sha256: request.release.sha256,
-                                         sourceURL: sourceURL, fileName: published)
+        cacheKey(for: request.release)
+    }
+
+    static func cacheKey(for release: Release) -> String? {
+        guard let sourceURL = release.isoURL else { return nil }
+        return DownloadArtifact.cacheKey(sha256: release.sha256, sourceURL: sourceURL,
+                                         fileName: publishedName(of: release))
+    }
+
+    /// The name the download has at its source, which may be an archive's.
+    private static func publishedName(of release: Release) -> String {
+        release.fileName.isEmpty ? release.isoURL?.lastPathComponent ?? "" : release.fileName
     }
 
     /// PRD §5.4: the user fetched the ISO themselves (Windows), so there is
     /// nothing to download — everything from the pre-flight onwards is identical.
     private func executeManual(_ request: UpdateRequest, sourceFile: URL,
                                fileName: String) async throws -> PlacedISO {
+        try await takeTurn(request, totalBytes: request.release.sizeBytes)
+        while true {
+            do {
+                return try await placeManual(request, sourceFile: sourceFile, fileName: fileName)
+            } catch let short as ShortOfRoom {
+                try await waitForRoom(request, short)
+            }
+        }
+    }
+
+    private func placeManual(_ request: UpdateRequest, sourceFile: URL,
+                             fileName: String) async throws -> PlacedISO {
         let (snapshot, volume, scoped) = try await openDrive(request)
         defer { if scoped { drives.endAccess(volume) } }
         let access = sourceFile.startAccessingSecurityScopedResource()
@@ -405,7 +726,7 @@ actor UpdateEngine {
             throw UpdateError.copyFailed("“\(fileName)” could not be read from the selected location.")
         }
         let local = LocalISO(url: sourceFile, fileName: fileName, sizeBytes: size, cacheKey: "")
-        var placed = try await place(local, request: request, snapshot: snapshot,
+        var placed = try await write(local, request: request, snapshot: snapshot,
                                      volume: volume, finalName: fileName)
         // PRD F64: it is on the drive now, so the download has done its job.
         if !request.isLocalFile, await store.trashesManualSourceAfterPlacement,
@@ -432,9 +753,87 @@ actor UpdateEngine {
         return (try? FileManager.default.trashItem(at: source, resultingItemURL: nil)) != nil
     }
 
-    /// Steps 4–6 of DESIGN §4.5: pre-flight, copy, rename, delete the old ISO.
-    private func place(_ local: LocalISO, request: UpdateRequest, snapshot: DriveUpdateSnapshot,
+    /// Opens the drive as it is now and writes the ISO to it. The connection, the
+    /// bookmark, the ISO folder and the installed file can all have changed
+    /// since the download began, so nothing from before the turn is used.
+    private func place(_ local: LocalISO, request: UpdateRequest,
+                       finalName: String) async throws -> PlacedISO {
+        while true {
+            do {
+                let (snapshot, volume, scoped) = try await openDrive(request)
+                defer { if scoped { drives.endAccess(volume) } }
+                return try await write(local, request: request, snapshot: snapshot,
+                                       volume: volume, finalName: finalName)
+            } catch let short as ShortOfRoom {
+                try await waitForRoom(request, short)
+            }
+        }
+    }
+
+    /// What an update may do to the files on the drive, judged from the drive as
+    /// it is now and what the user confirmed. A rescan can record another file as
+    /// installed at any time, and the user can pin one.
+    private struct Replacement {
+        enum Overwriting { case never, onlyOwnCopy, allowed }
+
+        /// The ISO that may be deleted.
+        var deletableName: String?
+        /// What may happen to a file that already has the new name.
+        var overwriting = Overwriting.onlyOwnCopy
+
+        init(request: UpdateRequest, snapshot: DriveUpdateSnapshot?, finalName: String) {
+            guard !request.deletesNothing else {
+                overwriting = .never
+                return
+            }
+            guard let snapshot else { return }
+            let installed = snapshot.installedFileName
+            let isConfirmed = !request.keepReplacedAsPinned && !snapshot.assignmentIsPinned
+            if let installed, isConfirmed, !snapshot.keepOldVersions, !snapshot.isHeldByAnother(installed),
+               DriveUpdateSnapshot.sameFile(request.replacesFileName, installed) {
+                deletableName = installed
+            }
+            if snapshot.isPinnedByAnother(finalName) {
+                overwriting = .never
+            } else if DriveUpdateSnapshot.sameFile(installed, finalName) {
+                if isConfirmed, DriveUpdateSnapshot.sameFile(request.installedFileName, installed) {
+                    overwriting = .allowed
+                }
+            } else if snapshot.isHeldByAnother(finalName) {
+                // Two channels can lead to the same ISO.
+                overwriting = .allowed
+            }
+        }
+    }
+
+    /// Whether the new ISO may take this place on the drive. `local` is nil
+    /// before the download, when an own copy can't be told from another file.
+    private func mayTake(_ url: URL, for local: LocalISO?, under rule: Replacement.Overwriting) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return true }
+        switch rule {
+        case .never: return false
+        case .allowed: return true
+        case .onlyOwnCopy: return local.map { isOwnCopy(url, of: $0) } ?? true
+        }
+    }
+
+    private func isOwnCopy(_ url: URL, of local: LocalISO) -> Bool {
+        guard !local.cacheKey.isEmpty, let written = writtenFiles[url.path] else { return false }
+        return written == Self.writtenFile(url, cacheKey: local.cacheKey)
+    }
+
+    private static func writtenFile(_ url: URL, cacheKey: String) -> WrittenFile {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return WrittenFile(cacheKey: cacheKey, sizeBytes: (attributes?[.size] as? NSNumber)?.int64Value,
+                           modified: attributes?[.modificationDate] as? Date)
+    }
+
+    /// Steps 5 and 6 of DESIGN §4.5: pre-flight, copy, rename, delete the old ISO.
+    private func write(_ local: LocalISO, request: UpdateRequest, snapshot: DriveUpdateSnapshot,
                        volume: URL, finalName: String) async throws -> PlacedISO {
+        // The pre-flight below may delete the old ISO to make room, before the
+        // copy looks at the flag for the first time.
+        try throwIfCancelled(request)
         let manager = FileManager.default
         let folder = DriveAccess.isoFolderURL(volume: volume, isoFolder: snapshot.isoFolder)
         do {
@@ -457,43 +856,41 @@ actor UpdateEngine {
             }
         }
 
-        // The old ISO this update replaces — the only file we are ever allowed
-        // to delete (PRD F22), and only when the drive replaces rather than keeps.
-        // PRD F35: a kept-as-pinned copy is off-limits for exactly the same
-        // reasons the drive-level "keep old versions" setting is — including the
-        // pre-flight, which may not count its bytes as reclaimable.
-        let keepsOldFile = snapshot.keepOldVersions || request.keepReplacedAsPinned
-        // PRD F61. The file being replaced plays two different parts, and
-        // conflating them is what made a same-named replacement impossible:
+        guard !snapshot.assignmentIsPinned else { throw UpdateError.nowKeptAsIs(title: request.title) }
+
+        // The old ISO this update replaces: the only file we are ever allowed to
+        // delete (PRD F22), and only when the user confirmed that very file, no
+        // other assignment holds it and the drive replaces rather than keeps. A
+        // kept file's bytes (PRD F6, F35) are not reclaimable either.
+        let replacement = Replacement(request: request, snapshot: snapshot, finalName: finalName)
+        // PRD F61. The file being replaced plays two different parts:
         //
-        //  * its bytes are *reclaimable*, whatever it is called — deleting it
+        //  * its bytes are *reclaimable*, whatever it is called: deleting it
         //    before the copy frees exactly that much;
         //  * only a *differently* named one is deleted afterwards, because the
         //    rename at the end already overwrote a file sharing the new name.
-        //
-        // Reading the second rule into the first is what produced "8.47 GB
-        // short" on a stick already holding 8.47 GB of the very file being
-        // replaced.
-        // What is on the drive now, whatever becomes of it. PRD F35 still needs
-        // this name when the user asked to keep the outgoing file as a pin, so
-        // it is deliberately *not* gated on `keepsOldFile`.
-        let installedName = snapshot.installedFileName
-        let oldName = installedName.flatMap { $0 == finalName ? nil : $0 }
-        let oldURL = oldName.map { folder.appendingPathComponent($0) }
-        // The bytes that may be freed before the copy: any name, but only when
-        // the drive is replacing rather than keeping. A file the user asked to
-        // keep is not Isotope's to spend.
-        let replacedURL = keepsOldFile ? nil : installedName.map { folder.appendingPathComponent($0) }
+        let replacedURL = replacement.deletableName.map { folder.appendingPathComponent($0) }
         let reclaimable = replacedURL.flatMap(Self.fileSize) ?? 0
+        // What is on the drive now, whatever becomes of it. PRD F35 needs the
+        // name to pin the outgoing file.
+        let oldName = snapshot.installedFileName.flatMap {
+            DriveUpdateSnapshot.sameFile($0, finalName) ? nil : $0
+        }
+
+        let finalURL = folder.appendingPathComponent(finalName)
+        let wouldReplace = UpdateError.wouldReplace(fileName: finalName, driveName: snapshot.driveName)
+        guard mayTake(finalURL, for: local, under: replacement.overwriting) else { throw wouldReplace }
 
         // Free space is re-read here, not before the download: a long download
         // gives the user plenty of time to fill the stick from elsewhere.
         let available = (try? drives.volumeInfo(at: volume))?.availableBytes ?? 0
+        let keptName = replacement.deletableName == nil ? snapshot.installedFileName : nil
         let plan = SpacePlan(requiredBytes: local.sizeBytes, availableBytes: available,
                              reclaimableBytes: reclaimable)
         guard plan.fits else {
-            throw UpdateError.insufficientSpace(shortfallBytes: plan.shortfallBytes,
-                                                driveName: snapshot.driveName)
+            throw ShortOfRoom(reason: .insufficientSpace(shortfallBytes: plan.shortfallBytes,
+                                                         driveName: snapshot.driveName,
+                                                         keptFileName: keptName))
         }
 
         // PRD F18: when it only fits once the old file is gone, the old file
@@ -503,6 +900,10 @@ actor UpdateEngine {
         // cannot take the copy's own input with it.
         var removedEarly = false
         if plan.requiresReclaimFirst, let replacedURL {
+            // After this the drive has neither ISO until the copy is done.
+            guard Self.isIntact(local) else {
+                throw UpdateError.copyFailed("“\(local.fileName)” could not be read any more. Nothing on “\(snapshot.driveName)” was changed. Start the update again.")
+            }
             try? manager.removeItem(at: replacedURL)
             removedEarly = true
         }
@@ -552,7 +953,8 @@ actor UpdateEngine {
                 // pre-flight's estimate was evidently optimistic, so quote the
                 // shortfall the copy discovered rather than the one it predicted.
                 throw UpdateError.insufficientSpace(shortfallBytes: max(0, local.sizeBytes - bytesWritten),
-                                                    driveName: snapshot.driveName)
+                                                    driveName: snapshot.driveName,
+                                                    keptFileName: keptName)
             case .io(let message): throw UpdateError.copyFailed(message)
             }
         }
@@ -570,34 +972,52 @@ actor UpdateEngine {
         }
 
         await store.updateOperationPhase(id: request.id, phase: .finishing, totalBytes: local.sizeBytes)
-        let finalURL = folder.appendingPathComponent(finalName)
+        // The copy took minutes, in which the user can have pinned an ISO.
+        let current = await store.updateSnapshot(driveID: request.driveID, assignmentID: request.assignmentID)
+        let allowed = Replacement(request: request, snapshot: current, finalName: finalName)
+        if current?.assignmentIsPinned == true, !removedEarly {
+            try? manager.removeItem(at: partURL)
+            throw UpdateError.nowKeptAsIs(title: request.title)
+        }
         do {
             if manager.fileExists(atPath: finalURL.path) {
                 guard !request.isLocalFile else {
                     throw UpdateError.copyFailed("A file with that name appeared on the drive during the copy. Nothing was replaced.")
                 }
+                // The one that was there is gone, so this is somebody else's.
+                let rule: Replacement.Overwriting = removedEarly && oldName == nil && allowed.overwriting == .allowed
+                    ? .onlyOwnCopy : allowed.overwriting
+                guard mayTake(finalURL, for: local, under: rule) else { throw wouldReplace }
                 try manager.removeItem(at: finalURL)
             }
             try manager.moveItem(at: partURL, to: finalURL)
+            writtenFiles[finalURL.path] = Self.writtenFile(finalURL, cacheKey: local.cacheKey)
+        } catch let error as UpdateError {
+            try? manager.removeItem(at: partURL)
+            throw error
         } catch {
             try? manager.removeItem(at: partURL)
             throw UpdateError.copyFailed(error.localizedDescription)
         }
 
         var removedName: String?
-        if let oldURL, let oldName, !keepsOldFile {
+        if let oldName, oldName == replacement.deletableName {
+            let oldURL = folder.appendingPathComponent(oldName)
             if removedEarly {
                 removedName = oldName
-            } else if manager.fileExists(atPath: oldURL.path) {
+            } else if allowed.deletableName == oldName, manager.fileExists(atPath: oldURL.path) {
                 try? manager.removeItem(at: oldURL)
                 removedName = oldName
             }
         }
         // Only what the user asked to pin: a drive-level "keep old versions"
-        // leaves the file alone as before, untracked.
+        // leaves the file alone as before, untracked. A file that another
+        // assignment holds needs no pin of its own.
         let retainedName = request.keepReplacedAsPinned && !snapshot.keepOldVersions
-            ? oldName.flatMap { manager.fileExists(atPath: folder.appendingPathComponent($0).path) ? $0 : nil }
-            : nil
+            ? oldName.flatMap { name in
+                (current ?? snapshot).isHeldByAnother(name)
+                    || !manager.fileExists(atPath: folder.appendingPathComponent(name).path) ? nil : name
+            } : nil
         return PlacedISO(fileName: finalName, version: request.release.version,
                          removedFileName: removedName, sizeBytes: local.sizeBytes,
                          retainedFileName: retainedName)
@@ -614,6 +1034,15 @@ actor UpdateEngine {
             return "The copy came out at \(landed) instead of \(wanted). It was discarded; try again."
         }
         return "Only \(landed) of the \(wanted) ISO reached “\(driveName)”. The drive filled up. The partial file was discarded; free up space and try again."
+    }
+
+    /// Whether the source is still there, whole and readable. By path, because a
+    /// URL remembers the size it was asked for before.
+    private static func isIntact(_ local: LocalISO) -> Bool {
+        guard fileSize(URL(fileURLWithPath: local.url.path)) == local.sizeBytes,
+              let handle = try? FileHandle(forReadingFrom: local.url) else { return false }
+        try? handle.close()
+        return true
     }
 
     private static func fileSize(_ url: URL) -> Int64? {
