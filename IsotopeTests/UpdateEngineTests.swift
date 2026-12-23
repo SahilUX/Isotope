@@ -471,6 +471,53 @@ final class UpdateEngineTests: XCTestCase {
         XCTAssertFalse(onDrive(DownloadArtifact.partFileName(for: fixture.release.fileName)))
     }
 
+    func testAFileThatAppearsDuringAResumedCopyIsNotOverwritten() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        let final = volume.appendingPathComponent(fixture.release.fileName)
+        let writer = fixture.writer
+        fixture.provider.beforeReturn = {
+            writer.onVolumeInfo = { try? Data(count: 1024).write(to: final) }
+        }
+        XCTAssertTrue(fixture.store.resumeInterruptedDownload(try interrupted(fixture)))
+        await waitUntil { fixture.store.operations.first?.isActive == false }
+
+        XCTAssertTrue(try XCTUnwrap(fixture.store.operations.first?.errorMessage).contains("nothing was replaced"))
+        XCTAssertEqual(try Data(contentsOf: final).count, 1024)
+        XCTAssertFalse(onDrive(DownloadArtifact.partFileName(for: fixture.release.fileName)))
+    }
+
+    /// Adds a pinned assignment that holds `file` beside the fixture's tracker.
+    private func pin(_ file: InstalledISO, in fixture: Fixture) {
+        var drive = fixture.store.drive(id: fixture.driveID)!
+        drive.assignments.append(Assignment(entryID: "ubuntu", channelID: "lts",
+                                            installed: file, updatePolicy: .keepAsIs))
+        fixture.store.updateDrive(drive)
+    }
+
+    func testAConfirmedUpdateNeverOverwritesAPinnedISOOfTheSameName() async throws {
+        let fixture = try await makeFixture()
+        let pinned = InstalledISO(fileName: fixture.release.fileName, version: .parse("24.04.1"),
+                                  placedByApp: true)
+        let file = volume.appendingPathComponent(pinned.fileName)
+        try TestFiles.write(file, size: 1024)
+        pin(pinned, in: fixture)
+        await run(fixture)
+
+        XCTAssertTrue(try XCTUnwrap(fixture.store.operations.first?.errorMessage).contains("nothing was replaced"))
+        XCTAssertEqual(try Data(contentsOf: file).count, 1024)
+    }
+
+    func testAConfirmedUpdateKeepsAnOldISOThatAPinAlsoHolds() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        pin(oldISO, in: fixture)
+        await run(fixture)
+
+        XCTAssertEqual(fixture.store.operations.first?.phase, .completed)
+        XCTAssertTrue(onDrive(oldISO.fileName))
+        XCTAssertTrue(onDrive(fixture.release.fileName))
+        XCTAssertEqual(fixture.store.drive(id: fixture.driveID)?.assignments.count, 2)
+    }
+
     func testAReleaseWithoutAChecksumIsNotResumed() async throws {
         let fixture = try await makeFixture(installed: oldISO, sha256: nil)
         let download = try interrupted(fixture)

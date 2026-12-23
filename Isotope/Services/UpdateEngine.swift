@@ -11,7 +11,7 @@ enum UpdateError: LocalizedError, Equatable {
     case windowsManual(entryName: String)
     /// `keptOldVersion`: the ISO on the drive was not to be deleted for this one.
     case insufficientSpace(shortfallBytes: Int64, driveName: String, keptOldVersion: Bool)
-    /// A resume met a file it may not replace without a new confirmation (PRD F84).
+    /// The new name belongs to a file this update may not replace (PRD F84).
     case wouldReplace(fileName: String, driveName: String)
     case checksumMismatch(fileName: String)
     case downloadFailed(String)
@@ -39,7 +39,7 @@ enum UpdateError: LocalizedError, Equatable {
             }
             return "“\(driveName)” does not have room for this ISO. It is \(needed) short, even after removing the version being replaced. Free up space and try again."
         case .wouldReplace(let fileName, let driveName):
-            return "“\(fileName)” is already on “\(driveName)”, and nothing was replaced. Confirm the update again on the drive's page."
+            return "“\(fileName)” is already on “\(driveName)”, and nothing was replaced. Move or rename that file, then start the update from the drive's page."
         case .checksumMismatch(let fileName):
             return "Checksum mismatch on “\(fileName)”. The download was corrupted or the source's checksum file is stale. The file was discarded; try again."
         case .downloadFailed(let message):
@@ -89,7 +89,13 @@ struct DriveUpdateSnapshot: Sendable {
     var isoFolder: String
     var keepOldVersions: Bool
     var installedFileName: String?
+    /// Files the drive's other assignments hold, pinned ones included.
+    var otherFileNames: [String] = []
     var isConnected: Bool
+
+    func isHeldByAnother(_ name: String) -> Bool {
+        otherFileNames.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+    }
 }
 
 /// The result of a successful operation, written back to the assignment.
@@ -451,7 +457,7 @@ actor UpdateEngine {
     private func refuseReplacing(_ finalName: String, request: UpdateRequest,
                                  snapshot: DriveUpdateSnapshot, volume: URL) throws {
         let folder = DriveAccess.isoFolderURL(volume: volume, isoFolder: snapshot.isoFolder)
-        guard request.deletesNothing, FileManager.default.fileExists(
+        guard request.deletesNothing || snapshot.isHeldByAnother(finalName), FileManager.default.fileExists(
             atPath: folder.appendingPathComponent(finalName).path) else { return }
         throw UpdateError.wouldReplace(fileName: finalName, driveName: snapshot.driveName)
     }
@@ -487,7 +493,9 @@ actor UpdateEngine {
         // PRD F35: a kept-as-pinned copy is off-limits for exactly the same
         // reasons the drive-level "keep old versions" setting is — including the
         // pre-flight, which may not count its bytes as reclaimable.
-        let keepsOldFile = snapshot.keepOldVersions || request.keepReplacedAsPinned || request.deletesNothing
+        let sharesOldFile = snapshot.installedFileName.map(snapshot.isHeldByAnother) ?? false
+        let keepsOldFile = snapshot.keepOldVersions || request.keepReplacedAsPinned
+            || request.deletesNothing || sharesOldFile
         // PRD F61. The file being replaced plays two different parts, and
         // conflating them is what made a same-named replacement impossible:
         //
@@ -610,6 +618,9 @@ actor UpdateEngine {
         }
         do {
             if manager.fileExists(atPath: finalURL.path) {
+                guard !request.deletesNothing else {
+                    throw UpdateError.wouldReplace(fileName: finalName, driveName: snapshot.driveName)
+                }
                 guard !request.isLocalFile else {
                     throw UpdateError.copyFailed("A file with that name appeared on the drive during the copy. Nothing was replaced.")
                 }
@@ -632,7 +643,7 @@ actor UpdateEngine {
         }
         // Only what the user asked to pin: a drive-level "keep old versions"
         // leaves the file alone as before, untracked.
-        let retainedName = request.keepReplacedAsPinned && !snapshot.keepOldVersions
+        let retainedName = request.keepReplacedAsPinned && !snapshot.keepOldVersions && !sharesOldFile
             ? oldName.flatMap { manager.fileExists(atPath: folder.appendingPathComponent($0).path) ? $0 : nil }
             : nil
         return PlacedISO(fileName: finalName, version: request.release.version,

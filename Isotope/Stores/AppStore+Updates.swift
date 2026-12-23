@@ -475,9 +475,13 @@ extension AppStore {
             return "The release has changed since this download was confirmed. Confirm the update again on the drive's page."
         }
         let newName = DownloadArtifact.placedFileName(for: release) ?? ""
-        if let existing = drive.assignments.compactMap(\.installed?.fileName).first(where: {
-            $0.caseInsensitiveCompare(newName) == .orderedSame
-        }) {
+        let holder = drive.assignments.first {
+            $0.installed?.fileName.caseInsensitiveCompare(newName) == .orderedSame
+        }
+        if let holder, let existing = holder.installed?.fileName {
+            guard holder.id == assignment.id else {
+                return "“\(existing)” is already on the drive and belongs to another ISO you track. Move or rename that file, then start the update from the drive's page."
+            }
             return "“\(existing)” is already on the drive under the same name. Confirm the update again on the drive's page; it carries on from what is already downloaded."
         }
         return nil
@@ -506,6 +510,8 @@ extension AppStore {
                                    isoFolder: drive.isoFolder,
                                    keepOldVersions: drive.keepOldVersions,
                                    installedFileName: assignment?.installed?.fileName,
+                                   otherFileNames: drive.assignments.filter { $0.id != assignmentID }
+                                       .compactMap(\.installed?.fileName),
                                    isConnected: isConnected(drive))
     }
 
