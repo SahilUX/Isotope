@@ -69,6 +69,12 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
     var totalBytes: Int64?
     var bytesPerSecond: Double?
     var eta: TimeInterval?
+    /// PRD F82: the host the download is coming from.
+    var serverHost: String?
+    /// Set only while bytes are arriving from it.
+    var downloadServer: String? {
+        phase == .downloading && !isPaused && !isCancelling ? serverHost : nil
+    }
     var startedAt = Date()
     var finishedAt: Date?
     /// Set once the download is identified, so pause/cancel can reach it.
@@ -490,6 +496,8 @@ extension AppStore {
             if let total = progress.totalBytes, total > 0 { operation.totalBytes = total }
             operation.bytesPerSecond = progress.bytesPerSecond
             operation.eta = progress.eta
+            // A report still queued when Pause was pressed must not outlive it.
+            operation.serverHost = operation.isPaused ? nil : progress.serverHost
         }
     }
 
@@ -500,11 +508,15 @@ extension AppStore {
             if let totalBytes { operation.totalBytes = totalBytes }
             operation.bytesPerSecond = nil
             operation.eta = nil
+            operation.serverHost = nil
         }
     }
 
     func markOperationPaused(id: UUID, paused: Bool) {
-        mutateOperation(id: id) { $0.isPaused = paused }
+        mutateOperation(id: id) {
+            $0.isPaused = paused
+            $0.serverHost = nil
+        }
     }
 
     /// Terminal step: write the assignment back, log history, release the

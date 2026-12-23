@@ -406,3 +406,7 @@ The hold is **not** released by an unplug, unmount or unregister. Those forget t
 
 `VentoyLayout.presence(in:)` (IsotopeCore) is the three-way decision over `VentoyEvidence`; nil evidence means the device is not listed, and `presence(across:)` answers unknown when devices sharing the volume UUID disagree. A positive signal wins even on a partial scan; "not found" requires a complete partition list with offsets. `AppStore.ventoyCheck(forVolumeAt:)` shares `registerDrive`'s refusals, so nobody is warned about a volume that could not be registered anyway, and registers nothing. `RegisterDriveSheet` refreshes the device list, asks, and either registers or shows the warning; Register Anyway has no default key and checks again: it passes the warning only for the volume UUID it was about.
 
+
+## 28. The download server (implements PRD F82)
+
+`TransferProgress.serverHost` is filled from the transfer task's current request, so it follows redirects and is known for a transfer resumed after a relaunch. `UpdateOperationState.downloadServer` hides it outside an unpaused download, and pausing or resuming forgets it until bytes arrive. The sheet shows it on its own line; rows do not, to keep their width. The history line still names the mirror the transfer started from.

@@ -407,3 +407,7 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - Several attached devices with the same volume UUID that disagree count as "can't tell". "Register Anyway" covers only the volume it warned about; a different volume at that path is checked again.
   - Existing registrations are not re-checked.
 
+
+## 36. Naming the download server (2026-12-23)
+
+- **F82** **The server is named while downloading.** Activity's detail and the ISO's sheet show the host that is sending the file, after any redirect. Nothing is shown while probing, verifying, copying or paused, or if the host is unknown.

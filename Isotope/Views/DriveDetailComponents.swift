@@ -50,6 +50,8 @@ struct OperationProgressView: View {
     let operation: UpdateOperationState
     /// Rows keep the bar short; sheets let it run the width.
     var barWidth: CGFloat? = 90
+    /// PRD F82: the host is only worth its width in a sheet.
+    var showsServer = false
 
     var body: some View {
         let phase = operation.isCancelling ? "Cancelling…"
@@ -73,6 +75,11 @@ struct OperationProgressView: View {
                         .font(.meta)
                         .foregroundStyle(Brand.muted)
                         .monospacedDigit()
+                }
+                if showsServer, let host = operation.downloadServer {
+                    Text("from \(host)")
+                        .font(.meta)
+                        .foregroundStyle(Brand.muted)
                 }
             }
             .lineLimit(1)
