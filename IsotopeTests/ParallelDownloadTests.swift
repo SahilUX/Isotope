@@ -434,7 +434,7 @@ final class ParallelDownloadTests: XCTestCase {
 
     /// A resume shows no confirmation, so it is held to the one before the quit.
     func testAResumedDownloadDeletesOnlyWhatWasConfirmed() async throws {
-        for confirmed in [nil, "before.iso"] {
+        for keeps in [true, false] {
             let fixture = try await makeFixture()
             var a = try request("a", replacing: "before.iso", in: fixture)
             a.release.sha256 = "abc"
@@ -443,9 +443,11 @@ final class ParallelDownloadTests: XCTestCase {
             XCTAssertTrue(fixture.store.resumeInterruptedDownload(InterruptedDownload(
                 id: try XCTUnwrap(UpdateEngine.cacheKey(for: a.release)), sourceURL: a.release.isoURL!,
                 fileName: "a.iso", sha256: "abc", driveID: a.driveID,
-                assignmentID: a.assignmentID, installedFileName: confirmed, replacesFileName: confirmed)))
+                assignmentID: a.assignmentID, installedFileName: "before.iso",
+                replacesFileName: keeps ? nil : "before.iso", confirmedVersion: a.release.version.raw,
+                keepsOldVersions: false, keepsReplacedAsPinned: keeps, isoFolder: "")))
             await waitUntil { fixture.store.operations.first?.phase == .completed }
-            XCTAssertEqual(try files(), confirmed == nil ? ["a.iso", "before.iso"] : ["a.iso"])
+            XCTAssertEqual(try files(), keeps ? ["a.iso", "before.iso"] : ["a.iso"])
             try tearDownWithError()
             try setUpWithError()
         }

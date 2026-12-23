@@ -28,7 +28,7 @@ final class MirrorSelectionTests: XCTestCase {
         return DownloadManager(cache: ISOCache(locations: locations), locations: locations,
                                hashing: CryptoKitHashing(), maxConcurrent: 2,
                                sessionConfiguration: configuration,
-                               prober: prober, probesMirrors: probesMirrors)
+                               reconnectWait: { _ in }, prober: prober, probesMirrors: probesMirrors)
     }
 
     /// A unique file name per test, so the stub's visit log is per test.
@@ -226,7 +226,9 @@ final class MirrorSelectionTests: XCTestCase {
         } catch let error as DownloadError {
             guard case .transport = error else { return XCTFail("expected the last source's error, got \(error)") }
         }
-        XCTAssertEqual(MirrorStubProtocol.visits(for: name), ["refuses.test", "drops.test"])
+        // A lost connection is tried again (PRD F85), each time from the top of the ranking.
+        XCTAssertEqual(MirrorStubProtocol.visits(for: name),
+                       Array(repeating: ["refuses.test", "drops.test"], count: 5).flatMap { $0 })
     }
 
     // MARK: - Cancel and pause during the probe

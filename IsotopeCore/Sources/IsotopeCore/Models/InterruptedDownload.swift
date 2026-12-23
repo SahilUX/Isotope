@@ -24,9 +24,14 @@ public struct InterruptedDownload: Codable, Identifiable, Hashable, Sendable {
     public var channelID: String?
     public var assignmentID: UUID?
     /// The installed ISO the update was confirmed for, and the one it may
-    /// delete. Nil in records written before they existed: nothing is deleted.
+    /// delete. Nil in older records and for an addition.
     public var installedFileName: String?
     public var replacesFileName: String?
+    /// The rest of what was confirmed (PRD F86). Nil in older records.
+    public var confirmedVersion: String?
+    public var keepsOldVersions: Bool?
+    public var keepsReplacedAsPinned: Bool?
+    public var isoFolder: String?
     public var interruptedAt: Date
     /// True when the user paused it deliberately rather than losing it to a
     /// crash, a network drop or a quit — the resume offer words itself differently.
@@ -38,7 +43,9 @@ public struct InterruptedDownload: Codable, Identifiable, Hashable, Sendable {
                 channelID: String? = nil, assignmentID: UUID? = nil,
                 interruptedAt: Date = Date(), wasPaused: Bool = false,
                 startedFromURL: URL? = nil, installedFileName: String? = nil,
-                replacesFileName: String? = nil) {
+                replacesFileName: String? = nil, confirmedVersion: String? = nil,
+                keepsOldVersions: Bool? = nil, keepsReplacedAsPinned: Bool? = nil,
+                isoFolder: String? = nil) {
         self.id = id
         self.sourceURL = sourceURL
         self.startedFromURL = startedFromURL
@@ -53,8 +60,21 @@ public struct InterruptedDownload: Codable, Identifiable, Hashable, Sendable {
         self.assignmentID = assignmentID
         self.installedFileName = installedFileName
         self.replacesFileName = replacesFileName
+        self.confirmedVersion = confirmedVersion
+        self.keepsOldVersions = keepsOldVersions
+        self.keepsReplacedAsPinned = keepsReplacedAsPinned
+        self.isoFolder = isoFolder
         self.interruptedAt = interruptedAt
         self.wasPaused = wasPaused
+    }
+
+    /// Nil when the record does not hold all of it.
+    public var confirmed: ConfirmedUpdate? {
+        guard let confirmedVersion, let keepsOldVersions, let keepsReplacedAsPinned, let isoFolder
+        else { return nil }
+        return ConfirmedUpdate(cacheKey: id, hasChecksum: sha256?.isEmpty == false, version: confirmedVersion,
+                               installedFileName: installedFileName, keepsOldVersions: keepsOldVersions,
+                               keepsReplacedAsPinned: keepsReplacedAsPinned, isoFolder: isoFolder)
     }
 
     /// Progress to show next to the resume offer, when the size is known.

@@ -64,6 +64,10 @@ Your original file stays in place, regardless of the download cleanup settings. 
 
 ISOs for the same drive download side by side, up to **Concurrent downloads** in Settings (2 by default, counted across all drives). They are still copied to a drive one at a time, in the order the downloads finish; one that is ready early shows "Waiting for the drive". An ISO that does not fit yet waits for the updates you confirmed before it, in case they free the space. Only the ISO named when you confirmed is ever replaced: if the drive holds another one by then, or you set it to be kept, that file stays. When the cache limit or the free space on your Mac has no room for another ISO, or its size can't be found out, it waits until the one before it is on the drive.
 
+## When the connection drops
+
+A download that loses its connection carries on by itself from where it stopped. It tries up to four times, after 5, 15, 45 and 120 seconds, and starts counting again once another 16 MB have arrived. Activity shows **Reconnecting** meanwhile, other queued downloads run, and you can pause or cancel as usual. If the connection stays away, the download fails and what had arrived is kept. **Resume** on the failed download in Activity carries on from there, without a restart; if nothing was kept, the button says **Start Over**. If the release, the ISO on the drive or the drive's settings changed since you confirmed the update, you confirm it again first.
+
 ## Downloading from the fastest mirror
 
 One distribution server can be slow or far away from you. For entries whose publishers run official mirror networks (Ubuntu and its flavours, Debian, Kali, MX Linux, FreeBSD and Tails), the catalog lists a few long-lived https mirrors on different continents. Before a download starts, Isotope requests the first 1 MiB of the file from the original server and from each mirror at the same time, and uses the fastest. This takes a few seconds at most, and Activity shows **Finding the fastest mirror** while it runs.
@@ -126,7 +130,7 @@ After every check for new releases (at launch, on the timer and when you ask), I
 
 Every assignment has an update policy. **Track latest** is the default: it counts toward staleness and gets update prompts. **Keep as is** pins the assignment, which is never counted as stale, never updated, and whose file is never touched.
 
-Because of this, one Ventoy drive can hold several versions of the same OS: one tracking the latest release, plus any number pinned. When you confirm an update, each item offers *"Keep current version on the drive as a pinned copy"*. Instead of deleting the outgoing ISO, it becomes its own pinned assignment. That's the intended way to accumulate versions deliberately. A download resumed after a quit replaces only the ISO you confirmed. If you chose to keep that one, or an earlier version of Isotope started the download, it deletes and overwrites nothing. If the release changed meanwhile or can't be checked, you confirm the update again on the drive's page.
+Because of this, one Ventoy drive can hold several versions of the same OS: one tracking the latest release, plus any number pinned. When you confirm an update, each item offers *"Keep current version on the drive as a pinned copy"*. Instead of deleting the outgoing ISO, it becomes its own pinned assignment. That's the intended way to accumulate versions deliberately. A resumed download remembers that choice and replaces only the ISO you confirmed. If an earlier version of Isotope started the download, or something changed meanwhile, you confirm the update again. The confirmation warns you when the new ISO has the same file name as one that belongs to another system on the drive, and names both.
 
 ---
 
@@ -245,7 +249,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 461 unit tests in `IsotopeCore`, 549 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 473 unit tests in `IsotopeCore`, 590 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 
