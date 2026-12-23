@@ -390,7 +390,9 @@ final class VentoyReadReservationTests: XCTestCase {
                               fileName: "a.iso", sha256: "00", sizeBytes: 10)
         return FlashRequest(driveID: drive.id, driveName: drive.displayName, assignmentID: UUID(), entryID: "x",
                             channelID: "y", title: "X", release: release, bsdName: bsdName, deviceName: "Stick",
-                            verifyAfterWrite: false)
+                            verifyAfterWrite: false,
+                            expectedHardwareID: drive.hardwareID ?? HardwareID(vendorID: 0, productID: 0, serialNumber: nil),
+                            expectedSizeBytes: 64 << 30)
     }
 
     func testAFlashInFlightOnADiskBlocksAChecksStartThereWhateverARegistrationThinks() async throws {
@@ -716,6 +718,23 @@ final class VentoyReadReservationTests: XCTestCase {
         await task.value
         XCTAssertNotNil(reader.beginRefusal)
         XCTAssertTrue(store.ventoyReadHolds.isEmpty)
+    }
+
+    func testAFlashOnTheDiskTheReaderFoundRefusesTheReadEvenIfTheDeviceListSaysAnother() async throws {
+        for (target, refused) in [("disk6", true), ("disk4", true), ("disk9", false)] {
+            let reader = StagedReader(disk: "disk6", waitsBeforeBegin: true)
+            let (store, drive) = try await makeStore(reader: reader, folder: target)
+            // The list still has the Ventoy stick on disk4; the reader finds it on disk6.
+            store.attachedDevices = [device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: "V", vendor: 3)]
+            let flashed = try store.registerFlashedDrive(
+                device: device("disk9", volumeUUIDs: ["FL"], serial: "F", vendor: 4), entryID: "x", channelID: "y")
+            let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+            store.beginFlashOperation(for: flashRequest(for: flashed, bsdName: target))
+            reader.releaseEverything()
+            await task.value
+            XCTAssertEqual(reader.beginRefusal, refused ? "Wait for the flash to finish" : nil, target)
+            XCTAssertTrue(store.ventoyReadHolds.isEmpty, target)
+        }
     }
 
     // MARK: - Admission: check and marker are one step

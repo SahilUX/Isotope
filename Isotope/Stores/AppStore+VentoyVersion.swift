@@ -275,15 +275,16 @@ extension AppStore {
     /// registration thinks its device is, so a read can never start on a disk with
     /// a flash in flight. A registration marked busy with no recorded target, or a
     /// disk that cannot be named, blocks conservatively.
-    private func flashBlocker(forVentoyDrive drive: ManagedDrive) -> String? {
+    ///
+    /// `foundDisk` is the disk the reader found. The device list can lag behind
+    /// it, so a flash on either that disk or the listed one blocks.
+    private func flashBlocker(forVentoyDrive drive: ManagedDrive, foundDisk: String? = nil) -> String? {
         let targets = Set(flashTargetDisks.values)
         let flashing = drives.filter { $0.isFlashed && isBusyWithOperations($0) }
         guard !targets.isEmpty || !flashing.isEmpty else { return nil }
-        guard let disk = wholeDiskName(for: drive) else { return "Wait for the flash to finish" }
-        if targets.contains(disk) || flashing.contains(where: { wholeDiskName(for: $0) == disk }) {
-            return "Wait for the flash to finish"
-        }
-        return nil
+        let disks = Set([wholeDiskName(for: drive), foundDisk].compactMap { $0 })
+        let flashedDisks = targets.union(flashing.compactMap { wholeDiskName(for: $0) })
+        return disks.isEmpty || !disks.isDisjoint(with: flashedDisks) ? "Wait for the flash to finish" : nil
     }
 
     // MARK: Running a check
@@ -346,7 +347,7 @@ extension AppStore {
         }
         let wholeDisk = disk.bsdName
         if isBusyWithOperations(drive) { return "The drive became busy during the check. Check again when it is idle." }
-        if let flash = flashBlocker(forVentoyDrive: drive) { return flash }
+        if let flash = flashBlocker(forVentoyDrive: drive, foundDisk: wholeDisk) { return flash }
         if isAdmissionPending(driveID: drive.id, wholeDisk: wholeDisk) {
             return Self.admissionPendingReason + ". Check again when it is idle."
         }
