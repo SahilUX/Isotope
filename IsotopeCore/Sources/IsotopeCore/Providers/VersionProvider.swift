@@ -41,16 +41,18 @@ public struct VersionResolver: VersionProvider {
 
 extension VersionProvider {
     /// Runs an optional `IndexStep` and returns the URL the real request should use.
-    func resolveTarget(base: URL, index: IndexStep?, http: HTTPClient) async throws -> URL {
-        try await resolveTargets(base: base, index: index, http: http, limit: 1)[0]
+    func resolveTarget(base: URL, index: IndexStep?, http: HTTPClient,
+                       headers: [String: String] = [:]) async throws -> URL {
+        try await resolveTargets(base: base, index: index, http: http, limit: 1,
+                                 headers: headers)[0]
     }
 
     /// The index's versions as target URLs, newest first, at most `limit` of
     /// them. Never empty: no match in the index throws.
     func resolveTargets(base: URL, index: IndexStep?, http: HTTPClient,
-                        limit: Int) async throws -> [URL] {
+                        limit: Int, headers: [String: String] = [:]) async throws -> [URL] {
         guard let index else { return [base] }
-        let response = try await http.requireData(from: index.url)
+        let response = try await http.requireData(from: index.url, headers: headers)
         let text = response.text
         let matcher = try PatternMatcher(index.pattern)
         let versions: [VersionToken] = matcher.matches(in: text).compactMap { groups in

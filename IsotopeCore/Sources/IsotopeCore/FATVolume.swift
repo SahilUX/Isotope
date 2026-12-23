@@ -5,7 +5,7 @@ import Foundation
 /// `Data`, the app hands in an aligned raw-device read.
 public typealias FATByteReader = (_ offset: UInt64, _ length: Int) -> Data?
 
-/// A read-only view of a FAT12, FAT16 or FAT32 volume (PRD F75): just enough
+/// A read-only view of a FAT12, FAT16 or FAT32 volume (PRD F76): just enough
 /// to walk from the root directory down to one file and read its bytes.
 ///
 /// Every number in the image is untrusted. Each field is range-checked before
@@ -338,7 +338,7 @@ public struct FATVolume {
 }
 
 /// Ventoy's VTOYEFI partition: a FAT16 volume whose `/grub/grub.cfg` records
-/// the installed Ventoy release (PRD F75).
+/// the installed Ventoy release (PRD F76).
 public enum VentoyEFIImage {
     /// `grub.cfg` is about 90 KB; anything past this is not Ventoy's.
     public static let maximumConfigBytes = 1 << 20
@@ -395,7 +395,7 @@ public enum VentoyEFIImage {
     }
 }
 
-/// Reads a raw device the way a raw device wants to be read (PRD F75):
+/// Reads a raw device the way a raw device wants to be read (PRD F76):
 /// whole, aligned blocks, nothing beyond the partition, and never more than a
 /// fixed budget in total, however the parser behaves.
 ///

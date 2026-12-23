@@ -16,53 +16,71 @@ struct WindowsManualSheet: View {
     @State private var isHashing = false
     @State private var hashError: String?
     /// PRD F49: where the opt-in "ask Microsoft directly" attempt has got to.
-    @State private var attempt: AutoAttempt = .notTried
+    @State private var flow = WindowsAutoDownloadFlow()
 
-    /// The attempt has exactly three honest outcomes, and the sheet says which.
-    private enum AutoAttempt: Equatable {
+    /// Where the attempt is, and the sheet says which.
+    enum AutoAttempt: Equatable {
         case notTried
         case trying
-        /// Microsoft answered with a link; the normal pipeline has it now.
-        case started(String)
-        /// Refused or failed. Carries Microsoft's own words where they gave any;
-        /// the manual steps below stand either way.
+        /// Microsoft answered with an allowed link. Nothing is downloaded or
+        /// placed yet: the sheet names the file, the drive and whether the
+        /// download is verified, and waits for the user to confirm.
+        case awaitingConfirmation(WindowsResolvedDownload)
+        /// The user confirmed; the normal pipeline has the link now.
+        /// `verified` is whether a SHA-256 came with the link: without one the
+        /// download is unverified (PRD F21), and the sheet says so.
+        case started(fileName: String, verified: Bool)
+        /// The user cancelled at the confirmation. Nothing was downloaded or
+        /// placed; the manual steps below stand.
+        case cancelled(fileName: String)
+        /// Microsoft said no. Carries their own words where they gave any; the
+        /// manual steps below stand.
         case refused(String)
+        /// No usable answer, or a link Isotope declined (not HTTPS, or not on
+        /// Microsoft's download hosts). Carries the reason; the manual steps
+        /// below stand.
+        case failed(String)
+
+        static func started(for resolved: WindowsResolvedDownload) -> AutoAttempt {
+            .started(fileName: resolved.fileName, verified: resolved.sha256 != nil)
+        }
     }
 
     let item: UpdatePlanItem
     let downloadPage: URL?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    autoAttemptSection
-                    steps
-                    Divider()
-                    foundSection
-                    if let selected, !watcher.candidates.contains(selected) {
-                LabeledContent("Chosen file") {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(selected.fileName)
-                        Text(ByteCountFormatter.string(fromByteCount: selected.sizeBytes, countStyle: .file))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+        BrandSheet("Get \(item.title) \(item.toVersion)",
+                   subtitle: "Microsoft's download links are generated per session and expire, so this one step is manual.",
+                   width: 500) {
+            // PRD F46 amendment: say what this download will actually get you,
+            // rather than letting the version arrow imply a newer ISO exists.
+            if item.isBuildOnlyDifference {
+                Callout(kind: .info,
+                        title: "You already have the current media for this release.",
+                        message: "The newer build ships through Windows Update, not in the ISO, so the download page will most likely hand you the same file. Downloading it again is harmless. Isotope reads the build out of whatever you save and will show it here.")
+            }
+            autoAttemptSection
+            steps
+            foundSection
+                .padding(.top, Space.s)
+            if let selected, !watcher.candidates.contains(selected), !watcher.otherISOs.contains(selected) {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    SheetFieldLabel("Chosen file")
+                    fileChoice(selected)
                 }
             }
-            if let hash { hashSection(hash) }
-                    if let hashError {
-                        Text(hashError).font(.callout).foregroundStyle(.orange)
-                    }
-                }
-                .padding(16)
-            }
-            Divider()
-            footer
+            if selected != nil { checksumSection }
+        } footer: {
+            Button("Close", role: .cancel) { dismiss() }
+                .buttonStyle(.plainAction)
+                .keyboardShortcut(.cancelAction)
+            Spacer()
+            Button("Place on Drive") { place() }
+                .buttonStyle(.primary)
+                .keyboardShortcut(.defaultAction)
+                .disabled(selected == nil || isHashing)
         }
-        .frame(width: 500)
-        .frame(maxHeight: 560)
         .onAppear {
             watcher.pattern = Self.pattern(
                 for: item,
@@ -75,171 +93,253 @@ struct WindowsManualSheet: View {
         .onDisappear { watcher.stop() }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Get \(item.title) \(item.toVersion)").font(.headline)
-            Text("Microsoft's download links are generated per session and expire, so this one step is manual.")
-                .font(.callout).foregroundStyle(.secondary)
-            // PRD F46 amendment: say what this download will actually get you,
-            // rather than letting the version arrow imply a newer ISO exists.
-            if item.isBuildOnlyDifference {
-                Text("You already have the current media for this release. The newer build ships through Windows Update, not in the ISO, so the download page will most likely hand you the same file. Downloading it again is harmless — Isotope reads the build out of whatever you save and will show it here.")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                    .padding(.top, 4)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-    }
-
     /// PRD F49. Shown only when the user turned the attempt on: it is off by
     /// default because Microsoft refuses it far more often than not, and a
     /// permanently failing spinner would be worse than no attempt at all.
     @ViewBuilder
     private var autoAttemptSection: some View {
-        switch attempt {
+        switch flow.attempt {
         case .notTried:
             EmptyView()
         case .trying:
-            HStack(spacing: 8) {
+            HStack(spacing: Space.s) {
                 ProgressView().controlSize(.small)
-                Text("Asking Microsoft for a direct download link…").font(.callout)
+                Text("Asking Microsoft for a direct download link…")
+                    .font(.body).foregroundStyle(Brand.ink)
             }
-        case .started(let fileName):
-            VStack(alignment: .leading, spacing: 4) {
-                Label("Microsoft answered — downloading “\(fileName)”", systemImage: "checkmark.circle.fill")
-                    .font(.callout).foregroundStyle(.green)
-                Text("It is being downloaded, checksum-verified and placed on “\(item.driveName)” like any other ISO. You can close this window; progress is in Activity.")
-                    .font(.caption).foregroundStyle(.secondary)
+        case .awaitingConfirmation(let resolved):
+            confirmation(resolved)
+        case .started(let fileName, let verified):
+            VStack(alignment: .leading, spacing: Space.xs) {
+                statusLine(.good, "Downloading “\(fileName)”")
+                if verified {
+                    HelpText("It is being downloaded, checked against the SHA-256 that came with the link and placed on “\(item.driveName)”. You can close this window; progress is in Activity.")
+                } else {
+                    StatusLabel(.warning, "Unverified")
+                    HelpText("No checksum came with the link, so this download is unverified: Isotope cannot check the file it receives. It is being downloaded and placed on “\(item.driveName)”. You can close this window; progress is in Activity.")
+                }
+            }
+        case .cancelled(let fileName):
+            VStack(alignment: .leading, spacing: Space.xs) {
+                statusLine(.idle, "Not downloaded")
+                HelpText("You cancelled, so “\(fileName)” was not downloaded and nothing on “\(item.driveName)” changed. Carry on below to download the ISO from Microsoft's page, or close this window.")
             }
         case .refused(let reason):
-            VStack(alignment: .leading, spacing: 4) {
-                Label("Microsoft refused the automated request", systemImage: "hand.raised.fill")
-                    .font(.callout).foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: Space.xs) {
+                statusLine(.warning, "Microsoft refused the automated request")
                 Text(reason)
-                    .font(.caption.monospaced()).foregroundStyle(.secondary)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Brand.muted)
                     .textSelection(.enabled)
-                Text("Their download service rejects clients that are not a browser, which is why this stays a manual step. Carry on below — it is three clicks.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HelpText("Their download service rejects clients that are not a browser, which is why this stays a manual step. Carry on below: it is three clicks.")
+            }
+        case .failed(let reason):
+            VStack(alignment: .leading, spacing: Space.xs) {
+                statusLine(.warning, "The automatic download didn't work")
+                Text(reason)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Brand.muted)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                HelpText("Carry on below and download the ISO from Microsoft's page as usual: it is three clicks.")
             }
         }
     }
 
+    /// PRD F49 / F21: the explicit confirmation before a resolved link is
+    /// downloaded and placed. It names the file, the drive, what it replaces
+    /// and whether the download is verified. Only the button below starts
+    /// anything; Cancel or Close starts nothing.
+    private func confirmation(_ resolved: WindowsResolvedDownload) -> some View {
+        let verified = resolved.sha256 != nil
+        return VStack(alignment: .leading, spacing: Space.xs) {
+            statusLine(.good, "Microsoft answered with a download link")
+            HelpText("Nothing has been downloaded yet. Confirm to download this file and place it on the drive.")
+            SheetFieldLabel("File").padding(.top, Space.xs)
+            Text(resolved.fileName)
+                .font(.bodyStrong).foregroundStyle(Brand.ink)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            SheetFieldLabel("Drive").padding(.top, Space.xs)
+            Text("“\(item.driveName)”")
+                .font(.bodyStrong).foregroundStyle(Brand.ink)
+            if let replaced = item.replacesFileName {
+                HelpText("Replaces “\(replaced)” on the drive.")
+            } else if let installed = item.installedFileName {
+                HelpText("“\(installed)” stays on the drive.")
+            }
+            if verified {
+                StatusLabel(.good, "Verified").padding(.top, Space.xs)
+                HelpText("A SHA-256 came with the link. The file is checked against it before it is placed.")
+            } else {
+                StatusLabel(.warning, "Unverified").padding(.top, Space.xs)
+                HelpText("No SHA-256 came with the link, so this download is unverified: Isotope cannot check the file it receives before it is placed.")
+            }
+            if let refusal = flow.startRefusal {
+                Callout(kind: .warning, title: "The download was not started",
+                        message: refusal + ". Then press the button again.")
+                    .padding(.top, Space.xs)
+            }
+            HStack(spacing: Space.m) {
+                Button("Cancel") { flow.cancel() }
+                    .buttonStyle(.plainAction)
+                Button(verified ? "Download and Place" : "Download Unverified and Place") {
+                    flow.confirm {
+                        store.startResolvedWindowsDownload($0, for: item) ? nil : AppStore.ventoyReadHoldReason
+                    }
+                }
+                .buttonStyle(.primary)
+            }
+            .padding(.top, Space.xs)
+        }
+    }
+
+    /// A status that may wrap: symbol and words, never colour alone.
+    private func statusLine(_ kind: StatusKind, _ text: String) -> some View {
+        Label {
+            Text(text).font(.bodyStrong).foregroundStyle(Brand.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: kind.symbol).foregroundStyle(kind.color)
+        }
+    }
+
     private var steps: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.s) {
             step(1, "Open Microsoft's download page and choose the ISO for x64.")
-            step(2, "Save it to your Downloads folder — Isotope is watching for it.")
+            step(2, "Save it to your Downloads folder. Isotope is watching for it.")
             step(3, "Compare the checksum Microsoft shows with the one Isotope computes, then place it on “\(item.driveName)”.")
             if store.settings.trashManualSourceAfterPlacement {
-                Text("Once it is on the drive, the download is moved to the Trash — Settings ▸ Windows turns that off.")
-                    .font(.caption).foregroundStyle(.secondary)
+                HelpText("Once it is on the drive, the download is moved to the Trash. Settings ▸ Windows turns that off.")
             }
             if let downloadPage {
-                Button("Open Microsoft Download Page", systemImage: "safari") {
+                Button {
                     NSWorkspace.shared.open(downloadPage)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Open Microsoft Download Page")
+                        Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .bold))
+                    }
                 }
-                .padding(.top, 4)
+                .buttonStyle(.plainAction)
+                .padding(.top, Space.xs)
             }
         }
     }
 
     private func step(_ number: Int, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("\(number).").monospacedDigit().foregroundStyle(.secondary)
+        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            Text("\(number)")
+                .font(.metaStrong)
+                .monospacedDigit()
+                .foregroundStyle(Brand.muted)
+                .frame(width: 14, alignment: .leading)
             Text(text)
+                .font(.body)
+                .foregroundStyle(Brand.ink)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.callout)
     }
 
     @ViewBuilder
     private var foundSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("In your Downloads folder").font(.subheadline.weight(.semibold))
+        VStack(alignment: .leading, spacing: Space.s) {
+            HStack(alignment: .center, spacing: Space.s) {
+                Text("In your Downloads folder")
+                    .font(.bodyStrong)
+                    .foregroundStyle(Brand.ink)
                 Spacer()
-                Button("Rescan") { watcher.scan() }.buttonStyle(.link).font(.caption)
-                // The watch matches a filename pattern; if the user renamed the
-                // ISO or saved it elsewhere, picking it by hand always works.
-                Button("Choose File…") { chooseFile() }.buttonStyle(.link).font(.caption)
+                Button("Rescan") { watcher.scan() }
+                    .buttonStyle(PlainActionStyle(size: 12))
             }
             if !watcher.folderIsReadable {
-                Text("Isotope could not read your Downloads folder. Grant it access in System Settings → Privacy & Security → Files and Folders, or use Choose File… to point at the ISO directly.")
-                    .font(.callout).foregroundStyle(.orange)
+                Callout(kind: .warning,
+                        title: "Isotope could not read your Downloads folder.",
+                        message: "Grant it access in System Settings → Privacy & Security → Files and Folders, or use Choose File… to point at the ISO directly.")
             } else if watcher.candidates.isEmpty, watcher.otherISOs.isEmpty {
-                Text("No ISO here yet. Isotope re-checks every few seconds — or use Choose File… to point at it yourself.")
-                    .font(.callout).foregroundStyle(.secondary)
+                Text("No ISO here yet. Isotope re-checks every few seconds, or use Choose File… to point at it yourself.")
+                    .font(.body).foregroundStyle(Brand.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if watcher.candidates.isEmpty, !watcher.otherISOs.isEmpty {
-                Text("Nothing here is named the way Microsoft names this image, so these are the other ISOs in the folder, newest first — leaving out ones Isotope recognises as a different image. Pick the one you downloaded.")
-                    .font(.callout).foregroundStyle(.secondary)
+                HelpText("Nothing here is named the way Microsoft names this image, so these are the other ISOs in the folder, newest first, leaving out ones Isotope recognises as a different image. Pick the one you downloaded.")
             }
-            ForEach(watcher.candidates + watcher.otherISOs) { candidate in
-                    HStack {
-                        Image(systemName: selected == candidate ? "largecircle.fill.circle" : "circle")
-                            .foregroundStyle(selected == candidate ? Color.accentColor : .secondary)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(candidate.fileName)
-                            Text(ByteCountFormatter.string(fromByteCount: candidate.sizeBytes, countStyle: .file))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        selected = candidate
-                        hash = nil
-                        hashError = nil
-                    }
-            }
-        }
-    }
-
-    private func hashSection(_ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("SHA-256 of the downloaded file").font(.subheadline.weight(.semibold))
-            Text(value)
-                .font(.caption.monospaced())
-                .textSelection(.enabled)
-            Text("Compare this with the checksum Microsoft publishes for the build you downloaded. Isotope cannot verify it for you.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private var footer: some View {
-        HStack {
-            if selected != nil {
-                Button(isHashing ? "Computing…" : "Compute Checksum") { computeHash() }
-                    .disabled(isHashing)
-            }
-            Spacer()
-            Button("Close", role: .cancel) { dismiss() }
-                .keyboardShortcut(.cancelAction)
-            Button("Place on Drive") { place() }
-                .keyboardShortcut(.defaultAction)
-                .disabled(selected == nil || isHashing)
-        }
-        .padding(16)
-    }
-
-    /// PRD F49: try the direct link before falling back to the hand-off. The
-    /// store returns nil when the setting is off, so this is a no-op for
-    /// everyone who never turned it on.
-    private func tryAutomaticDownload() {
-        guard store.settings.attemptWindowsAutoDownload, attempt == .notTried else { return }
-        attempt = .trying
-        Task {
-            switch await store.attemptWindowsDownload(for: item) {
-            case .resolved(let resolved):
-                if store.startResolvedWindowsDownload(resolved, for: item) {
-                    attempt = .started(resolved.fileName)
-                } else {
-                    attempt = .refused(AppStore.ventoyReadHoldReason + ". It was not started; try again once that is done.")
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(watcher.candidates + watcher.otherISOs) { candidate in
+                    fileChoice(candidate)
                 }
-            case .refused(let reason), .failed(let reason):
-                attempt = .refused(reason)
+            }
+            // The watch matches a filename pattern; if the user renamed the
+            // ISO or saved it elsewhere, picking it by hand always works.
+            Button("Choose File…") { chooseFile() }
+                .buttonStyle(.plainAction)
+        }
+    }
+
+    /// One ISO the user can pick. The chosen one says it is unverified: a
+    /// manual download has no publisher checksum Isotope can check (PRD F21).
+    private func fileChoice(_ candidate: FoundISO) -> some View {
+        let isSelected = selected == candidate
+        return Button {
+            selected = candidate
+            hash = nil
+            hashError = nil
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: Space.m) {
+                SheetChoiceMark(isSelected: isSelected)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(candidate.fileName)
+                        .font(.bodyStrong)
+                        .foregroundStyle(Brand.ink)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(ByteCountFormatter.string(fromByteCount: candidate.sizeBytes, countStyle: .file))
+                        .font(.meta)
+                        .foregroundStyle(Brand.muted)
+                }
+                Spacer(minLength: Space.s)
+                if isSelected { StatusLabel(.warning, "Unverified") }
+            }
+            .padding(.vertical, Space.s)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// The local SHA-256, for the user to compare by hand. A computed hash is
+    /// not a verification: Isotope has nothing to compare it with.
+    private var checksumSection: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Button(isHashing ? "Computing…" : "Compute Checksum") { computeHash() }
+                .buttonStyle(.plainAction)
+                .disabled(isHashing)
+            if let hash {
+                SheetFieldLabel("SHA-256 of the downloaded file")
+                    .padding(.top, Space.xs)
+                Text(hash)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Brand.ink)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                HelpText("Compare this with the checksum Microsoft publishes for the build you downloaded. Isotope cannot verify it for you.")
+            }
+            if let hashError {
+                Callout(kind: .warning, title: hashError)
+                    .padding(.top, Space.xs)
             }
         }
+    }
+
+    /// PRD F49: ask Microsoft for a direct link, only when the user turned the
+    /// setting on. A resolved link starts nothing: the flow waits for the
+    /// confirmation above.
+    private func tryAutomaticDownload() {
+        guard store.settings.attemptWindowsAutoDownload, flow.attempt == .notTried else { return }
+        let store = store
+        let item = item
+        Task { await flow.run { await store.attemptWindowsDownload(for: item) } }
     }
 
     /// PRD §5.4 alternative to the pattern watch: pick the downloaded ISO

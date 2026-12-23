@@ -18,7 +18,7 @@ extension AppStore {
         let request = UpdateRequest(driveID: drive.id, driveName: drive.displayName,
                                     assignmentID: UUID(), entryID: "local-file", channelID: "local",
                                     title: current.name, release: current.release, isLocalFile: true)
-        // PRD F75: the check and the admission are one synchronous step.
+        // PRD F76: the check and the admission are one synchronous step.
         guard admitUpdate(request, recordRefusal: false) else { throw LocalFileError.busy }
         launchAdmitted([request.id], work: { await engine.enqueueManual(request, sourceFile: current.url, fileName: current.name) })
     }
@@ -76,17 +76,29 @@ extension AppStore {
             throw LocalFileError.sourceOnDestination
         }
         var confirmed = plan
-        // PRD F75: before anything is registered, so a refusal leaves nothing behind.
-        if ventoyReadRefusal(wholeDisk: device.bsdName, hardwareID: device.hardwareID,
-                             sizeBytes: device.sizeBytes) != nil {
-            throw LocalFileError.busy
+        // PRD F76: before anything is registered, so a refusal leaves nothing behind.
+        if let reason = ventoyReadRefusal(wholeDisk: device.bsdName, hardwareID: device.hardwareID,
+                                          sizeBytes: device.sizeBytes) {
+            throw LocalFileError.refused(reason)
         }
+        var registeredHere: ManagedDrive?
         if let drive = drive(id: plan.driveID) {
-            guard !hasOperationsInFlight(drive) else { throw LocalFileError.busy }
+            guard !isBusyWithOperations(drive) else { throw LocalFileError.busy }
+            if let reason = flashStartRefusal(plan) { throw LocalFileError.refused(reason) }
         } else {
+            // Ask the identity question before registering anything, so a refusal
+            // leaves no registration behind.
+            guard let hardwareID = device.hardwareID else { throw LocalFileError.unavailableDrive }
+            let probe = flashedDriveRecord(device: device, hardwareID: hardwareID,
+                                           entryID: plan.entryID, channelID: plan.channelID)
+            if let reason = flashIdentityRefusal(plan, for: probe) { throw LocalFileError.refused(reason) }
             let drive = try registerFlashedDrive(device: device, entryID: plan.entryID, channelID: plan.channelID)
+            registeredHere = drive
             confirmed.driveID = drive.id
         }
-        if startFlash(confirmed, verify: verify) != nil { throw LocalFileError.busy }
+        if let reason = startFlash(confirmed, verify: verify) {
+            if let registeredHere { forgetDrive(id: registeredHere.id) }
+            throw LocalFileError.refused(reason)
+        }
     }
 }

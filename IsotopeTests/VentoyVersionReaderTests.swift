@@ -3,7 +3,7 @@ import IsotopeCore
 import XCTest
 @testable import Isotope
 
-/// PRD F75: the on-demand, read-only read of Ventoy's version. Nothing here
+/// PRD F76: the on-demand, read-only read of Ventoy's version. Nothing here
 /// opens a device or shows an administrator prompt: the partition lookup and the
 /// privileged open are both fakes, and the bytes come from a small FAT16 image
 /// built in memory.
@@ -305,7 +305,7 @@ final class VentoyVersionReaderTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(partition.closeCount, 1)
     }
 
-    // MARK: - The reservation (PRD F75)
+    // MARK: - The reservation (PRD F76)
 
     private func gate(_ events: LockedBox<[String]>, refusing reason: String? = nil) -> VentoyReadGate {
         VentoyReadGate(begin: { disk in

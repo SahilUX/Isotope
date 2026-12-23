@@ -2,7 +2,7 @@ import IsotopeCore
 import XCTest
 @testable import Isotope
 
-/// PRD F75 at the store: the check runs only when asked, only on an idle,
+/// PRD F76 at the store: the check runs only when asked, only on an idle,
 /// connected Ventoy drive, and its result lives in memory.
 @MainActor
 final class VentoyVersionCheckTests: XCTestCase {

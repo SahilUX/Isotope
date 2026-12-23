@@ -1,7 +1,7 @@
 import XCTest
 @testable import IsotopeCore
 
-/// PRD F75: finding Ventoy's version inside VTOYEFI without mounting it.
+/// PRD F76: finding Ventoy's version inside VTOYEFI without mounting it.
 final class FATVolumeTests: XCTestCase {
     private let version118 = VentoyVersion("1.1.18")!
 

@@ -54,7 +54,7 @@ public extension HTTPClient {
 /// Default client. PRD N5: individual source timeout 15 s.
 public struct URLSessionHTTPClient: HTTPClient {
     public static let defaultTimeout: TimeInterval = 15
-    public static let userAgent = "Isotope/0.1 (+https://github.com/isotope-app)"
+    public static let userAgent = "Isotope/0.1 (+https://github.com/SahilUX/Isotope)"
 
     private let session: URLSession
     private let timeout: TimeInterval
@@ -65,7 +65,12 @@ public struct URLSessionHTTPClient: HTTPClient {
         configuration.timeoutIntervalForResource = timeout
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpAdditionalHeaders = ["User-Agent": URLSessionHTTPClient.userAgent]
-        self.session = URLSession(configuration: configuration)
+        self.init(session: URLSession(configuration: configuration), timeout: timeout)
+    }
+
+    /// Lets a test hand in a session whose `URLProtocol` answers offline.
+    init(session: URLSession, timeout: TimeInterval) {
+        self.session = session
         self.timeout = timeout
     }
 

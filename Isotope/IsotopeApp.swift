@@ -16,6 +16,7 @@ struct IsotopeApp: App {
     private let launch: LaunchEnvironment
 
     init() {
+        BrandFont.register()
         let launch = LaunchEnvironment.current
         self.launch = launch
         let store = AppStore(locations: launch.storeLocations)
@@ -51,6 +52,15 @@ struct IsotopeApp: App {
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1040, height: 660)
         .commands {
+            // About and Settings open Isotope's own pages: one Settings, in
+            // the sidebar, reached from here with ⌘, as well.
+            CommandGroup(replacing: .appInfo) {
+                Button("About Isotope") { store.presentingAbout = true }
+            }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { store.selection = .settings }
+                    .keyboardShortcut(",")
+            }
             CommandGroup(after: .newItem) {
                 Button("Check for Updates") {
                     Task { await store.refreshCatalog() }

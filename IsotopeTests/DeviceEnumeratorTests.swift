@@ -92,6 +92,261 @@ final class DeviceEnumeratorTests: XCTestCase {
         XCTAssertTrue(device.isEligibleForRegistration)
     }
 
+    /// PRD F74: the mounted labels travel into the gate description, so the
+    /// flash-time re-check sees the Ventoy layout a fresh enumeration finds.
+    func testAVentoyStickIsListedButItsGateDescriptionRefusesAWrite() {
+        let device = DeviceEnumerator.makeDevice(
+            bsdName: "disk4", description: description(),
+            hardwareID: HardwareID(vendorID: 0x0781, productID: 0x5583, serialNumber: "S1"),
+            bootDiskNames: ["disk3"],
+            volumes: [DeviceEnumerator.MountedVolume(name: "Ventoy", uuid: "VOL-1", deviceNode: "/dev/disk4s1"),
+                      DeviceEnumerator.MountedVolume(name: "VTOYEFI", uuid: "VOL-2", deviceNode: "/dev/disk4s2")])
+
+        XCTAssertTrue(device.isEligibleForRegistration)
+        XCTAssertEqual(device.gateDescription().volumeLabels, ["Ventoy", "VTOYEFI"])
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: device.gateDescription(), isoSizeBytes: nil),
+                       .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+    }
+
+    /// PRD F74. What `DADiskCopyDescription` actually returned for a Ventoy-shaped
+    /// MBR image attached with `-nomount` (measured): the FAT data slice is
+    /// named, the 0xEF slice has no name, no kind and `Mountable` false.
+    private func ventoyShapedSlices() -> [(bsdName: String, base: Int64?, description: [String: Any]?)] {
+        let device: Int64 = 32 << 30
+        return [(bsdName: "disk4s1", base: 1 << 20,
+                 description: [kDADiskDescriptionVolumeNameKey as String: "Ventoy",
+                               kDADiskDescriptionMediaContentKey as String: "Windows_FAT_32",
+                               kDADiskDescriptionMediaSizeKey as String: NSNumber(value: device - (33 << 20))]),
+                (bsdName: "disk4s2", base: device - (32 << 20),
+                 description: [kDADiskDescriptionMediaContentKey as String: "0xEF",
+                               kDADiskDescriptionMediaSizeKey as String: NSNumber(value: Int64(32 << 20))])]
+    }
+
+    func testThePartitionScanReadsTypesAndSizesAndNamesWhatIsNamed() {
+        let scan = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: ventoyShapedSlices())
+        XCTAssertTrue(scan.complete)
+        XCTAssertEqual(scan.labels, ["Ventoy"])
+        XCTAssertEqual(scan.partitions, [
+            PartitionInfo(index: 1, sizeBytes: (32 << 30) - (33 << 20), contentType: "Windows_FAT_32",
+                          volumeName: "Ventoy", startBytes: 1 << 20),
+            PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF", volumeName: nil,
+                          startBytes: (32 << 30) - (32 << 20)),
+        ])
+        XCTAssertTrue(VentoyLayout.looksLikeVentoy(partitions: scan.partitions, deviceSizeBytes: 32 << 30))
+    }
+
+    func testAnEFIPartitionWithNoNameIsNotAnIncompleteScan() {
+        // Described but unnamed is the normal state of an EFI partition.
+        let scan = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: ventoyShapedSlices())
+        XCTAssertTrue(scan.complete)
+    }
+
+    func testAScanFailsClosedWhenAPartitionCannotBeDescribedOrTheListFailed() {
+        var slices = ventoyShapedSlices()
+        slices[1].description = nil
+        let missing = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: slices)
+        XCTAssertFalse(missing.complete)
+        XCTAssertEqual(missing.labels, ["Ventoy"], "what was read is kept")
+
+        XCTAssertFalse(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: nil).complete)
+        // A partition whose offset could not be read cannot be placed in the layout.
+        var noBase = ventoyShapedSlices()
+        noBase[1].base = nil
+        XCTAssertFalse(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: noBase).complete)
+        // A disk with no partitions at all is complete: nothing was left unread.
+        XCTAssertTrue(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: []).complete)
+    }
+
+    /// Measured on disk images, `IOServiceGetBusyState` of the whole-disk media is
+    /// 1–2 for a few milliseconds while its partitions are probed and published
+    /// and 0 afterwards (mounted or not). An idle disk that lists no partitions
+    /// is blank whatever scheme it reports (an empty GPT reports its scheme with
+    /// no slices and is idle), and that is a complete scan. A busy disk is not.
+    func testASettledEmptyDiskIsBlankAndComplete() {
+        let blank = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [], wholeDiskBusy: false)
+        XCTAssertTrue(blank.complete)
+        XCTAssertTrue(blank.partitions.isEmpty)
+        XCTAssertTrue(blank.labels.isEmpty)
+    }
+
+    func testABusyDiskIsIncompleteWhateverItHasListedSoFar() {
+        XCTAssertFalse(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [], wholeDiskBusy: true).complete)
+        // Only the data slice has appeared; the EFI slice is still being published.
+        let first = Array(ventoyShapedSlices().prefix(1))
+        let partial = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: first, wholeDiskBusy: true)
+        XCTAssertFalse(partial.complete)
+        XCTAssertEqual(partial.labels, ["Ventoy"], "what was read is kept")
+        // Once idle, the same slices are a complete scan (of a non-Ventoy layout by structure).
+        let settled = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: first, wholeDiskBusy: false)
+        XCTAssertTrue(settled.complete)
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(partitions: settled.partitions, deviceSizeBytes: 32 << 30))
+    }
+
+    // MARK: - Busy state on both sides of the listing (PRD F74)
+
+    private typealias Media = DeviceEnumerator.WholeDiskMedia
+
+    private func busy(in snapshot: (disks: [(bsdName: String, busy: Bool)], slices: [(bsdName: String, base: Int64?)]?),
+                      _ name: String = "disk4") -> Bool? {
+        snapshot.disks.first { $0.bsdName == name }?.busy
+    }
+
+    func testADiskThatStaysIdleAndTheSameIsSettled() {
+        let media = [Media(bsdName: "disk4", busy: false, registryID: 7)]
+        let snapshot = DeviceEnumerator.settledSnapshot(listMedia: { media }, listSlices: { [("disk4s1", 0)] })
+        XCTAssertEqual(busy(in: snapshot), false)
+        XCTAssertEqual(snapshot.slices?.count, 1)
+    }
+
+    /// A slice published between the two reads: the listing was taken first, so it
+    /// is stale, and only a busy state read *after* it can say so.
+    func testAPublicationBetweenTheReadsMakesTheDiskBusy() {
+        var state = Media(bsdName: "disk4", busy: false, registryID: 7)
+        let snapshot = DeviceEnumerator.settledSnapshot(
+            listMedia: { [state] },
+            listSlices: {
+                let listed: [(bsdName: String, base: Int64?)] = [("disk4s1", 0)]
+                state.busy = true            // the EFI slice is being published right now
+                return listed
+            })
+        XCTAssertEqual(busy(in: snapshot), true)
+        // And the scan that follows is incomplete, whatever the listing holds.
+        XCTAssertFalse(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: [],
+                                                      wholeDiskBusy: busy(in: snapshot) ?? true).complete)
+    }
+
+    func testADiskThatWasBusyBeforeTheListingIsBusy() {
+        var state = Media(bsdName: "disk4", busy: true, registryID: 7)
+        let snapshot = DeviceEnumerator.settledSnapshot(
+            listMedia: { [state] }, listSlices: { state.busy = false; return [] })
+        XCTAssertEqual(busy(in: snapshot), true)
+    }
+
+    func testADiskThatAppearedDuringTheListingIsBusy() {
+        var present = false
+        let snapshot = DeviceEnumerator.settledSnapshot(
+            listMedia: { present ? [Media(bsdName: "disk4", busy: false, registryID: 7)] : [] },
+            listSlices: { present = true; return [] })
+        XCTAssertEqual(busy(in: snapshot), true)
+    }
+
+    func testADifferentMediaBehindTheSameNameIsNotSettled() {
+        var registryID: UInt64 = 7
+        let snapshot = DeviceEnumerator.settledSnapshot(
+            listMedia: { [Media(bsdName: "disk4", busy: false, registryID: registryID)] },
+            listSlices: { registryID = 8; return [] })
+        XCTAssertEqual(busy(in: snapshot), true)
+    }
+
+    func testEachDiskIsJudgedOnItsOwn() {
+        var other = Media(bsdName: "disk9", busy: false, registryID: 9)
+        let snapshot = DeviceEnumerator.settledSnapshot(
+            listMedia: { [Media(bsdName: "disk4", busy: false, registryID: 7), other] },
+            listSlices: { other.busy = true; return [] })
+        XCTAssertEqual(busy(in: snapshot, "disk4"), false)
+        XCTAssertEqual(busy(in: snapshot, "disk9"), true)
+    }
+
+    func testASliceMissingAnyFieldKeepsTheScanIncomplete() {
+        for missing in [kDADiskDescriptionMediaSizeKey, kDADiskDescriptionMediaContentKey] {
+            var slices = ventoyShapedSlices()
+            slices[1].description?.removeValue(forKey: missing as String)
+            XCTAssertFalse(DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: slices).complete,
+                           "\(missing)")
+        }
+    }
+
+    private func whole(_ name: String) -> [String: Any] {
+        [kDADiskDescriptionVolumeNameKey as String: name,
+         kDADiskDescriptionMediaContentKey as String: "Windows_FAT_32",
+         kDADiskDescriptionMediaSizeKey as String: NSNumber(value: Int64(1 << 20))]
+    }
+
+    func testAScanOnlyCountsTheDisksOwnSlices() {
+        let slices: [(bsdName: String, base: Int64?, description: [String: Any]?)] = [
+            (bsdName: "disk40s1", base: 0, description: [kDADiskDescriptionVolumeNameKey as String: "OTHER"]),
+            (bsdName: "disk5s1", base: 0, description: nil),
+            (bsdName: "disk4", base: 0, description: [kDADiskDescriptionVolumeNameKey as String: "whole"]),
+            (bsdName: "disk4s1s2", base: 0, description: whole("nested")),
+            (bsdName: "disk4s3", base: 4096, description: whole("Mine")),
+        ]
+        let scan = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: slices)
+        XCTAssertTrue(scan.complete)
+        XCTAssertEqual(scan.labels, ["nested", "Mine"])
+        XCTAssertEqual(scan.partitions.map(\.index), [3])
+    }
+
+    func testSliceIndex() {
+        XCTAssertEqual(DeviceEnumerator.sliceIndex(of: "disk4s2"), 2)
+        XCTAssertEqual(DeviceEnumerator.sliceIndex(of: "rdisk12s10"), 10)
+        XCTAssertNil(DeviceEnumerator.sliceIndex(of: "disk4"))
+        XCTAssertNil(DeviceEnumerator.sliceIndex(of: "disk4s1s2"))
+        XCTAssertNil(DeviceEnumerator.sliceIndex(of: "disk4s"))
+        XCTAssertNil(DeviceEnumerator.sliceIndex(of: "volume"))
+    }
+
+    func testOnlyDevicesThatPassTheCheapGatesAreScanned() {
+        func device(_ mutate: (inout FlashDevice) -> Void) -> FlashDevice {
+            var base = DeviceEnumerator.makeDevice(bsdName: "disk4", description: description(),
+                                                   hardwareID: nil, bootDiskNames: [], volumes: [])
+            mutate(&base)
+            return base
+        }
+        XCTAssertTrue(device { _ in }.qualifiesForPartitionScan)
+        XCTAssertFalse(device { $0.isBootDisk = true }.qualifiesForPartitionScan)
+        XCTAssertFalse(device { $0.isExternal = false }.qualifiesForPartitionScan)
+        XCTAssertFalse(device { $0.isUSB = false }.qualifiesForPartitionScan)
+        XCTAssertFalse(device { $0.isRemovableOrEjectable = false }.qualifiesForPartitionScan)
+        XCTAssertFalse(device { $0.isWholeDisk = false }.qualifiesForPartitionScan)
+    }
+
+    func testAnUnreadableScanReachesTheGateAsARetryRefusal() {
+        let device = DeviceEnumerator.makeDevice(
+            bsdName: "disk4", description: description(), hardwareID: nil, bootDiskNames: [],
+            volumes: [], partitionsReadable: false)
+        XCTAssertTrue(device.isEligibleForRegistration)
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: device.gateDescription(), isoSizeBytes: nil),
+                       .partitionsUnreadable(deviceName: "SanDisk Cruzer Blade"))
+    }
+
+    func testAnUnmountedVentoyStickIsRefusedByItsGateDescription() {
+        let device = DeviceEnumerator.makeDevice(
+            bsdName: "disk4", description: description(),
+            hardwareID: HardwareID(vendorID: 0x0781, productID: 0x5583, serialNumber: "S1"),
+            bootDiskNames: ["disk3"], volumes: [],
+            partitionLabels: ["Ventoy", "VTOYEFI"])
+
+        XCTAssertTrue(device.volumeNames.isEmpty)
+        XCTAssertEqual(device.allVolumeLabels, ["Ventoy", "VTOYEFI"])
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: device.gateDescription(), isoSizeBytes: nil),
+                       .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+    }
+
+    /// The case the measurements make likely on a real stick: no EFI name, the
+    /// data volume renamed, only the layout gives it away.
+    func testARenamedVentoyStickIsRecognisedByItsLayoutAlone() {
+        var slices = ventoyShapedSlices()
+        slices[0].description?[kDADiskDescriptionVolumeNameKey as String] = "MyISOs"
+        let scan = DeviceEnumerator.partitionScan(wholeDisk: "disk4", slices: slices)
+        let device = DeviceEnumerator.makeDevice(
+            bsdName: "disk4", description: description(), hardwareID: nil, bootDiskNames: [], volumes: [],
+            partitionLabels: scan.labels, partitions: scan.partitions, partitionsReadable: scan.complete)
+        XCTAssertFalse(VentoyLayout.looksLikeVentoy(volumeLabels: device.allVolumeLabels))
+        XCTAssertTrue(device.looksLikeVentoy)
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: device.gateDescription(), isoSizeBytes: nil),
+                       .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+    }
+
+    func testMountedAndUnmountedLabelsAreListedOnce() {
+        var device = DeviceEnumerator.makeDevice(
+            bsdName: "disk4", description: description(), hardwareID: nil, bootDiskNames: [],
+            volumes: [DeviceEnumerator.MountedVolume(name: "Ventoy", uuid: "V", deviceNode: "/dev/disk4s1")],
+            partitionLabels: ["Ventoy", "VTOYEFI"])
+        XCTAssertEqual(device.allVolumeLabels, ["Ventoy", "VTOYEFI"])
+        device.partitionLabels = []
+        XCTAssertEqual(device.allVolumeLabels, ["Ventoy"])
+    }
+
     func testTheBootDiskAndInternalDisksAreNeverEligible() {
         let boot = DeviceEnumerator.makeDevice(bsdName: "disk3", description: description(),
                                                hardwareID: nil, bootDiskNames: ["disk3"], volumes: [])

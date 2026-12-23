@@ -11,16 +11,29 @@ enum DriveIssue: Equatable, Sendable {
     /// PRD F40: a registered *flashed* stick whose volume label no longer looks
     /// like the image it is recorded as holding — it was re-flashed elsewhere.
     case contentsChanged(label: String, expected: String)
+    /// PRD F74: the device carries a Ventoy layout (by name or by partition
+    /// structure). `label` says what was seen. Not persisted: `driveIssues` lives
+    /// in memory and is rebuilt on every attach sweep.
+    case ventoyLayout(label: String, expected: String)
+
+    /// PRD F74: the warning is about a Ventoy layout rather than a label that
+    /// stopped fitting a record.
+    var isVentoyLayout: Bool {
+        if case .ventoyLayout = self { return true }
+        return false
+    }
 
     var message: String {
         switch self {
         case .changed(let name, let found):
             let identity = found.map { "now identifies as \($0)" } ?? "no longer reports a volume UUID"
-            return "The volume “\(name)” \(identity), which does not match this registration. It was probably reformatted or replaced. Unregister this drive and register it again — no files were touched."
+            return "The volume “\(name)” \(identity), which does not match this registration. It was probably reformatted or replaced. Unregister this drive and register it again. No files were touched."
         case .unreadable(let detail):
             return detail
+        case .ventoyLayout(let label, let expected):
+            return "This device is now set up as a Ventoy drive (\(label)), not \(expected). Isotope will not offer to flash it, because that would erase Ventoy and everything on it. Unregister it and register it as a Ventoy drive instead. Nothing on it has been touched."
         case .contentsChanged(let label, let expected):
-            return "This device now reports the volume “\(label)”, which does not look like \(expected). It was probably written with something else. Change the image below to match, or flash it again — nothing on it has been touched."
+            return "This device now reports the volume “\(label)”, which does not look like \(expected). It was probably written with something else, so Isotope offers no update for it. Choose the image it should hold with Change Image (the same one is fine) or unregister it. Nothing on it has been touched."
         }
     }
 }
@@ -94,7 +107,7 @@ extension AppStore {
     /// flash ends and the stick is re-checked.
     func visibleIssue(for drive: ManagedDrive) -> DriveIssue? {
         guard let issue = driveIssues[drive.id] else { return nil }
-        if case .contentsChanged = issue, hasOperationsInFlight(drive) { return nil }
+        if case .contentsChanged = issue, isBusyWithOperations(drive) { return nil }
         return issue
     }
 
@@ -119,7 +132,7 @@ extension AppStore {
     /// PRD F23 / F5: destructive-ish actions wait for the pipeline to settle.
     ///
     /// Also true while a Ventoy version read holds this drive's disk open
-    /// (PRD F75), so eject, delete, copy and flash refuse to start on it, through
+    /// (PRD F76), so eject, delete, copy and flash refuse to start on it, through
     /// whichever registration of the physical disk they come from.
     func hasOperationsInFlight(_ drive: ManagedDrive) -> Bool {
         isBusyWithOperations(drive) || isVentoyReadHolding(drive)
@@ -189,8 +202,40 @@ extension AppStore {
         return drive
     }
 
-    /// PRD F5: stops tracking. Files on the drive are never touched.
-    func unregisterDrive(id: UUID) {
+    /// PRD F5 / F23: why `drive` cannot be unregistered right now, or nil
+    /// when it can. The settings sheet and the sidebar menu both show this
+    /// next to the disabled Unregister, so it is never greyed out silently.
+    func unregisterBlocker(for drive: ManagedDrive) -> String? {
+        guard isBusyWithOperations(drive) else {
+            if isVentoyReadHolding(drive) { return Self.ventoyReadHoldReason + "." }
+            return isStarting(drive) ? Self.admissionPendingReason + "." : nil
+        }
+        let active = operations.filter { $0.driveID == drive.id && $0.isActive }
+        if active.contains(where: \.isPaused) {
+            return "A paused download for this drive is still queued. Resume or cancel it in Activity, then unregister."
+        }
+        if drive.isFlashed {
+            return "Wait for this drive's download and flash to finish, or cancel them in Activity."
+        }
+        return "Wait for this drive's downloads and updates to finish, or cancel them in Activity."
+    }
+
+    /// PRD F5: stops tracking. Files on the drive are never touched. Refused
+    /// (returns false) while an operation for the drive is in flight or about to
+    /// start (PRD F23), or a Ventoy read holds its disk (PRD F76): the same rule
+    /// the buttons follow, so a confirmation that was left open while a new
+    /// update started cannot pull the drive out from under it.
+    @discardableResult
+    func unregisterDrive(id: UUID) -> Bool {
+        if let drive = drive(id: id), unregisterBlocker(for: drive) != nil { return false }
+        forgetDrive(id: id)
+        return true
+    }
+
+    /// Drops the registration and everything kept in memory about it, without
+    /// asking whether it may. For `unregisterDrive`, and for a local flash that
+    /// was refused in the same step that registered its device.
+    func forgetDrive(id: UUID) {
         forgetWindowsBuildAttempts(on: id)
         removeDrive(id: id)
         driveIssues[id] = nil
@@ -200,6 +245,7 @@ extension AppStore {
         lastScanAt[id] = nil
         isScanning.remove(id)
         pruneVentoyVersions()
+        flashEjectOffers.remove(id)
         if selection == .drive(id) { selection = .drives }
     }
 

@@ -217,7 +217,7 @@ extension AppStore {
             ? assignment.installed?.fileName ?? "Local image" : assignment.entryID)
         guard let channel = entry?.channel(id: assignment.channelID),
               (entry?.channels.count ?? 0) > 1 else { return name }
-        return "\(name) — \(channel.name)"
+        return "\(name) · \(channel.name)"
     }
 
     // MARK: Starting work
@@ -230,7 +230,7 @@ extension AppStore {
                           channelID: item.channelID, title: item.title, release: item.release,
                           keepReplacedAsPinned: item.keepReplacedAsPinned)
         }
-        // PRD F75: the check and the admission are one synchronous step, so a
+        // PRD F76: the check and the admission are one synchronous step, so a
         // Ventoy read cannot take the disk between them and the engine's marker.
         let admitted = requests.filter { admitUpdate($0) }
         let engine = updateEngine
@@ -301,8 +301,8 @@ extension AppStore {
     ///
     /// Reports *what happened* rather than just failing quietly — Microsoft
     /// refusing, an entry with no connector configuration and a dead network are
-    /// three different things, and the sheet says which. The caller falls back
-    /// to the browser hand-off for all of them.
+    /// three different things, and the sheet says which. For all of them the
+    /// sheet's manual steps stand.
     func attemptWindowsDownload(for item: UpdatePlanItem) async -> WindowsDownloadAttempt {
         await attemptWindowsDownload(entryID: item.entryID, channelID: item.channelID)
     }
@@ -330,7 +330,8 @@ extension AppStore {
     }
 
     /// PRD F49: hand a resolved Windows link to the ordinary pipeline —
-    /// download, verify against the checksum Microsoft returned with it, place.
+    /// download, verify against the checksum that came with it (unverified when
+    /// none did, PRD F21), place.
     /// From here on nothing about it is special-cased.
     /// True when the download was started; false when a Ventoy read has the disk
     /// (it is recorded in Activity and can be retried).
@@ -387,12 +388,15 @@ extension AppStore {
         resumeRequest(for: download) != nil
     }
 
-    func resumeInterruptedDownload(_ download: InterruptedDownload) {
-        guard let request = resumeRequest(for: download), let engine = updateEngine else { return }
-        // PRD F75: the offer stays when a read has the disk, so the user can resume afterwards.
-        guard admitUpdate(request, recordRefusal: false) else { return }
+    /// False when nothing was started; the offer then stands.
+    @discardableResult
+    func resumeInterruptedDownload(_ download: InterruptedDownload) -> Bool {
+        guard let request = resumeRequest(for: download), let engine = updateEngine else { return false }
+        // PRD F76: the offer stays when a read has the disk, so the user can resume afterwards.
+        guard admitUpdate(request, recordRefusal: false) else { return false }
         interruptedDownloads.removeAll { $0.id == download.id }
         launchAdmitted([request.id], work: { await engine.enqueue([request]) })
+        return true
     }
 
     func discardInterruptedDownload(_ download: InterruptedDownload) {
@@ -445,7 +449,7 @@ extension AppStore {
         operations.append(state)
         // PRD F23: Eject and Unregister stay disabled while this runs.
         drivesWithOperationsInFlight.insert(request.driveID)
-        // PRD F75: the in-flight flag takes over from the admission marker.
+        // PRD F76: the in-flight flag takes over from the admission marker.
         admittedOperations[request.id] = nil
     }
 
@@ -603,7 +607,8 @@ extension AppStore {
     /// summary reflects post-check staleness rather than a stale cache.
     func announceUpdates(for driveID: UUID) {
         guard let drive = drive(id: driveID) else { return }
-        let stale = staleAssignments(on: drive)
+        // PRD F74: an update that is not offered is not announced either.
+        let stale = flashOfferHold(for: drive) == nil ? staleAssignments(on: drive) : []
         guard !stale.isEmpty else {
             lastAnnouncedUpdates[driveID] = nil
             return

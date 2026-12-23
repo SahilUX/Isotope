@@ -105,7 +105,7 @@ final class UpdateEngineTests: XCTestCase {
     private func run(_ fixture: Fixture, keepReplacedAsPinned: Bool = false) async {
         let request = UpdateRequest(driveID: fixture.driveID, driveName: "VENTOY",
                                     assignmentID: fixture.assignmentID, entryID: "ubuntu",
-                                    channelID: "lts", title: "Ubuntu Desktop — LTS",
+                                    channelID: "lts", title: "Ubuntu Desktop · LTS",
                                     release: fixture.release,
                                     keepReplacedAsPinned: keepReplacedAsPinned)
         await fixture.engine.enqueue([request])
@@ -532,13 +532,13 @@ final class UpdateEngineTests: XCTestCase {
                               sha256: "def456", sizeBytes: 256 * 1024)
         return UpdateRequest(driveID: fixture.driveID, driveName: "VENTOY",
                              assignmentID: assignment.id, entryID: "debian", channelID: "netinst",
-                             title: "Debian — netinst", release: release)
+                             title: "Debian · netinst", release: release)
     }
 
     private func ubuntuRequest(_ fixture: Fixture) -> UpdateRequest {
         UpdateRequest(driveID: fixture.driveID, driveName: "VENTOY",
                       assignmentID: fixture.assignmentID, entryID: "ubuntu", channelID: "lts",
-                      title: "Ubuntu Desktop — LTS", release: fixture.release)
+                      title: "Ubuntu Desktop · LTS", release: fixture.release)
     }
 
     private func gate(_ fixture: Fixture) throws -> (UpdateEngine, GatedISOProvider) {
@@ -588,6 +588,102 @@ final class UpdateEngineTests: XCTestCase {
         // The cancelled one never started a download.
         XCTAssertEqual(gated.started.count, 1)
         XCTAssertEqual(fixture.store.history.filter { $0.outcome == .cancelled }.count, 1)
+    }
+
+    // MARK: - In-flight flag and Unregister (PRD F5/F23, TASK-2026-00641)
+
+    /// The flag that disables Unregister is set while an update runs and
+    /// cleared after it succeeds.
+    func testInFlightFlagClearsAfterASuccessfulUpdate() async throws {
+        let fixture = try await makeFixture()
+        let (engine, gated) = try gate(fixture)
+        let drive = try XCTUnwrap(fixture.store.drive(id: fixture.driveID))
+        await engine.enqueue([ubuntuRequest(fixture)])
+        await waitUntil { gated.started.count == 1 }
+        XCTAssertTrue(fixture.store.hasOperationsInFlight(drive))
+        XCTAssertNotNil(fixture.store.unregisterBlocker(for: drive))
+        // Refused while in flight, by the store itself and not only the button.
+        XCTAssertFalse(fixture.store.unregisterDrive(id: fixture.driveID))
+        XCTAssertNotNil(fixture.store.drive(id: fixture.driveID))
+
+        gated.release()
+        await engine.drain()
+        XCTAssertFalse(fixture.store.hasOperationsInFlight(drive))
+        XCTAssertNil(fixture.store.unregisterBlocker(for: drive))
+    }
+
+    func testInFlightFlagClearsAfterAFailedDownload() async throws {
+        let fixture = try await makeFixture(provider: .failure(DownloadError.httpStatus(503, host: "example.test")))
+        await run(fixture)
+        let drive = try XCTUnwrap(fixture.store.drive(id: fixture.driveID))
+        XCTAssertNotNil(fixture.store.operations.first?.errorMessage)
+        XCTAssertFalse(fixture.store.hasOperationsInFlight(drive))
+        XCTAssertNil(fixture.store.unregisterBlocker(for: drive))
+    }
+
+    func testInFlightFlagClearsAfterAnUpdateThatThrowsAtPreFlight() async throws {
+        let fixture = try await makeFixture()
+        // The drive goes away before the engine gets to it (DESIGN §4.5 step 1).
+        fixture.store.markDisconnected(volumeUUID: "UUID-A")
+        await run(fixture)
+        let drive = try XCTUnwrap(fixture.store.drive(id: fixture.driveID))
+        XCTAssertNotNil(fixture.store.operations.first?.errorMessage)
+        XCTAssertFalse(fixture.store.hasOperationsInFlight(drive))
+    }
+
+    func testInFlightFlagClearsAfterCancellingARunningAndAQueuedUpdate() async throws {
+        let fixture = try await makeFixture()
+        let (engine, gated) = try gate(fixture)
+        let first = ubuntuRequest(fixture)
+        let second = addDebian(to: fixture)
+        await engine.enqueue([first, second])
+        await waitUntil { gated.started.count == 1 }
+
+        // Cancelling the queued one alone leaves the running one holding the drive.
+        fixture.store.cancelOperation(id: second.id)
+        await waitUntil { fixture.store.operations.first { $0.id == second.id }?.phase == .cancelled }
+        XCTAssertTrue(fixture.store.drivesWithOperationsInFlight.contains(fixture.driveID))
+
+        fixture.store.cancelOperation(id: first.id)
+        await engine.drain()
+        XCTAssertEqual(fixture.store.operations.first { $0.id == first.id }?.phase, .cancelled)
+        XCTAssertFalse(fixture.store.drivesWithOperationsInFlight.contains(fixture.driveID))
+        XCTAssertTrue(fixture.store.unregisterDrive(id: fixture.driveID))
+    }
+
+    /// A paused download really is still in flight, so Unregister stays off;
+    /// the reason says so instead of leaving a grey button unexplained.
+    func testAPausedDownloadExplainsWhyUnregisterIsUnavailable() async throws {
+        let fixture = try await makeFixture()
+        let (engine, gated) = try gate(fixture)
+        let request = ubuntuRequest(fixture)
+        await engine.enqueue([request])
+        await waitUntil { gated.started.count == 1 }
+        await waitUntil { fixture.store.operations.first?.cacheKey != nil }
+        fixture.store.pauseOperation(id: request.id)
+        await waitUntil { fixture.store.operations.first?.isPaused == true }
+
+        let drive = try XCTUnwrap(fixture.store.drive(id: fixture.driveID))
+        let reason = try XCTUnwrap(fixture.store.unregisterBlocker(for: drive))
+        XCTAssertTrue(reason.contains("paused"), reason)
+
+        fixture.store.cancelOperation(id: request.id)
+        await engine.drain()
+        XCTAssertNil(fixture.store.unregisterBlocker(for: drive))
+    }
+
+    /// PRD F5: Unregister forgets the drive and its assignments and touches
+    /// nothing on the drive: the ISO the update placed is still there.
+    func testUnregisterAfterAnUpdateLeavesTheFilesOnTheDrive() async throws {
+        let fixture = try await makeFixture()
+        await run(fixture)
+        let placed = volume.appendingPathComponent("ubuntu-24.04.4-desktop-amd64.iso")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: placed.path))
+        let before = try FileManager.default.contentsOfDirectory(atPath: volume.path).sorted()
+
+        XCTAssertTrue(fixture.store.unregisterDrive(id: fixture.driveID))
+        XCTAssertNil(fixture.store.drive(id: fixture.driveID))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: volume.path).sorted(), before)
     }
 
     // MARK: - Plans (PRD F17/F21)

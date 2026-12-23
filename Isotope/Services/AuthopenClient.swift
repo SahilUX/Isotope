@@ -20,7 +20,7 @@ enum AuthopenError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .authorizationCancelled:
-            return "Isotope was not authorised to write to the device. Nothing was changed — try again and approve the administrator prompt."
+            return "Isotope was not authorised to write to the device. Nothing was changed. Try again and approve the administrator prompt."
         case .toolMissing:
             return "macOS's /usr/libexec/authopen is missing, so Isotope cannot obtain write access to the device."
         case .invalidDevicePath(let path):
@@ -118,7 +118,7 @@ enum AuthopenClient {
         }
     }
 
-    // MARK: - Read-only opens (PRD F75)
+    // MARK: - Read-only opens (PRD F76)
 
     /// The access mode of every read-only open: `O_RDONLY` and no other flag.
     static let readOnlyFlags: Int32 = O_RDONLY

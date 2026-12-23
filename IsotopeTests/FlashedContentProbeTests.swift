@@ -218,13 +218,20 @@ final class FlashedContentProbeTests: XCTestCase {
         let stick = device(labels: ["PVE"])
         let drive = try store.registerFlashedDrive(device: stick, entryID: "proxmox-ve",
                                                    channelID: "default")
+        // PRD F74: the warning contradicts a *record*, so one has to exist; a
+        // registration that was never flashed has nothing to contradict.
+        var recorded = try XCTUnwrap(store.drive(id: drive.id))
+        recorded.assignments[0].installed = InstalledISO(fileName: "PVE", version: VersionToken.parse("9.1-1"),
+                                                         placedByApp: false)
+        store.updateDrive(recorded)
         XCTAssertEqual(store.reconcileFlashedContents(driveID: drive.id,
                                                       labels: ["SOMETHING ELSE"],
                                                       probedVersion: VersionToken.parse("9.2-1")),
                        .contentsChanged)
         XCTAssertEqual(store.driveIssues[drive.id],
                        .contentsChanged(label: "SOMETHING ELSE", expected: "Proxmox VE"))
-        XCTAssertNil(store.drive(id: drive.id)?.assignments.first?.installed?.version)
+        XCTAssertEqual(store.drive(id: drive.id)?.assignments.first?.installed?.version,
+                       VersionToken.parse("9.1-1"))
     }
 
     /// No probes, no labels, nothing readable: the recorded version stands.

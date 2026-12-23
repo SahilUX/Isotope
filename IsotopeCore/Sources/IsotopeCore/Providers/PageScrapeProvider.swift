@@ -9,12 +9,23 @@ public struct PageScrapeProvider: VersionProvider {
 
     public init(http: HTTPClient) { self.http = http }
 
+    /// Sent with the index and listing fetches (not with checksum sidecars).
+    ///
+    /// `mirror.stream.centos.org` sits behind CloudFront, which keeps one cache
+    /// entry per `Accept-Encoding`. URLSession asks for `gzip` by default, and
+    /// that entry went stale (it kept listing a CentOS Stream build that had
+    /// already been removed, so the resolved ISO answered 404) while the
+    /// `identity` entry stayed fresh. A directory listing is small, so asking
+    /// for it uncompressed costs nothing and reads the entry that is kept current.
+    static let listingHeaders = ["Accept-Encoding": "identity"]
+
     public func fetchLatest(config: ProviderConfig) async throws -> Release {
         guard case .pageScrape(let url, let linkPattern, let index, let checksumSuffix) = config else {
             throw ProviderError.unsupportedForMechanism("PageScrapeProvider was given a \(config.mechanism.rawValue) config.")
         }
-        let target = try await resolveTarget(base: url, index: index, http: http)
-        let response = try await http.requireData(from: target)
+        let target = try await resolveTarget(base: url, index: index, http: http,
+                                             headers: Self.listingHeaders)
+        let response = try await http.requireData(from: target, headers: Self.listingHeaders)
         let html = response.text
         let matcher = try PatternMatcher(linkPattern)
         // The page's own URL after redirects is the correct base for relative hrefs.

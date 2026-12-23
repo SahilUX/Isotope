@@ -2,7 +2,7 @@ import IsotopeCore
 import XCTest
 @testable import Isotope
 
-/// PRD F75 / DESIGN §22: from the moment "Check Ventoy version" is pressed
+/// PRD F76 / DESIGN §23: from the moment "Check Ventoy version" is pressed
 /// until the reader returns (prompt, open, read and close included), nothing
 /// else may start on that physical disk, through any registration of it; an
 /// operation that has passed its start check but is not yet marked in flight
@@ -621,14 +621,36 @@ final class VentoyReadReservationTests: XCTestCase {
         XCTAssertNil(store.ventoyVersion(for: drive), "the forgotten check records nothing")
     }
 
-    func testUnregisteringDuringThePromptKeepsTheHoldUntilTheReaderReturns() async throws {
+    func testUnregisterIsRefusedDuringThePromptAndSaysWhy() async throws {
+        let reader = StagedReader()
+        let (store, drive) = try await makeStore(reader: reader)
+        let stick = device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: "V", vendor: 3)
+        store.attachedDevices = [stick]
+        let twin = try store.registerFlashedDrive(device: stick, entryID: "x", channelID: "y")
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        await waitUntil { reader.hasBegun }
+
+        for held in [drive, twin] {
+            XCTAssertEqual(store.unregisterBlocker(for: held), AppStore.ventoyReadHoldReason + ".")
+            XCTAssertFalse(store.unregisterDrive(id: held.id))
+            XCTAssertNotNil(store.drive(id: held.id))
+        }
+
+        reader.cancelPrompt()
+        await task.value
+        XCTAssertNil(store.unregisterBlocker(for: drive))
+        XCTAssertTrue(store.unregisterDrive(id: drive.id))
+        XCTAssertTrue(store.ventoyVersions.isEmpty)
+    }
+
+    func testARegistrationThatIsDroppedDuringThePromptLeavesTheHold() async throws {
         let reader = StagedReader()
         let (store, drive) = try await makeStore(reader: reader)
         let stick = device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: "V", vendor: 3)
         store.attachedDevices = [stick]
         let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
         await waitUntil { reader.hasBegun }
-        store.unregisterDrive(id: drive.id)
+        store.forgetDrive(id: drive.id)
         XCTAssertEqual(store.ventoyReadHolds.count, 1)
         XCTAssertTrue(store.isVentoyReadHolding(wholeDisk: "disk4", hardwareID: stick.hardwareID))
         reader.cancelPrompt()
@@ -801,6 +823,125 @@ final class VentoyReadReservationTests: XCTestCase {
         XCTAssertNil(store.ventoyCheckBlocker(for: drive))
     }
 
+    // MARK: - Starts that arrived with the redesign and after it
+
+    func testUnregisterWaitsForAnAdmittedOperation() async throws {
+        let (store, drive) = try await makeStore(reader: StagedReader())
+        let id = UUID()
+        XCTAssertNil(store.admitStart(operationID: id, driveID: drive.id, wholeDisk: nil))
+        XCTAssertEqual(store.unregisterBlocker(for: drive), AppStore.admissionPendingReason + ".")
+        XCTAssertFalse(store.unregisterDrive(id: drive.id))
+        store.releaseAdmissions([id])
+        XCTAssertTrue(store.unregisterDrive(id: drive.id))
+    }
+
+    func testAResolvedWindowsDownloadIsRefusedWhileHeldAndAdmittedOtherwise() async throws {
+        let reader = StagedReader()
+        let (store, drive) = try await makeStore(reader: reader)
+        let item = try XCTUnwrap(plan(for: drive).items.first)
+        let link = WindowsResolvedDownload(url: URL(string: "https://example.com/w.iso")!, fileName: "w.iso", sha256: nil)
+        let handedOver = LockedBox(0)
+        store.operationHandOff = { ids in handedOver.mutate { $0 += ids.count } }
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+
+        let flow = WindowsAutoDownloadFlow()
+        await flow.run { .resolved(link) }
+        let start: (WindowsResolvedDownload) -> String? = {
+            store.startResolvedWindowsDownload($0, for: item) ? nil : AppStore.ventoyReadHoldReason
+        }
+        flow.confirm(start: start)
+        XCTAssertEqual(flow.attempt, .awaitingConfirmation(link), "the sheet still asks")
+        XCTAssertEqual(flow.startRefusal, AppStore.ventoyReadHoldReason)
+        XCTAssertTrue(store.admittedOperations.isEmpty)
+
+        reader.cancelPrompt()
+        await task.value
+        flow.confirm(start: start)
+        XCTAssertNil(flow.startRefusal)
+        XCTAssertEqual(flow.attempt, .started(fileName: "w.iso", verified: false))
+        XCTAssertEqual(store.admittedOperations.count, 1)
+        await waitUntil { store.admittedOperations.isEmpty }
+        XCTAssertEqual(handedOver.value, 1)
+    }
+
+    func testAReadDoesNotHideAContentsWarning() async throws {
+        let reader = StagedReader()
+        let (store, drive) = try await makeStore(reader: reader)
+        let stick = device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: "V", vendor: 3)
+        store.attachedDevices = [stick]
+        let twin = try store.registerFlashedDrive(device: stick, entryID: "x", channelID: "y")
+        store.setIssue(.contentsChanged(label: "OTHER", expected: "X"), for: twin.id)
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        XCTAssertTrue(store.hasOperationsInFlight(twin))
+        XCTAssertNotNil(store.visibleIssue(for: twin))
+        store.drivesWithOperationsInFlight.insert(twin.id)
+        XCTAssertNil(store.visibleIssue(for: twin), "moot while a flash replaces the contents")
+        store.drivesWithOperationsInFlight.remove(twin.id)
+        reader.releaseEverything()
+        await task.value
+    }
+
+    // MARK: - Flash and local flash pass both sets of checks
+
+    private func enableFlashEngine(_ store: AppStore) {
+        store.flashEngine = FlashEngine(
+            store: store,
+            downloads: FakeISOProvider(behaviour: .failure(DownloadError.httpStatus(500, host: "example.test"))),
+            io: FakeFlashDeviceIO(description: nil), hashing: store.hashing)
+    }
+
+    func testAFlashThatFailsAnIdentityCheckIsNeverAdmitted() async throws {
+        let (store, _) = try await makeStore(reader: StagedReader())
+        let stick = device("disk9", volumeUUIDs: ["FL"], serial: "F", vendor: 3)
+        store.attachedDevices = [stick]
+        let flashed = try store.registerFlashedDrive(device: stick, entryID: "x", channelID: "y")
+        let plan = flashPlan(drive: flashed, device: stick)
+        let handedOver = LockedBox(0)
+        store.operationHandOff = { ids in handedOver.mutate { $0 += ids.count } }
+
+        store.attachedDevices = [device("disk9", volumeUUIDs: ["FL"], serial: "SWAPPED", vendor: 3)]
+        XCTAssertTrue(try XCTUnwrap(store.startFlash(plan, verify: false)).contains("not the device you confirmed"))
+        var held = plan
+        held.hold = .ventoyLayout(deviceName: "Stick")
+        store.attachedDevices = [stick]
+        XCTAssertEqual(store.startFlash(held, verify: false), held.hold?.reason)
+        XCTAssertTrue(store.admittedOperations.isEmpty)
+
+        XCTAssertNil(store.startFlash(plan, verify: false))
+        XCTAssertEqual(store.admittedOperations.count, 1, "admitted before the hand-over")
+        await waitUntil { store.admittedOperations.isEmpty }
+        XCTAssertEqual(handedOver.value, 1, "only the allowed one was handed over")
+    }
+
+    func testALocalFlashOnAHeldDiskIsRefusedWithTheReasonAndRegistersNothing() async throws {
+        let reader = StagedReader(disk: "disk9")
+        let (store, drive) = try await makeStore(reader: reader)
+        enableFlashEngine(store)
+        let handedOver = LockedBox(0)
+        store.operationHandOff = { ids in handedOver.mutate { $0 += ids.count } }
+        let file = try LocalFile(url: TestFiles.write(root.appendingPathComponent("local.iso"), size: 4096))
+        // The device list does not say yet that this is the Ventoy drive's stick.
+        let stick = device("disk9", volumeUUIDs: ["FL"], serial: "F", vendor: 3)
+        store.attachedDevices = [stick]
+        let plan = try store.localFlashPlan(file, device: stick)
+        let task = try XCTUnwrap(store.checkVentoyVersion(driveID: drive.id))
+        await waitUntil { reader.hasBegun }
+
+        XCTAssertThrowsError(try store.startLocalFlash(plan, verify: false)) { error in
+            XCTAssertEqual(error.localizedDescription, AppStore.ventoyReadHoldReason)
+        }
+        XCTAssertEqual(store.drives.map(\.id), [drive.id], "no registration is left behind")
+        XCTAssertTrue(store.admittedOperations.isEmpty)
+        XCTAssertEqual(handedOver.value, 0)
+
+        reader.cancelPrompt()
+        await task.value
+        XCTAssertNoThrow(try store.startLocalFlash(plan, verify: false))
+        XCTAssertEqual(store.admittedOperations.count, 1)
+        await waitUntil { store.admittedOperations.isEmpty }
+        XCTAssertEqual(handedOver.value, 1)
+    }
+
     // MARK: - Words
 
     func testTheDeleteMessageReadsWell() {
@@ -829,6 +970,11 @@ final class FlashRefusalTextTests: XCTestCase {
         let busy = LocalFileError.busy.errorDescription!
         XCTAssertTrue(FlashConfirmationSheet.refusalText(busy).hasSuffix("Try again once that is done."))
         XCTAssertFalse(FlashConfirmationSheet.refusalText(busy).contains(".."))
+    }
+
+    func testAReasonThatSaysNothingWasWrittenIsNotRepeated() {
+        let text = FlashConfirmationSheet.refusalText("“Stick” is not the device you confirmed any more. Nothing was written. Check the device and confirm again.")
+        XCTAssertEqual(text.components(separatedBy: "Nothing was written").count, 2)
     }
 
     func testOtherReasonsDoNotPromiseThatWaitingHelps() {

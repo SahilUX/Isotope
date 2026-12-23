@@ -70,4 +70,82 @@ final class FlashSafetyTests: XCTestCase {
         XCTAssertTrue(FlashSafetyGate.isEligibleForRegistration(tiny))
         XCTAssertFalse(FlashSafetyGate.isEligibleForRegistration(device { $0.isBootDisk = true }))
     }
+
+    // MARK: - PRD F74: a Ventoy layout is never flashed
+
+    func testAVentoyLayoutIsRefusedWithItsOwnReason() {
+        for labels in [["Ventoy", "VTOYEFI"], ["Ventoy"], ["VTOYEFI"], ["ventoy"]] {
+            let ventoy = device { $0.volumeLabels = labels }
+            XCTAssertEqual(FlashSafetyGate.evaluate(device: ventoy, isoSizeBytes: 4 << 30),
+                           .ventoyLayout(deviceName: "SanDisk Cruzer Blade"), "\(labels)")
+            // No size known yet (the registration path): still refused.
+            XCTAssertEqual(FlashSafetyGate.evaluate(device: ventoy, isoSizeBytes: nil),
+                           .ventoyLayout(deviceName: "SanDisk Cruzer Blade"), "\(labels)")
+        }
+        XCTAssertTrue(FlashGateFailure.ventoyLayout(deviceName: "X").reason.contains("Ventoy"))
+    }
+
+    func testOrdinaryLabelsAndSilenceAreNotAVentoyLayout() {
+        for labels in [[], ["UNTITLED"], ["Ubuntu 24.04.4 LTS amd64"], ["3.3.3-37-amd64"],
+                       ["Ventoy backup"], ["MyVentoy"]] {
+            XCTAssertNil(FlashSafetyGate.evaluate(device: device { $0.volumeLabels = labels },
+                                                  isoSizeBytes: 4 << 30), "\(labels)")
+        }
+    }
+
+    /// The more dangerous mistakes are still reported first.
+    func testOtherGatesOutrankTheVentoyLayout() {
+        let both = device { $0.isBootDisk = true; $0.volumeLabels = ["Ventoy"] }
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: both, isoSizeBytes: nil),
+                       .bootDisk(deviceName: "SanDisk Cruzer Blade"))
+        let slice = device { $0.isUSB = false; $0.volumeLabels = ["Ventoy"] }
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: slice, isoSizeBytes: nil),
+                       .notUSB(deviceName: "SanDisk Cruzer Blade"))
+    }
+
+    /// A Ventoy stick stays in the device list so a registered flashed drive
+    /// that turned into one is still found and explained; only the write is
+    /// refused.
+    func testAVentoyStickStaysEligibleForTheListButNotForAWrite() {
+        let ventoy = device { $0.volumeLabels = ["Ventoy", "VTOYEFI"] }
+        XCTAssertTrue(FlashSafetyGate.isEligibleForRegistration(ventoy))
+        XCTAssertNotNil(FlashSafetyGate.evaluate(device: ventoy, isoSizeBytes: nil))
+        XCTAssertFalse(FlashSafetyGate.isEligibleForRegistration(
+            device { $0.isBootDisk = true; $0.volumeLabels = ["Ventoy"] }))
+    }
+
+    // MARK: - PRD F74: unreadable partitions fail closed
+
+    func testADeviceWhosePartitionsCouldNotAllBeReadIsRefusedWithARetryReason() {
+        let unreadable = device { $0.partitionsReadable = false; $0.volumeLabels = ["UNTITLED"] }
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: unreadable, isoSizeBytes: 4 << 30),
+                       .partitionsUnreadable(deviceName: "SanDisk Cruzer Blade"))
+        XCTAssertTrue(FlashGateFailure.partitionsUnreadable(deviceName: "X").reason.contains("try again"))
+        // A Ventoy name that *was* read is the more specific answer.
+        let both = device { $0.partitionsReadable = false; $0.volumeLabels = ["VTOYEFI"] }
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: both, isoSizeBytes: nil),
+                       .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+        // Stays in the list; only a write is refused.
+        XCTAssertTrue(FlashSafetyGate.isEligibleForRegistration(unreadable))
+    }
+
+    func testAVentoyShapedPartitionTableIsRefusedEvenWithNoNames() {
+        let mib: Int64 = 1024 * 1024
+        let size: Int64 = 32 << 30
+        let ventoy = device {
+            $0.partitions = [PartitionInfo(index: 1, sizeBytes: size - 33 * mib, contentType: "Windows_FAT_32",
+                                           startBytes: mib),
+                             PartitionInfo(index: 2, sizeBytes: 32 * mib, contentType: "0xEF",
+                                           startBytes: size - 32 * mib)]
+        }
+        XCTAssertTrue(ventoy.volumeLabels.isEmpty)
+        XCTAssertEqual(FlashSafetyGate.evaluate(device: ventoy, isoSizeBytes: 4 << 30),
+                       .ventoyLayout(deviceName: "SanDisk Cruzer Blade"))
+        XCTAssertTrue(FlashSafetyGate.isEligibleForRegistration(ventoy))
+
+        // The same partitions on a device twice the size are an image on a bigger stick.
+        var bigger = ventoy
+        bigger.sizeBytes = 64 << 30
+        XCTAssertNil(FlashSafetyGate.evaluate(device: bigger, isoSizeBytes: 4 << 30))
+    }
 }

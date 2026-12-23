@@ -1,7 +1,7 @@
 import Foundation
 import IsotopeCore
 
-/// A Ventoy read's claim on a physical disk (PRD F75, DESIGN §22).
+/// A Ventoy read's claim on a physical disk (PRD F76, DESIGN §23).
 struct VentoyReadHold: Equatable, Sendable {
     var driveID: UUID
     /// "disk4", when the device list could say at the start, or once the reader
@@ -26,8 +26,8 @@ struct OperationAdmission: Equatable, Sendable {
     var wholeDisk: String?
 }
 
-/// PRD F75: the Ventoy release on a registered Ventoy drive, read only when
-/// the user asks (DESIGN §22).
+/// PRD F76: the Ventoy release on a registered Ventoy drive, read only when
+/// the user asks (DESIGN §23).
 extension AppStore {
     /// The reader runs here, not on the main actor and not on Swift's shared
     /// task threads: it can sit in the administrator prompt for minutes.
@@ -196,6 +196,11 @@ extension AppStore {
 
     func releaseAdmissions(_ ids: [UUID]) {
         for id in ids { admittedOperations[id] = nil }
+    }
+
+    /// Something for this registration was admitted and is not in flight yet.
+    func isStarting(_ drive: ManagedDrive) -> Bool {
+        admittedOperations.values.contains { $0.driveID == drive.id }
     }
 
     /// Admits an update request; on refusal records it in Activity. True when

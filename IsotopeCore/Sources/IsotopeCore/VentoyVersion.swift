@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Ventoy release installed on a Ventoy drive (PRD F75), as read from the
+/// The Ventoy release installed on a Ventoy drive (PRD F76), as read from the
 /// drive's small VTOYEFI partition.
 ///
 /// Ventoy writes its version into `/grub/grub.cfg` on partition 2 as
@@ -120,7 +120,7 @@ public enum VentoyVersionReading: Equatable, Sendable {
 // MARK: - Which partition may be read
 
 /// What the app found as partition 2 of a Ventoy drive's whole disk, before
-/// deciding whether to open it (PRD F75). Filled from DiskArbitration by the
+/// deciding whether to open it (PRD F76). Filled from DiskArbitration by the
 /// app; plain data here so the rule is testable without hardware.
 public struct VentoyEFIPartitionCandidate: Equatable, Sendable {
     /// The whole disk the drive's mounted data volume lives on ("disk4").

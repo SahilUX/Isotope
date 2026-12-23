@@ -24,7 +24,7 @@ enum ArchiveExtractionError: LocalizedError, Equatable {
             return "This ISO is distributed as a .zip and macOS's unzip tool could not be run, so Isotope cannot unpack it. Download and place it manually."
         case .toolFailed(let status, let message):
             let detail = message.isEmpty ? "exit code \(status)" : message
-            return "The downloaded archive could not be unpacked (\(detail)). The file may be corrupted — try again."
+            return "The downloaded archive could not be unpacked (\(detail)). The file may be corrupted. Try again."
         case .noISOInArchive(let name):
             return "“\(name)” did not contain an .iso file. The source may have changed its packaging."
         }

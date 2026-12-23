@@ -34,7 +34,7 @@ final class AppStore {
     // only ever read it.
     /// Mounted volumes Isotope knows about, keyed by volume UUID.
     var connectedVolumes: [String: VolumeInfo] = [:] {
-        // PRD F75: a Ventoy reading belongs to the stick that was plugged in
+        // PRD F76: a Ventoy reading belongs to the stick that was plugged in
         // when it was made; an unplug (or replug) drops it, and a check that
         // was waiting on the administrator prompt is forgotten.
         didSet { pruneVentoyVersions() }
@@ -61,7 +61,7 @@ final class AppStore {
     /// assignment is a new key and is asked afresh.
     var windowsBuildAttempts: Set<String> = []
 
-    /// PRD F75: the Ventoy release read from each connected Ventoy drive when
+    /// PRD F76: the Ventoy release read from each connected Ventoy drive when
     /// the user asked, in memory only (never persisted). Written by
     /// AppStore+VentoyVersion.swift.
     var ventoyVersions: [UUID: VentoyVersionReading] = [:]
@@ -72,7 +72,7 @@ final class AppStore {
     /// "Check Ventoy version" is pressed until the reader returns, which is after
     /// the administrator prompt is answered or cancelled, the descriptor is closed
     /// and the disk is described again. Nothing else may start on such a disk
-    /// (PRD F75). An unplug, unmount or unregister forgets the check but not the
+    /// (PRD F76). An unplug, unmount or unregister forgets the check but not the
     /// hold: the reader may still be at the prompt or reading.
     var ventoyReadHolds: [UUID: VentoyReadHold] = [:]
     /// Updates, copies and flashes that passed their start check but are not yet
@@ -98,7 +98,7 @@ final class AppStore {
     /// External USB whole disks currently attached — the identity source for
     /// flashed drives, which have no mounted volume to key on (PRD F27).
     var attachedDevices: [FlashDevice] = [] {
-        // PRD F75: a held stick that drops out of the device list is remembered as
+        // PRD F76: a held stick that drops out of the device list is remembered as
         // having gone, even if another stick later takes its BSD name.
         didSet { noteDeviceListChangeForVentoyHolds() }
     }
@@ -120,6 +120,8 @@ final class AppStore {
     var localFiles: [LocalFile] = []
 
     var selection: SidebarSelection? = .drives
+    /// The About sheet, opened from Settings or the app menu. UI state only, never saved.
+    var presentingAbout = false
 
     /// PRD F12: default 6 h while the app runs; configurable in Settings.
     var refreshInterval: TimeInterval = 6 * 60 * 60

@@ -5,7 +5,7 @@ import IsotopeCore
 import os
 
 /// Reads which Ventoy release is installed on a connected Ventoy drive, on
-/// demand (PRD F75, DESIGN §22).
+/// demand (PRD F76, DESIGN §23).
 ///
 /// Ventoy keeps its version on partition 2, the 32 MB VTOYEFI partition, in
 /// `/grub/grub.cfg`. macOS never mounts that partition and a plain user cannot
@@ -32,7 +32,7 @@ struct VentoyHeldDisk: Equatable, Sendable {
     var sizeBytes: Int64?
 }
 
-/// The reader's one call back to the store (PRD F75, DESIGN §22). The store
+/// The reader's one call back to the store (PRD F76, DESIGN §23). The store
 /// reserves the physical disk before the reader starts, and keeps it through the
 /// administrator prompt, the open, the read and the close, releasing it when the
 /// reader returns. The reader tells the store which disk it found, before
@@ -108,7 +108,7 @@ protocol VentoyReadOnlyPartition: AnyObject {
 protocol VentoyPartitionOpening: Sendable {
     /// Opens `/dev/r<partitionBSDName>` for reading. **There is no access-mode
     /// parameter**: nothing that goes through this protocol can ask for write
-    /// access (PRD F75). May show the administrator prompt and block on it.
+    /// access (PRD F76). May show the administrator prompt and block on it.
     func openReadOnly(partitionBSDName: String) throws -> VentoyReadOnlyPartition
 }
 
