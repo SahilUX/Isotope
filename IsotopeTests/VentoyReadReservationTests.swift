@@ -290,7 +290,11 @@ final class VentoyReadReservationTests: XCTestCase {
         XCTAssertTrue(store.canEject(other))
         XCTAssertNil(store.ventoyReadRefusal(wholeDisk: "disk9", hardwareID: twinModel.hardwareID,
                                              sizeBytes: twinModel.sizeBytes))
-        XCTAssertNil(store.startFlash(flashPlan(drive: other, device: twinModel), verify: false))
+        // A flash of it is still refused, but for its identity and not for the hold.
+        let refusal = try XCTUnwrap(store.startFlash(flashPlan(drive: other, device: twinModel), verify: false))
+        XCTAssertTrue(refusal.hasPrefix("Two identical devices without serial numbers are connected"), refusal)
+        XCTAssertFalse(refusal.contains(AppStore.ventoyReadHoldReason), refusal)
+        XCTAssertTrue(store.admittedOperations.isEmpty)
         XCTAssertNotNil(store.ventoyReadRefusal(wholeDisk: "disk4", hardwareID: held.hardwareID, sizeBytes: held.sizeBytes))
 
         reader.cancelPrompt()
@@ -418,6 +422,33 @@ final class VentoyReadReservationTests: XCTestCase {
         store.finishFlashOperation(request: request, result: .failure(.cancelled))
         XCTAssertTrue(store.flashTargetDisks.isEmpty)
         XCTAssertNil(store.ventoyCheckBlocker(for: ventoy))
+    }
+
+    func testADriveLastSeenAtTheSecondOfTwoTwinsIsNotFlashed() async throws {
+        let (store, _) = try await makeStore(reader: StagedReader())
+        enableFlashEngine(store)
+        let first = device("disk7", volumeUUIDs: ["A"], serial: nil, vendor: 3)
+        let second = device("disk9", volumeUUIDs: ["B"], serial: nil, vendor: 3)
+        store.attachedDevices = [second]
+        let flashed = try store.registerFlashedDrive(device: second, entryID: "x", channelID: "y")
+        XCTAssertTrue(store.localFlashTargetIsCurrent(driveID: flashed.id, bsdName: "disk9"))
+        XCTAssertNil(store.flashOfferWithdrawnReason(driveID: flashed.id))
+        let handedOver = LockedBox(0)
+        store.operationHandOff = { ids in handedOver.mutate { $0 += ids.count } }
+
+        store.attachedDevices = [first, second]
+        XCTAssertEqual(store.attachedDevice(for: flashed)?.bsdName, "disk9", "pages and eject use the last-seen stick")
+        for target in [first, second] {
+            XCTAssertEqual(store.startFlash(flashPlan(drive: flashed, device: target), verify: false),
+                           "Two identical devices without serial numbers are connected, so Isotope cannot tell them apart. Nothing was written. Unplug the other one and try again.")
+            // The engine's own checks, for a twin plugged in after the start.
+            XCTAssertFalse(store.localFlashTargetIsCurrent(driveID: flashed.id, bsdName: target.bsdName))
+        }
+        XCTAssertNotNil(store.flashOfferWithdrawnReason(driveID: flashed.id))
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(store.admittedOperations.isEmpty)
+        XCTAssertTrue(store.operations.isEmpty)
+        XCTAssertEqual(handedOver.value, 0)
     }
 
     func testTheFlashTargetIsClearedWhateverTheOutcome() async throws {

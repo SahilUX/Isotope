@@ -116,10 +116,11 @@ extension AppStore {
     /// The physical device a registered flashed drive is currently attached at,
     /// matched by hardware identity rather than BSD name.
     ///
-    /// The one resolver for checks and actions alike. When several attached
-    /// sticks match (identical models without a serial), the one the drive was
-    /// last seen at wins, so a flash, an eject and a Ventoy check all agree on
-    /// which disk "this drive" is.
+    /// When several attached sticks match (identical models without a serial),
+    /// the one the drive was last seen at wins, so the pages, an eject and a
+    /// Ventoy check agree on which disk "this drive" is. That is a guess between
+    /// twins, so it is not enough to erase one: a flash also needs
+    /// `flashTargetIsUnambiguous(for:)`.
     func attachedDevice(for drive: ManagedDrive) -> FlashDevice? {
         guard drive.isFlashed, let hardware = drive.hardwareID else { return nil }
         let matching = attachedDevices.filter { device in
@@ -127,6 +128,28 @@ extension AppStore {
             return hardware.matches(candidate, sizeBytes: drive.capacityBytes, candidateSizeBytes: device.sizeBytes)
         }
         return matching.first { $0.bsdName == drive.lastBSDName } ?? matching.first
+    }
+
+    /// Whether `DeviceEnumerator.device(matching:in:)`, which ignores where the
+    /// drive was last seen, finds the same disk as `attachedDevice(for:)`. While
+    /// they differ, no flash of this drive may start or go on to write (PRD F74).
+    func flashTargetIsUnambiguous(for drive: ManagedDrive) -> Bool {
+        DeviceEnumerator.device(matching: drive, in: attachedDevices)?.bsdName == attachedDevice(for: drive)?.bsdName
+    }
+
+    private static let identicalDevices = "Two identical devices without serial numbers are connected, so Isotope cannot tell them apart."
+
+    /// Whether more than one attached device matches `drive` and none of them,
+    /// nor the registration, has a serial.
+    private func matchesTwinsWithoutSerials(_ drive: ManagedDrive) -> Bool {
+        guard let hardware = drive.hardwareID, hardware.serialNumber == nil else { return false }
+        let matching = attachedDevices.compactMap { device -> HardwareID? in
+            guard let candidate = device.hardwareID,
+                  hardware.matches(candidate, sizeBytes: drive.capacityBytes, candidateSizeBytes: device.sizeBytes)
+            else { return nil }
+            return candidate
+        }
+        return matching.count > 1 && matching.allSatisfy { $0.serialNumber == nil }
     }
 
     /// Devices that are eligible and not already registered — the registration
@@ -510,10 +533,14 @@ extension AppStore {
         return nil
     }
 
-    /// Whether `drive`, as the store sees it attached right now, is the device
-    /// at the plan's BSD name with the plan's identity.
+    /// Why `drive`, as the store sees it attached right now, is not certainly the
+    /// device at the plan's BSD name with the plan's identity; nil when it is.
     func flashIdentityRefusal(_ plan: FlashPlan, for drive: ManagedDrive) -> String? {
-        guard let current = attachedDevice(for: drive), current.bsdName == plan.device.bsdName,
+        let unambiguous = flashTargetIsUnambiguous(for: drive)
+        if !unambiguous, matchesTwinsWithoutSerials(drive) {
+            return "\(Self.identicalDevices) Nothing was written. Unplug the other one and try again."
+        }
+        guard unambiguous, let current = attachedDevice(for: drive), current.bsdName == plan.device.bsdName,
               current.hardwareID == plan.device.hardwareID else {
             return "“\(plan.device.displayName)” is not the device you confirmed any more. Nothing was written. Check the device and confirm again."
         }
@@ -525,7 +552,12 @@ extension AppStore {
     /// The engine asks at its second gate check, after the download.
     func flashOfferWithdrawnReason(driveID: UUID) -> String? {
         guard let drive = drive(id: driveID) else { return nil }
-        return flashOfferHold(for: drive, ignoringFlashInFlight: true)?.reason
+        if let hold = flashOfferHold(for: drive, ignoringFlashInFlight: true) { return hold.reason }
+        guard !flashTargetIsUnambiguous(for: drive) else { return nil }
+        // `FlashError.offerWithdrawn` adds "Nothing was written."
+        return matchesTwinsWithoutSerials(drive)
+            ? "\(Self.identicalDevices) Unplug the other one and try again."
+            : "“\(drive.displayName)” matches more than one connected device, so Isotope cannot tell which one you confirmed. Unplug the other one and try again."
     }
 
     // MARK: Engine callbacks
