@@ -504,13 +504,15 @@ extension AppStore {
     func updateSnapshot(driveID: UUID, assignmentID: UUID) -> DriveUpdateSnapshot? {
         guard let drive = drive(id: driveID) else { return nil }
         let assignment = drive.assignments.first { $0.id == assignmentID }
+        let others = drive.assignments.filter { $0.id != assignmentID }
         return DriveUpdateSnapshot(driveID: drive.id,
                                    driveName: drive.displayName,
                                    bookmark: drive.bookmark,
                                    isoFolder: drive.isoFolder,
                                    keepOldVersions: drive.keepOldVersions,
                                    installedFileName: assignment?.installed?.fileName,
-                                   otherFileNames: drive.assignments.filter { $0.id != assignmentID }
+                                   otherFileNames: others.compactMap(\.installed?.fileName),
+                                   otherPinnedFileNames: others.filter(\.isPinned)
                                        .compactMap(\.installed?.fileName),
                                    isConnected: isConnected(drive))
     }

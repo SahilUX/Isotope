@@ -486,11 +486,11 @@ final class UpdateEngineTests: XCTestCase {
         XCTAssertFalse(onDrive(DownloadArtifact.partFileName(for: fixture.release.fileName)))
     }
 
-    /// Adds a pinned assignment that holds `file` beside the fixture's tracker.
-    private func pin(_ file: InstalledISO, in fixture: Fixture) {
+    /// Adds an assignment that holds `file` beside the fixture's tracker.
+    private func hold(_ file: InstalledISO, in fixture: Fixture, policy: UpdatePolicy = .keepAsIs) {
         var drive = fixture.store.drive(id: fixture.driveID)!
         drive.assignments.append(Assignment(entryID: "ubuntu", channelID: "lts",
-                                            installed: file, updatePolicy: .keepAsIs))
+                                            installed: file, updatePolicy: policy))
         fixture.store.updateDrive(drive)
     }
 
@@ -500,16 +500,29 @@ final class UpdateEngineTests: XCTestCase {
                                   placedByApp: true)
         let file = volume.appendingPathComponent(pinned.fileName)
         try TestFiles.write(file, size: 1024)
-        pin(pinned, in: fixture)
+        hold(pinned, in: fixture)
         await run(fixture)
 
         XCTAssertTrue(try XCTUnwrap(fixture.store.operations.first?.errorMessage).contains("nothing was replaced"))
         XCTAssertEqual(try Data(contentsOf: file).count, 1024)
     }
 
+    func testTwoTrackedChannelsWithTheSameISOBothUpdate() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        let placed = InstalledISO(fileName: fixture.release.fileName, version: fixture.release.version,
+                                  placedByApp: true)
+        try TestFiles.write(volume.appendingPathComponent(placed.fileName), size: 256 * 1024)
+        hold(placed, in: fixture, policy: .trackLatest)
+        await run(fixture)
+
+        XCTAssertEqual(fixture.store.operations.first?.phase, .completed)
+        XCTAssertTrue(onDrive(placed.fileName))
+        XCTAssertFalse(onDrive(oldISO.fileName))
+    }
+
     func testAConfirmedUpdateKeepsAnOldISOThatAPinAlsoHolds() async throws {
         let fixture = try await makeFixture(installed: oldISO)
-        pin(oldISO, in: fixture)
+        hold(oldISO, in: fixture)
         await run(fixture)
 
         XCTAssertEqual(fixture.store.operations.first?.phase, .completed)

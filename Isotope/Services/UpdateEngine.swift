@@ -91,10 +91,16 @@ struct DriveUpdateSnapshot: Sendable {
     var installedFileName: String?
     /// Files the drive's other assignments hold, pinned ones included.
     var otherFileNames: [String] = []
+    /// Those of them set to "Keep as is", which no update may touch (PRD F33).
+    var otherPinnedFileNames: [String] = []
     var isConnected: Bool
 
-    func isHeldByAnother(_ name: String) -> Bool {
-        otherFileNames.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+    func isHeldByAnother(_ name: String) -> Bool { Self.holds(otherFileNames, name) }
+
+    func isPinnedByAnother(_ name: String) -> Bool { Self.holds(otherPinnedFileNames, name) }
+
+    private static func holds(_ names: [String], _ name: String) -> Bool {
+        names.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
     }
 }
 
@@ -459,7 +465,7 @@ actor UpdateEngine {
         let folder = DriveAccess.isoFolderURL(volume: volume, isoFolder: snapshot.isoFolder)
         // A one-off copy has its own, stricter refusal in `place`.
         guard !request.isLocalFile,
-              request.deletesNothing || snapshot.isHeldByAnother(finalName), FileManager.default.fileExists(
+              request.deletesNothing || snapshot.isPinnedByAnother(finalName), FileManager.default.fileExists(
             atPath: folder.appendingPathComponent(finalName).path) else { return }
         throw UpdateError.wouldReplace(fileName: finalName, driveName: snapshot.driveName)
     }
