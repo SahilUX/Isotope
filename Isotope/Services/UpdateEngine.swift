@@ -9,11 +9,10 @@ enum UpdateError: LocalizedError, Equatable {
     case bookmarkUnresolvable(String)
     case noDownloadURL(entryName: String)
     case windowsManual(entryName: String)
-    case insufficientSpace(shortfallBytes: Int64, driveName: String)
-    /// Short of room because the installed ISO is not the one the user agreed
-    /// to replace, so it stays.
-    case insufficientSpaceBesideUnconfirmed(shortfallBytes: Int64, driveName: String, fileName: String)
-    case unconfirmedFileInTheWay(fileName: String, driveName: String)
+    /// `keptFileName`: the ISO on the drive that this update may not delete.
+    case insufficientSpace(shortfallBytes: Int64, driveName: String, keptFileName: String?)
+    /// The new name belongs to a file this update may not replace.
+    case wouldReplace(fileName: String, driveName: String)
     case nowKeptAsIs(title: String)
     case checksumMismatch(fileName: String)
     case downloadFailed(String)
@@ -34,14 +33,14 @@ enum UpdateError: LocalizedError, Equatable {
             return "The latest release of \(entryName) does not publish a direct ISO link, so Isotope cannot download it automatically."
         case .windowsManual(let entryName):
             return "\(entryName) has to be downloaded from Microsoft by hand: its links are session-generated and expire. Use “Get Windows ISO…” to start."
-        case .insufficientSpace(let shortfall, let driveName):
+        case .insufficientSpace(let shortfall, let driveName, let keptFileName):
             let needed = ByteCountFormatter.string(fromByteCount: shortfall, countStyle: .file)
+            if let keptFileName {
+                return "“\(driveName)” does not have room for this ISO while “\(keptFileName)” is kept. It is \(needed) short, and nothing was deleted. Free up space and try again."
+            }
             return "“\(driveName)” does not have room for this ISO. It is \(needed) short, even after removing the version being replaced. Free up space and try again."
-        case .insufficientSpaceBesideUnconfirmed(let shortfall, let driveName, let fileName):
-            let needed = ByteCountFormatter.string(fromByteCount: shortfall, countStyle: .file)
-            return "“\(driveName)” does not have room for this ISO. It is \(needed) short. “\(fileName)” is on the drive now and is not the file you agreed to replace, so it was kept. Check the drive and start the update again."
-        case .unconfirmedFileInTheWay(let fileName, let driveName):
-            return "“\(fileName)” is already on “\(driveName)” and is not a file you agreed to replace, so it was kept. Rescan the drive and start the update again."
+        case .wouldReplace(let fileName, let driveName):
+            return "“\(fileName)” is already on “\(driveName)”, and nothing was replaced. Move or rename that file, then start the update from the drive's page."
         case .nowKeptAsIs(let title):
             return "\(title) was set to be kept as it is after this update started, so nothing was replaced."
         case .checksumMismatch(let fileName):
@@ -83,6 +82,9 @@ struct UpdateRequest: Sendable, Identifiable {
     /// user took it — the old file is not deleted, and the store turns it into a
     /// pinned assignment afterwards.
     var keepReplacedAsPinned = false
+    /// PRD F84: a resume, whose confirmation was not recorded. No file on the
+    /// drive may be deleted or overwritten for it.
+    var deletesNothing = false
     /// A one-off copy preserves the source and refuses destination collisions.
     var isLocalFile = false
 }
@@ -96,10 +98,27 @@ struct DriveUpdateSnapshot: Sendable {
     var isoFolder: String
     var keepOldVersions: Bool
     var installedFileName: String?
-    /// PRD F33: files a pinned assignment keeps, this one's included.
-    var pinnedFileNames: Set<String>
+    /// This one is set to "Keep as is".
     var assignmentIsPinned: Bool
+    /// Files the drive's other assignments hold, pinned ones included.
+    var otherFileNames: [String] = []
+    /// Those of them set to "Keep as is", which no update may touch (PRD F33).
+    var otherPinnedFileNames: [String] = []
     var isConnected: Bool
+
+    func isHeldByAnother(_ name: String) -> Bool { Self.holds(otherFileNames, name) }
+
+    func isPinnedByAnother(_ name: String) -> Bool { Self.holds(otherPinnedFileNames, name) }
+
+    private static func holds(_ names: [String], _ name: String) -> Bool {
+        names.contains { sameFile($0, name) }
+    }
+
+    /// exFAT ignores case, so names that differ only in case are one file.
+    static func sameFile(_ one: String?, _ other: String?) -> Bool {
+        guard let one, let other else { return false }
+        return one.caseInsensitiveCompare(other) == .orderedSame
+    }
 }
 
 /// The result of a successful operation, written back to the assignment.
@@ -575,12 +594,20 @@ actor UpdateEngine {
         // 1 — an unplugged or read-only drive fails here, not after a 4 GB
         //     download. Only a check: the drive is opened again for the copy.
         let checked = try await openDrive(request)
+        let placedName = DownloadArtifact.placedFileName(for: request.release)
+        let nameIsFree = placedName.map { name in
+            let folder = DriveAccess.isoFolderURL(volume: checked.volume, isoFolder: checked.snapshot.isoFolder)
+            let replacement = Replacement(request: request, snapshot: checked.snapshot, finalName: name)
+            return mayTake(folder.appendingPathComponent(name), for: nil, under: replacement.overwriting)
+        } ?? true
         if checked.scoped { drives.endAccess(checked.volume) }
 
         // 2 — what we are placing.
-        guard request.release.isoURL != nil,
-              let finalName = DownloadArtifact.placedFileName(for: request.release)
+        guard request.release.isoURL != nil, let finalName = placedName
         else { throw UpdateError.noDownloadURL(entryName: request.title) }
+        guard nameIsFree else {
+            throw UpdateError.wouldReplace(fileName: finalName, driveName: checked.snapshot.driveName)
+        }
         let sourceURL = request.release.isoURL!
 
         // 3 — ensure the ISO is in the local cache (download + verify + unzip).
@@ -660,9 +687,13 @@ actor UpdateEngine {
 
     /// The cache key an update will use, known before it starts running.
     private static func cacheKey(for request: UpdateRequest) -> String? {
-        guard let sourceURL = request.release.isoURL else { return nil }
-        return DownloadArtifact.cacheKey(sha256: request.release.sha256, sourceURL: sourceURL,
-                                         fileName: publishedName(of: request.release))
+        cacheKey(for: request.release)
+    }
+
+    static func cacheKey(for release: Release) -> String? {
+        guard let sourceURL = release.isoURL else { return nil }
+        return DownloadArtifact.cacheKey(sha256: release.sha256, sourceURL: sourceURL,
+                                         fileName: publishedName(of: release))
     }
 
     /// The name the download has at its source, which may be an archive's.
@@ -739,20 +770,50 @@ actor UpdateEngine {
         }
     }
 
-    /// What an update may do to the installed ISO, judged from the drive as it
-    /// is now and what the user confirmed. A rescan can record another file as
-    /// installed at any time, and the user can pin it.
+    /// What an update may do to the files on the drive, judged from the drive as
+    /// it is now and what the user confirmed. A rescan can record another file as
+    /// installed at any time, and the user can pin one.
     private struct Replacement {
+        enum Overwriting { case never, onlyOwnCopy, allowed }
+
         /// The ISO that may be deleted.
         var deletableName: String?
-        /// The installed ISO already has the new name and may be overwritten.
-        var mayOverwrite = false
+        /// What may happen to a file that already has the new name.
+        var overwriting = Overwriting.onlyOwnCopy
 
         init(request: UpdateRequest, snapshot: DriveUpdateSnapshot?, finalName: String) {
-            guard let snapshot, let installed = snapshot.installedFileName,
-                  !request.keepReplacedAsPinned, !snapshot.pinnedFileNames.contains(installed) else { return }
-            if !snapshot.keepOldVersions, request.replacesFileName == installed { deletableName = installed }
-            mayOverwrite = installed == finalName && request.installedFileName == installed
+            guard !request.deletesNothing else {
+                overwriting = .never
+                return
+            }
+            guard let snapshot else { return }
+            let installed = snapshot.installedFileName
+            let isConfirmed = !request.keepReplacedAsPinned && !snapshot.assignmentIsPinned
+            if let installed, isConfirmed, !snapshot.keepOldVersions, !snapshot.isHeldByAnother(installed),
+               DriveUpdateSnapshot.sameFile(request.replacesFileName, installed) {
+                deletableName = installed
+            }
+            if snapshot.isPinnedByAnother(finalName) {
+                overwriting = .never
+            } else if DriveUpdateSnapshot.sameFile(installed, finalName) {
+                if isConfirmed, DriveUpdateSnapshot.sameFile(request.installedFileName, installed) {
+                    overwriting = .allowed
+                }
+            } else if snapshot.isHeldByAnother(finalName) {
+                // Two channels can lead to the same ISO.
+                overwriting = .allowed
+            }
+        }
+    }
+
+    /// Whether the new ISO may take this place on the drive. `local` is nil
+    /// before the download, when an own copy can't be told from another file.
+    private func mayTake(_ url: URL, for local: LocalISO?, under rule: Replacement.Overwriting) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return true }
+        switch rule {
+        case .never: return false
+        case .allowed: return true
+        case .onlyOwnCopy: return local.map { isOwnCopy(url, of: $0) } ?? true
         }
     }
 
@@ -798,9 +859,9 @@ actor UpdateEngine {
         guard !snapshot.assignmentIsPinned else { throw UpdateError.nowKeptAsIs(title: request.title) }
 
         // The old ISO this update replaces: the only file we are ever allowed to
-        // delete (PRD F22), and only when the user confirmed that very file and
-        // the drive replaces rather than keeps. A kept file's bytes (PRD F6, F35)
-        // are not reclaimable either.
+        // delete (PRD F22), and only when the user confirmed that very file, no
+        // other assignment holds it and the drive replaces rather than keeps. A
+        // kept file's bytes (PRD F6, F35) are not reclaimable either.
         let replacement = Replacement(request: request, snapshot: snapshot, finalName: finalName)
         // PRD F61. The file being replaced plays two different parts:
         //
@@ -812,28 +873,24 @@ actor UpdateEngine {
         let reclaimable = replacedURL.flatMap(Self.fileSize) ?? 0
         // What is on the drive now, whatever becomes of it. PRD F35 needs the
         // name to pin the outgoing file.
-        let oldName = snapshot.installedFileName.flatMap { $0 == finalName ? nil : $0 }
+        let oldName = snapshot.installedFileName.flatMap {
+            DriveUpdateSnapshot.sameFile($0, finalName) ? nil : $0
+        }
 
         let finalURL = folder.appendingPathComponent(finalName)
-        let unconfirmed = UpdateError.unconfirmedFileInTheWay(fileName: finalName, driveName: snapshot.driveName)
-        if manager.fileExists(atPath: finalURL.path), !replacement.mayOverwrite,
-           snapshot.pinnedFileNames.contains(finalName) || !isOwnCopy(finalURL, of: local) {
-            throw unconfirmed
-        }
+        let wouldReplace = UpdateError.wouldReplace(fileName: finalName, driveName: snapshot.driveName)
+        guard mayTake(finalURL, for: local, under: replacement.overwriting) else { throw wouldReplace }
 
         // Free space is re-read here, not before the download: a long download
         // gives the user plenty of time to fill the stick from elsewhere.
         let available = (try? drives.volumeInfo(at: volume))?.availableBytes ?? 0
+        let keptName = replacement.deletableName == nil ? snapshot.installedFileName : nil
         let plan = SpacePlan(requiredBytes: local.sizeBytes, availableBytes: available,
                              reclaimableBytes: reclaimable)
         guard plan.fits else {
-            if let kept = snapshot.installedFileName, replacement.deletableName == nil,
-               !snapshot.keepOldVersions, !request.keepReplacedAsPinned {
-                throw ShortOfRoom(reason: .insufficientSpaceBesideUnconfirmed(
-                    shortfallBytes: plan.shortfallBytes, driveName: snapshot.driveName, fileName: kept))
-            }
             throw ShortOfRoom(reason: .insufficientSpace(shortfallBytes: plan.shortfallBytes,
-                                                         driveName: snapshot.driveName))
+                                                         driveName: snapshot.driveName,
+                                                         keptFileName: keptName))
         }
 
         // PRD F18: when it only fits once the old file is gone, the old file
@@ -896,7 +953,8 @@ actor UpdateEngine {
                 // pre-flight's estimate was evidently optimistic, so quote the
                 // shortfall the copy discovered rather than the one it predicted.
                 throw UpdateError.insufficientSpace(shortfallBytes: max(0, local.sizeBytes - bytesWritten),
-                                                    driveName: snapshot.driveName)
+                                                    driveName: snapshot.driveName,
+                                                    keptFileName: keptName)
             case .io(let message): throw UpdateError.copyFailed(message)
             }
         }
@@ -914,7 +972,7 @@ actor UpdateEngine {
         }
 
         await store.updateOperationPhase(id: request.id, phase: .finishing, totalBytes: local.sizeBytes)
-        // The copy took minutes, in which the user can have pinned the ISO.
+        // The copy took minutes, in which the user can have pinned an ISO.
         let current = await store.updateSnapshot(driveID: request.driveID, assignmentID: request.assignmentID)
         let allowed = Replacement(request: request, snapshot: current, finalName: finalName)
         if current?.assignmentIsPinned == true, !removedEarly {
@@ -927,9 +985,9 @@ actor UpdateEngine {
                     throw UpdateError.copyFailed("A file with that name appeared on the drive during the copy. Nothing was replaced.")
                 }
                 // The one that was there is gone, so this is somebody else's.
-                let overwritable = allowed.mayOverwrite && !(removedEarly && oldName == nil)
-                guard overwritable || (current?.pinnedFileNames.contains(finalName) != true
-                                       && isOwnCopy(finalURL, of: local)) else { throw unconfirmed }
+                let rule: Replacement.Overwriting = removedEarly && oldName == nil && allowed.overwriting == .allowed
+                    ? .onlyOwnCopy : allowed.overwriting
+                guard mayTake(finalURL, for: local, under: rule) else { throw wouldReplace }
                 try manager.removeItem(at: finalURL)
             }
             try manager.moveItem(at: partURL, to: finalURL)
@@ -953,10 +1011,13 @@ actor UpdateEngine {
             }
         }
         // Only what the user asked to pin: a drive-level "keep old versions"
-        // leaves the file alone as before, untracked.
+        // leaves the file alone as before, untracked. A file that another
+        // assignment holds needs no pin of its own.
         let retainedName = request.keepReplacedAsPinned && !snapshot.keepOldVersions
-            ? oldName.flatMap { manager.fileExists(atPath: folder.appendingPathComponent($0).path) ? $0 : nil }
-            : nil
+            ? oldName.flatMap { name in
+                (current ?? snapshot).isHeldByAnother(name)
+                    || !manager.fileExists(atPath: folder.appendingPathComponent(name).path) ? nil : name
+            } : nil
         return PlacedISO(fileName: finalName, version: request.release.version,
                          removedFileName: removedName, sizeBytes: local.sizeBytes,
                          retainedFileName: retainedName)

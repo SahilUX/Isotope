@@ -436,11 +436,13 @@ final class ParallelDownloadTests: XCTestCase {
     func testAResumedDownloadDeletesOnlyWhatWasConfirmed() async throws {
         for confirmed in [nil, "before.iso"] {
             let fixture = try await makeFixture()
-            let a = try request("a", replacing: "before.iso", in: fixture)
+            var a = try request("a", replacing: "before.iso", in: fixture)
+            a.release.sha256 = "abc"
             fixture.store.setRelease(a.release, for: ReleaseKey(entryID: "a", channelID: "main"))
             fixture.provider.download("a.iso").open()
             XCTAssertTrue(fixture.store.resumeInterruptedDownload(InterruptedDownload(
-                id: "k", sourceURL: a.release.isoURL!, fileName: "a.iso", driveID: a.driveID,
+                id: try XCTUnwrap(UpdateEngine.cacheKey(for: a.release)), sourceURL: a.release.isoURL!,
+                fileName: "a.iso", sha256: "abc", driveID: a.driveID,
                 assignmentID: a.assignmentID, installedFileName: confirmed, replacesFileName: confirmed)))
             await waitUntil { fixture.store.operations.first?.phase == .completed }
             XCTAssertEqual(try files(), confirmed == nil ? ["a.iso", "before.iso"] : ["a.iso"])

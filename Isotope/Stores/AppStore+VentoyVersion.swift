@@ -159,8 +159,10 @@ extension AppStore {
 
     /// Why an interrupted download cannot be resumed now, or nil.
     func resumeBlocker(_ download: InterruptedDownload) -> String? {
-        guard let id = download.driveID, let drive = drive(id: id), isVentoyReadHolding(drive) else { return nil }
-        return Self.ventoyReadHoldReason
+        guard let id = download.driveID, let drive = drive(id: id) else { return nil }
+        if isVentoyReadHolding(drive) { return Self.ventoyReadHoldReason }
+        let updating = operations.contains { $0.isActive && $0.assignmentID == download.assignmentID }
+        return updating ? "This ISO is already being updated" : nil
     }
 
     // MARK: Admission (from the start check until the engine marks it in flight)

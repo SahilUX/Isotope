@@ -412,7 +412,16 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 
 - **F82** **The server is named while downloading.** Activity's detail and the ISO's sheet show the host that is sending the file, after any redirect. Nothing is shown while probing, verifying, copying or paused, or if the host is unknown.
 
-## 37. Several downloads for one drive (2026-12-23)
+## 37. Resuming never deletes an ISO (2026-12-23)
+
+- **F84** **A resumed download keeps the ISO it would have replaced.** An interrupted download did not record whether the user had chosen "Keep current version" (F35), so Resume deleted the old ISO, and it took the newest release instead of the confirmed one. Until both are recorded:
+  - Resume leaves the old ISO on the drive as a pinned copy (a plain extra file on a drive set to keep old versions), and its sheet says so. If both don't fit, the update stops and nothing is deleted.
+  - The engine refuses to overwrite any file on the drive for a resume, before the download, before the copy and before the rename.
+  - A confirmed update never overwrites a file that a "Keep as is" assignment holds (F33), and does not delete an old ISO that another assignment also holds. Two channels that lead to the same ISO still both update.
+  - Resume is refused, with the reason and **Show Drive**, when the release has changed or has no checksum to compare, when an ISO tracked on the drive has the same file name, when the assignment is now "Keep as is", and for a flashed drive. Confirming again on the drive's page carries on from the partial file if the release is the same.
+  - "Resume downloads automatically" (F19) follows the same rules; what they refuse stays offered in Activity. Resume waits while the same ISO is already being updated.
+
+## 38. Several downloads for one drive (2026-12-23)
 
 - **F83** **One drive's ISOs download side by side.** "Concurrent downloads" is 2 by default, but updates for one drive ran strictly one after the other, so the setting only helped with a second drive.
   - **Downloads** for one drive run at the same time, up to the setting. The setting still limits all drives together.
@@ -420,14 +429,15 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - **Room.** An ISO downloads ahead of its turn only if everything downloaded or downloading and not yet on a drive, plus this one, fits the cache limit and leaves 2 GB free on the Mac. Otherwise it waits as "Queued" until there is room, as before F83. Lack of room never fails an update that would have worked one at a time.
   - **Unknown sizes.** If the catalog source does not give an ISO's size and another update for that drive is under way, its download server is asked for the size (one HEAD request, never a download). If it does not say, the ISO waits.
   - **The drive is looked at again** when its turn comes: if it was unplugged, made read-only, or given another ISO folder in the meantime, that is what counts.
-  - **Only the confirmed ISO is replaced.** An update deletes or overwrites the installed ISO only if it is the file the confirmation named, its assignment still exists and it is not pinned. Any other file is kept: the new ISO goes beside it if it fits, and otherwise, or if the file already has the new ISO's name, the update fails and says which file is in the way. If the assignment was pinned in the meantime, nothing on the drive changes. A download resumed after a relaunch is held to what was confirmed before the quit; one interrupted by an earlier version of Isotope, or confirmed with "Keep current version", deletes nothing.
+  - **Only the confirmed ISO is replaced.** An update deletes or overwrites the installed ISO only if it is the file the confirmation named, its assignment still exists and it is not pinned. Any other file is kept: the new ISO goes beside it if it fits, and otherwise, or if the file already has the new ISO's name, the update fails and says which file is in the way. A file of that name that Isotope itself just wrote from the same download, or that another ISO tracked as "Track latest" holds, may be overwritten, so two channels that lead to the same ISO both update. If the assignment was pinned in the meantime, nothing on the drive changes.
   - **Short of room.** An ISO that does not fit waits while an update confirmed earlier for that drive is unfinished, because that one may free the room. It is tried again each time an update for the drive ends, ahead of the others waiting, and fails only when no earlier one is left.
   - **The drive stays busy** throughout: Eject, Unregister, deleting and flashing are unavailable while anything for it is downloading, waiting or copying.
 - **F18 (amended)** The free-space check and everything after it happen in the drive's turn (F83). When the old ISO has to go before the copy, the download is first checked to be there, whole and readable.
 - **F19 (amended)** The limit on concurrent downloads applies within one drive too. Only a download that is really transferring, or looking for a mirror, shows as paused. Lowering the limit takes effect as running downloads end, also while others are queued. Once the app is quitting, no further download or copy starts.
 - **F20 (amended)** The cache limit also bounds how much is downloaded ahead of the drives. A file is protected from eviction from the moment it enters the cache until its copy ends.
+- **F84 (amended)** An interrupted download now records the installed ISO its confirmation named, and Resume may replace exactly that one, also when it has the new ISO's name. A record without it (from an earlier version, confirmed with "Keep current version", or with nothing installed) still deletes and overwrites nothing. The names of "Keep as is" files are read again right before the new ISO takes its name. Names are compared without regard to case, as exFAT does.
 
-## 38. Reconnecting after a lost connection (2026-12-23)
+## 39. Reconnecting after a lost connection (2026-12-23)
 
 - **F85** **A download that loses its connection tries again by itself.** One minute without data ended a download of several GB with "The request timed out", and nothing tried again.
   - **When.** Only for a lost connection: a timeout, a dropped connection, no internet, or a server that cannot be found or reached. An HTTP error, a wrong checksum or size, a full disk and a cancel end the download as before. Another mirror that has not been tried yet comes first (F73).
