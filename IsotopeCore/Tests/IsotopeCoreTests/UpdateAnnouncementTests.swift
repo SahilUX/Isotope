@@ -45,7 +45,7 @@ final class UpdateAnnouncementTests: XCTestCase {
     private func windows(installed: String, announced: [String]) -> ManagedDrive {
         var drive = drive(announced: announced)
         drive.assignments[0].installed = InstalledISO(
-            fileName: installed, version: VersionToken.parse(installed.contains("24H2") ? "24H2" : "25H2"),
+            fileName: installed, version: ["23H2", "24H2", "25H2"].first { installed.contains($0) }.flatMap(VersionToken.parse),
             placedByApp: true)
         return drive
     }
@@ -70,6 +70,31 @@ final class UpdateAnnouncementTests: XCTestCase {
                        ["ubuntu#lts@25H2#2"])
         let later = windows(installed: "Win11_24H2_English_x64.iso", announced: ["ubuntu#lts@25H2#2"])
         XCTAssertTrue(UpdateAnnouncement.unannounced(on: later, releases: releases("25H2", revision: 1)).isEmpty)
+    }
+
+    func testARevisionKeptQuietBecomesTheBaselineForAReissue() {
+        var drive = windows(installed: "Win11_24H2_English_x64.iso", announced: [])
+        func see(_ revision: Int?) -> [String] {
+            let latest = releases("25H2", revision: revision)
+            let quiet = UpdateAnnouncement.quietBaselines(on: drive, releases: latest).map(\.id)
+            let news = UpdateAnnouncement.unannounced(on: drive, releases: latest).map(\.id)
+            drive.announcedReleases = (drive.announcedReleases ?? []) + quiet + news
+            return news
+        }
+        XCTAssertEqual(see(nil), ["ubuntu#lts@25H2"])
+        XCTAssertEqual(see(1), [])
+        XCTAssertEqual(see(2), ["ubuntu#lts@25H2#2"])
+        XCTAssertEqual(see(2), [])
+    }
+
+    func testAnOlderReleaseThanOneAlreadyToldIsQuiet() {
+        let drive = windows(installed: "Win11_23H2_English_x64.iso", announced: ["ubuntu#lts@25H2#2"])
+        XCTAssertTrue(UpdateAnnouncement.unannounced(on: drive, releases: releases("24H2")).isEmpty)
+        XCTAssertTrue(UpdateAnnouncement.unannounced(on: self.drive(announced: ["ubuntu#lts@24.10"]),
+                                                     releases: releases("24.04")).isEmpty)
+        // A version of another kind says nothing about order.
+        XCTAssertEqual(UpdateAnnouncement.unannounced(on: self.drive(announced: ["ubuntu#lts@2026.08.01"]),
+                                                      releases: releases("24.04")).count, 1)
     }
 
     func testQuietCases() {

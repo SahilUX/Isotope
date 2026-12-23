@@ -648,7 +648,7 @@ extension AppStore {
         guard settings.notificationsEnabled, let drive = drive(id: driveID),
               driveIssues[driveID] == nil, flashOfferHold(for: drive) == nil else { return }
         let inFlight = announcementsInFlight[driveID] ?? []
-        let found = UpdateAnnouncement.unannounced(on: drive, releases: releases).filter { item in
+        let mayJudge = { [self] (item: UpdateAnnouncement) -> Bool in
             guard entry(id: item.assignment.entryID) != nil else { return false }
             // Only what was checked in this run. A plugged-in drive's mount
             // skips the check while its cache is fresh, so that counts too.
@@ -663,6 +663,9 @@ extension AppStore {
             return !inFlight.contains(item.id)
                 && !operations.contains { $0.assignmentID == item.assignment.id && $0.isActive }
         }
+        let baselines = UpdateAnnouncement.quietBaselines(on: drive, releases: releases).filter(mayJudge)
+        if !baselines.isEmpty { recordAnnounced(baselines.map(\.id), on: driveID) }
+        let found = UpdateAnnouncement.unannounced(on: drive, releases: releases).filter(mayJudge)
         guard !found.isEmpty else { return }
         let ids = found.map(\.id)
         announcementsInFlight[driveID, default: []].formUnion(ids)
