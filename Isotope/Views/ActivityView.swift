@@ -219,7 +219,7 @@ private struct OperationListRow: View {
     let open: () -> Void
 
     var body: some View {
-        BrandRow(icon: operation.isActive ? "arrow.down.circle" : "checkmark.circle",
+        BrandRow(icon: operation.rowSymbol,
                  title: operation.title,
                  detail: "\(operation.version) · \(operation.driveName)",
                  status: { status },
