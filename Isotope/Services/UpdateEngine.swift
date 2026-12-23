@@ -385,7 +385,7 @@ actor UpdateEngine {
 
     /// Suspends until `waiter` is settled, which may already have happened.
     private func isGranted(_ waiter: Waiter) async -> Bool {
-        await withCheckedContinuation { continuation in
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             if waiter.granted == nil {
                 waiter.continuation = continuation
             } else {
