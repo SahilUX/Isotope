@@ -42,17 +42,21 @@ public enum ResumeCheck {
         public var isConnected: Bool
         public var isReadOnly: Bool
         public var needsManualDownload: Bool
+        /// Another assignment holds a different ISO under the new one's name.
+        public var newNameIsTaken: Bool
         /// What confirming now would agree to, except the keep-as-pinned
         /// choice. Nil when no release is known.
         public var update: ConfirmedUpdate?
 
         public init(isFlashed: Bool = false, isPinned: Bool = false, isConnected: Bool = true,
-                    isReadOnly: Bool = false, needsManualDownload: Bool = false, update: ConfirmedUpdate?) {
+                    isReadOnly: Bool = false, needsManualDownload: Bool = false,
+                    newNameIsTaken: Bool = false, update: ConfirmedUpdate?) {
             self.isFlashed = isFlashed
             self.isPinned = isPinned
             self.isConnected = isConnected
             self.isReadOnly = isReadOnly
             self.needsManualDownload = needsManualDownload
+            self.newNameIsTaken = newNameIsTaken
             self.update = update
         }
     }
@@ -66,7 +70,7 @@ public enum ResumeCheck {
     }
 
     public enum Change: CaseIterable, Sendable {
-        case notRecorded, release, installedISO, driveSettings
+        case notRecorded, release, installedISO, driveSettings, newNameTaken
     }
 
     public enum Obstacle: CaseIterable, Sendable {
@@ -92,6 +96,6 @@ public enum ResumeCheck {
         }
         guard confirmed.keepsOldVersions == update.keepsOldVersions,
               confirmed.isoFolder == update.isoFolder else { return .confirm(.driveSettings) }
-        return .goAhead
+        return current.newNameIsTaken ? .confirm(.newNameTaken) : .goAhead
     }
 }

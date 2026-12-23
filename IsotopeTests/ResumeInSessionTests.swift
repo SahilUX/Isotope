@@ -38,6 +38,7 @@ final class ResumeInSessionTests: XCTestCase {
         var driveID: UUID
         var assignmentID: UUID
         var release: Release
+        var writer: FakeDriveWriter
     }
 
     /// A drive holding the old ISO, with a newer release known. The checksum is
@@ -60,6 +61,9 @@ final class ResumeInSessionTests: XCTestCase {
         store.addCustomEntry(CatalogEntry(id: "ubuntu", name: "Ubuntu", kind: .linux, channels: [
             Channel(id: "lts", name: "LTS", provider: .checksumFile(
                 url: URL(string: "https://origin.test/SHA256SUMS")!,
+                filePattern: #"ubuntu-(\d+\.\d+(?:\.\d+)?)-desktop-amd64\.iso"#)),
+            Channel(id: "hwe", name: "HWE", provider: .checksumFile(
+                url: URL(string: "https://origin.test/hwe/SHA256SUMS")!,
                 filePattern: #"ubuntu-(\d+\.\d+(?:\.\d+)?)-desktop-amd64\.iso"#))
         ], isBuiltIn: false))
         let driveID = try store.registerDrive(at: volume).id
@@ -72,14 +76,15 @@ final class ResumeInSessionTests: XCTestCase {
                               fileName: newName, sha256: sha256, sizeBytes: 100 << 20)
         store.setRelease(release, for: ReleaseKey(entryID: "ubuntu", channelID: "lts"))
 
+        let writer = FakeDriveWriter()
         if withPipeline {
             let manager = DownloadManager(cache: ISOCache(locations: locations), locations: locations,
                                           hashing: CryptoKitHashing(), transport: transport,
                                           reconnectWait: { _ in }, probesMirrors: false)
             store.downloadManager = manager
-            store.updateEngine = UpdateEngine(store: store, downloads: manager, drives: FakeDriveWriter())
+            store.updateEngine = UpdateEngine(store: store, downloads: manager, drives: writer)
         }
-        return Fixture(store: store, driveID: driveID, assignmentID: assignment.id, release: release)
+        return Fixture(store: store, driveID: driveID, assignmentID: assignment.id, release: release, writer: writer)
     }
 
     private func confirm(_ fixture: Fixture) {
@@ -168,6 +173,90 @@ final class ResumeInSessionTests: XCTestCase {
         XCTAssertEqual(store.driveToRetry(for: failed)?.id, fixture.driveID)
     }
 
+    // MARK: - Ending the offer
+
+    func testCancellingAResumeEndsTheOffer() async throws {
+        let fixture = try await makeFixture()
+        let store = fixture.store
+        let failed = try await failedDownload(in: fixture, then: [.hold(at: kept + 1, carriesOnFrom: kept)])
+        XCTAssertTrue(store.resumeFailedOperation(failed))
+        await waitUntil { self.transport.starts(self.newName).count == 6 }
+
+        store.cancelOperation(id: try XCTUnwrap(store.operations.first).id)
+
+        await waitUntil { store.operations.first?.isActive == false && store.interruptedDownloads.isEmpty }
+        XCTAssertTrue(store.listedInterruptedDownloads.isEmpty)
+    }
+
+    func testAResumeThatFailsAfterItsDownloadEndsTheOffer() async throws {
+        let fixture = try await makeFixture()
+        let store = fixture.store
+        // Nothing on the drive may go, so the space below is really short.
+        store.setKeepOldVersions(true, for: fixture.driveID)
+        let failed = try await failedDownload(in: fixture, then: [.deliver])
+        fixture.writer.availableBytes = 0
+        XCTAssertTrue(store.resumeFailedOperation(failed))
+
+        await waitUntil { store.operations.first?.isActive == false && store.interruptedDownloads.isEmpty }
+        let ended = try XCTUnwrap(store.operations.first)
+        XCTAssertNotNil(ended.errorMessage)
+        XCTAssertNil(ended.failedDownload, "it was not the download that failed")
+        XCTAssertTrue(store.listedInterruptedDownloads.isEmpty)
+    }
+
+    // MARK: - A file another assignment holds
+
+    /// A second channel that leads to the same ISO, holding `installed`.
+    private func addSecondChannel(to fixture: Fixture, holding installed: InstalledISO? = nil) throws -> UUID {
+        let store = fixture.store
+        let before = try XCTUnwrap(store.drive(id: fixture.driveID)?.assignments.first)
+        let added = try XCTUnwrap(store.addAssignment(entryID: "ubuntu", channelID: "hwe", to: fixture.driveID))
+        // Adding it scans the drive, which the probe reports as empty.
+        var drive = try XCTUnwrap(store.drive(id: fixture.driveID))
+        drive.assignments[0] = before
+        drive.assignments[1].installed = installed
+        store.updateDrive(drive)
+        store.setRelease(fixture.release, for: ReleaseKey(entryID: "ubuntu", channelID: "hwe"))
+        return added.id
+    }
+
+    func testTwoChannelsWithTheSameISOBothUpdateWhenOneIsResumed() async throws {
+        let fixture = try await makeFixture()
+        let store = fixture.store
+        let failed = try await failedDownload(in: fixture, then: [.deliver, .deliver])
+        let second = try addSecondChannel(to: fixture)
+        store.startUpdates(store.updatePlan(driveID: fixture.driveID, assignmentIDs: [second]))
+        await waitUntil { store.operations.contains { $0.assignmentID == second && $0.phase == .completed } }
+
+        XCTAssertTrue(store.resumeFailedOperation(failed))
+        await waitUntil {
+            store.operations.contains { $0.assignmentID == fixture.assignmentID && $0.phase == .completed }
+        }
+
+        XCTAssertEqual(store.drive(id: fixture.driveID)?.assignments.map(\.installed?.fileName), [newName, newName])
+        XCTAssertTrue(onDrive(newName))
+        XCTAssertFalse(onDrive(oldName))
+    }
+
+    func testAFileOfTheNewNameThatAnotherAssignmentHoldsIsConfirmedFirst() async throws {
+        let fixture = try await makeFixture()
+        let store = fixture.store
+        let failed = try await failedDownload(in: fixture, then: [.deliver])
+        _ = try addSecondChannel(to: fixture, holding: InstalledISO(
+            fileName: newName.uppercased(), version: fixture.release.version, placedByApp: false))
+        // A new URL each time: one keeps the size it has read.
+        func sizeOnDrive() -> Int64 { TestFiles.size(volume.appendingPathComponent(newName)) }
+        try TestFiles.write(volume.appendingPathComponent(newName), size: 2048)
+
+        guard case .confirm? = store.resumeAnswer(for: failed) else { return XCTFail("nobody was asked") }
+        XCTAssertFalse(store.resumeFailedOperation(failed))
+        XCTAssertEqual(sizeOnDrive(), 2048)
+
+        confirm(fixture)
+        await waitUntil { store.operations.first?.phase == .completed }
+        XCTAssertEqual(sizeOnDrive(), 3, "what the transport delivers")
+    }
+
     // MARK: - Asking again
 
     func testAnythingThatChangedOpensTheConfirmation() async throws {
@@ -251,5 +340,34 @@ final class ResumeInSessionTests: XCTestCase {
         XCTAssertEqual(store.listedInterruptedDownloads.map(\.id), [key])
         XCTAssertTrue(store.operations.isEmpty)
         XCTAssertTrue(store.admittedOperations.isEmpty)
+    }
+
+    func testResumingAutomaticallyLeavesAFileAnotherAssignmentHolds() async throws {
+        let fixture = try await makeFixture(withPipeline: false)
+        let store = fixture.store
+        _ = try addSecondChannel(to: fixture, holding: InstalledISO(
+            fileName: newName, version: fixture.release.version, placedByApp: false))
+        settings.autoResumeDownloads = true
+        let key = try XCTUnwrap(UpdateEngine.cacheKey(for: fixture.release))
+        let record = InterruptedDownload(id: key, sourceURL: fixture.release.isoURL!, fileName: newName,
+                                         sha256: fixture.release.sha256, bytesDownloaded: kept,
+                                         driveID: fixture.driveID, assignmentID: fixture.assignmentID,
+                                         installedFileName: oldName, replacesFileName: oldName,
+                                         confirmedVersion: fixture.release.version.raw, keepsOldVersions: false,
+                                         keepsReplacedAsPinned: false, isoFolder: "")
+        try JSONStore.save([record], to: locations.resumeManifest)
+        try Data("partial".utf8).write(to: locations.resume.appendingPathComponent("\(key).resume"))
+
+        store.startPipeline(cacheLocations: locations)
+
+        await waitUntil { !store.interruptedDownloads.isEmpty }
+        XCTAssertTrue(store.operations.isEmpty)
+        XCTAssertTrue(store.admittedOperations.isEmpty)
+        var drive = try XCTUnwrap(store.drive(id: fixture.driveID))
+        drive.assignments.removeLast()
+        store.updateDrive(drive)
+        guard case .goAhead = store.resumeAnswer(for: record) else {
+            return XCTFail("only the held file was in the way")
+        }
     }
 }

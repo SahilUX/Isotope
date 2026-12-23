@@ -45,6 +45,12 @@ final class ResumeCheckTests: XCTestCase {
         XCTAssertEqual(outcome(unverified) { $0.version = "3" }, .confirm(.release))
     }
 
+    func testAFileThatWasNotConfirmedHasToBe() {
+        XCTAssertEqual(ResumeCheck.outcome(confirmed: confirmed,
+                                           current: .init(newNameIsTaken: true, update: confirmed)),
+                       .confirm(.newNameTaken))
+    }
+
     func testWhatAConfirmationCannotSolveIsUnavailable() {
         func outcome(_ change: (inout ResumeCheck.Current) -> Void) -> ResumeCheck.Outcome {
             var current = ResumeCheck.Current(update: confirmed)

@@ -28,10 +28,10 @@ final class DownloadReconnectTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func makeManager(maxConcurrent: Int = 2) -> DownloadManager {
+    private func makeManager(maxConcurrent: Int = 2, hashing: Hashing = CryptoKitHashing()) -> DownloadManager {
         let clock = self.clock!
         return DownloadManager(cache: ISOCache(locations: locations), locations: locations,
-                               hashing: CryptoKitHashing(), maxConcurrent: maxConcurrent,
+                               hashing: hashing, maxConcurrent: maxConcurrent,
                                transport: transport, reconnectWait: { await clock.wait($0) },
                                prober: InOrderProber())
     }
@@ -196,6 +196,88 @@ final class DownloadReconnectTests: XCTestCase {
         XCTAssertTrue(offers.isEmpty)
         await manager.cancel(cacheKey: iso.cacheKey)
         _ = await run.result
+    }
+
+    // MARK: - After the last byte
+
+    private func assertNothingIsLeft(_ manager: DownloadManager, of iso: ISORequest,
+                                     file: StaticString = #filePath, line: UInt = #line) async {
+        for manager in [manager, makeManager()] {
+            let offers = await manager.resumableDownloads()
+            XCTAssertTrue(offers.isEmpty, file: file, line: line)
+        }
+        let partial = locations.resume.appendingPathComponent("\(iso.cacheKey).resume")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path), file: file, line: line)
+    }
+
+    func testAWrongChecksumAfterARetryLeavesNothingToResume() async throws {
+        transport.script("a.iso", [.lose(at: 40 * mb), .deliver, .deliver])
+        let manager = makeManager()
+        var iso = request("a.iso")
+        iso.sha256 = "abc"
+
+        let error = await failure(manager, iso)
+        guard case .checksumMismatch = error else { return XCTFail("got \(String(describing: error))") }
+        await assertNothingIsLeft(manager, of: iso)
+
+        _ = await failure(manager, iso)
+        XCTAssertEqual(transport.starts("a.iso"), ["origin.test", "resume \(40 * mb)", "origin.test"])
+    }
+
+    func testCancelWhileVerifyingAfterARetryLeavesNothingToResume() async throws {
+        transport.script("a.iso", [.lose(at: 40 * mb), .deliver, .deliver])
+        let hashing = HeldHashing()
+        let manager = makeManager(hashing: hashing)
+        var iso = request("a.iso")
+        iso.sha256 = "abc"
+        let held = iso
+        let run = Task { try await manager.ensureLocalISO(held) { _, _ in } }
+        await waitUntil { hashing.hasStarted }
+
+        await manager.cancel(cacheKey: iso.cacheKey)
+        hashing.release()
+
+        do {
+            _ = try await run.value
+            XCTFail("a cancelled download must not produce an ISO")
+        } catch { XCTAssertEqual(error as? DownloadError, .cancelled) }
+        await assertNothingIsLeft(manager, of: iso)
+
+        _ = await failure(makeManager(), iso)
+        XCTAssertEqual(transport.starts("a.iso").last, "origin.test")
+    }
+
+    // MARK: - Another release at the same address
+
+    private func request(_ name: String, version: String, sha256: String? = nil) -> ISORequest {
+        var iso = request(name)
+        iso.sha256 = sha256
+        iso.context = DownloadContext(driveID: UUID(), driveName: "VENTOY", entryID: "a", channelID: "main",
+                                      assignmentID: UUID(), version: version)
+        return iso
+    }
+
+    func testBytesOfAnotherReleaseAreNotCarriedOver() async throws {
+        let stopped = ScriptedTransport.Step.lose(at: 40 * mb, code: NSURLErrorCannotWriteToFile)
+        transport.script("newer.iso", [stopped, .deliver])
+        transport.script("same.iso", [stopped, .deliver])
+        transport.script("proven.iso", [stopped, .deliver])
+        let sha = "e0e4548df88a35d5854d052281c5deedad16f286f82cb2c23f2f9dea494834ac"
+        let manager = makeManager()
+        for iso in [request("newer.iso", version: "1"), request("same.iso", version: "1"),
+                    request("proven.iso", version: "1", sha256: sha)] {
+            _ = await failure(manager, iso)
+        }
+
+        for iso in [request("newer.iso", version: "2"), request("same.iso", version: "1"),
+                    request("proven.iso", version: "2", sha256: sha)] {
+            let local = try await manager.ensureLocalISO(iso) { _, _ in }
+            await manager.endUse(cacheKey: local.cacheKey)
+        }
+
+        XCTAssertEqual(transport.starts("newer.iso").last, "origin.test")
+        XCTAssertEqual(transport.starts("same.iso").last, "resume \(40 * mb)")
+        XCTAssertEqual(transport.starts("proven.iso").last, "resume \(40 * mb)", "the checksum is the file")
     }
 
     // MARK: - During the wait
@@ -442,6 +524,36 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
             completion(resumeData)
             handlers.finish(.failure(URLError(.cancelled)))
         }
+    }
+}
+
+/// Stops at the first bytes until `release`.
+final class HeldHashing: Hashing, @unchecked Sendable {
+    private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
+    private var _hasStarted = false
+
+    var hasStarted: Bool { lock.withLock { _hasStarted } }
+
+    func release() { gate.signal() }
+
+    func makeHasher() -> StreamingHasher { Hasher(owner: self) }
+
+    private func hold() {
+        let isFirst: Bool = lock.withLock {
+            defer { _hasStarted = true }
+            return !_hasStarted
+        }
+        if isFirst { gate.wait() }
+    }
+
+    private final class Hasher: StreamingHasher {
+        private let owner: HeldHashing
+
+        init(owner: HeldHashing) { self.owner = owner }
+
+        func update(_ data: Data) { owner.hold() }
+        func finalizeHex() -> String { "" }
     }
 }
 

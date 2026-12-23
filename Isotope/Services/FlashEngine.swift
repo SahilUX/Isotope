@@ -265,7 +265,8 @@ actor FlashEngine {
                 expectedSizeBytes: request.release.sizeBytes,
                 context: DownloadContext(driveID: request.driveID, driveName: request.driveName,
                                          entryID: request.entryID, channelID: request.channelID,
-                                         assignmentID: request.assignmentID),
+                                         assignmentID: request.assignmentID,
+                                         version: request.release.version.raw),
                 alternateURLs: await store.mirrorAlternates(entryID: request.entryID,
                                                             channelID: request.channelID,
                                                             for: sourceURL))

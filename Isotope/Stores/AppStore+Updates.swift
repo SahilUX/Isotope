@@ -493,6 +493,7 @@ extension AppStore {
             isFlashed: drive.isFlashed, isPinned: assignment.isPinned, isConnected: isConnected(drive),
             isReadOnly: volumeInfo(for: drive)?.isReadOnly == true,
             needsManualDownload: !plan.manualItems.isEmpty,
+            newNameIsTaken: release.map { holdsAnotherISO(named: $0, on: drive, besides: assignment) } ?? false,
             update: release.flatMap { release in
                 UpdateEngine.cacheKey(for: release).map { key in
                     ConfirmedUpdate(cacheKey: key, hasChecksum: release.isVerifiable, version: release.version.raw,
@@ -520,6 +521,20 @@ extension AppStore {
         }
     }
 
+    /// Whether another assignment holds a file with this release's name that is
+    /// not the same ISO, placed by Isotope for a second channel that leads to it.
+    private func holdsAnotherISO(named release: Release, on drive: ManagedDrive,
+                                 besides assignment: Assignment) -> Bool {
+        let newName = DownloadArtifact.placedFileName(for: release)
+        return drive.assignments.contains { other in
+            guard other.id != assignment.id, let installed = other.installed,
+                  DriveUpdateSnapshot.sameFile(installed.fileName, newName) else { return false }
+            let isSameISO = installed.placedByApp && installed.version == release.version
+                && self.release(for: other).flatMap(UpdateEngine.cacheKey) == UpdateEngine.cacheKey(for: release)
+            return other.isPinned || !isSameISO
+        }
+    }
+
     private func reason(_ change: ResumeCheck.Change) -> String {
         switch change {
         case .notRecorded:
@@ -530,6 +545,8 @@ extension AppStore {
             return "The ISO on the drive is not the one you confirmed this update for, so you confirm it again."
         case .driveSettings:
             return "The drive's settings have changed since you confirmed this update, so you confirm it again."
+        case .newNameTaken:
+            return "Another ISO you track on this drive has the file name of the new one and would be replaced, so you confirm the update again."
         }
     }
 
@@ -753,7 +770,7 @@ extension AppStore {
                 operation.finishedAt = Date()
                 if case .downloadFailed = error { operation.failedDownload = .init(confirmed: request.confirmed) }
             }
-            if case .downloadFailed = error { refreshInterruptedDownloads() }
+            refreshInterruptedDownloads()
             event = HistoryEvent(driveID: request.driveID, driveName: request.driveName,
                                  entryID: request.entryID, channelID: request.channelID,
                                  fileName: DownloadArtifact.placedFileName(for: request.release)

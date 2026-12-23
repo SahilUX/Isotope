@@ -63,6 +63,8 @@ struct DownloadContext: Sendable, Hashable {
     var entryID: String
     var channelID: String
     var assignmentID: UUID
+    /// The release being downloaded.
+    var version: String? = nil
     /// What the user confirmed, so a resume can tell whether it is still the
     /// same update (PRD F86). Nil for a flash, which is always confirmed again.
     var confirmed: ConfirmedUpdate? = nil
@@ -414,6 +416,9 @@ actor DownloadManager: ISOProviding {
         // a paused download must not keep a slot (PRD F19 — two paused
         // downloads would otherwise wedge the queue at max-2).
         let (downloaded, source) = try await download(request)
+        // The partial file is now the whole one, so its resume data is void
+        // whether or not the file passes.
+        discardResumable(key: key)
         do {
             try await verify(downloaded, request: request)
         } catch {
@@ -424,7 +429,6 @@ actor DownloadManager: ISOProviding {
             }
             throw error
         }
-        discardResumable(key: key)
 
         // Cached under the catalog's URL whichever server sent it, so a later
         // cache lookup — which only knows that URL — still finds it.
@@ -497,6 +501,12 @@ actor DownloadManager: ISOProviding {
     /// the partial file gets one fresh start, from the ranked sources.
     private func download(_ request: ISORequest) async throws -> (file: URL, source: URL?) {
         let key = request.cacheKey
+        // Without a checksum the key is only the address, and another release
+        // there must not be added to this one's bytes.
+        if request.sha256?.isEmpty != false, let version = request.context?.version,
+           let kept = interrupted[key]?.confirmedVersion, kept != version {
+            discardResumable(key: key)
+        }
         var resumeData = loadResumeData(key: key)
         // After a relaunch the in-memory source is gone; the manifest kept it.
         // The URL may no longer be among the entry's candidates — it is only
@@ -912,7 +922,7 @@ actor DownloadManager: ISOProviding {
             startedFromURL: sourcesInUse[request.cacheKey],
             installedFileName: context?.confirmed?.installedFileName,
             replacesFileName: context?.confirmed?.replacesFileName,
-            confirmedVersion: context?.confirmed?.version,
+            confirmedVersion: context?.version,
             keepsOldVersions: context?.confirmed?.keepsOldVersions,
             keepsReplacedAsPinned: context?.confirmed?.keepsReplacedAsPinned,
             isoFolder: context?.confirmed?.isoFolder)

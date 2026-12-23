@@ -148,7 +148,7 @@ final class DownloadConcurrencyTests: XCTestCase {
         let manager = makeManager(maxConcurrent: 2)
         var first = request("quitting.iso")
         first.context = DownloadContext(driveID: UUID(), driveName: "VENTOY", entryID: "a", channelID: "main",
-                                        assignmentID: UUID(), confirmed: ConfirmedUpdate(
+                                        assignmentID: UUID(), version: "2", confirmed: ConfirmedUpdate(
                                             cacheKey: first.cacheKey, hasChecksum: false, version: "2",
                                             installedFileName: "old.iso", keepsOldVersions: false,
                                             keepsReplacedAsPinned: true, isoFolder: "ISOs"))

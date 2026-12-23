@@ -626,6 +626,7 @@ actor UpdateEngine {
             context: DownloadContext(driveID: request.driveID, driveName: checked.snapshot.driveName,
                                      entryID: request.entryID, channelID: request.channelID,
                                      assignmentID: request.assignmentID,
+                                     version: request.release.version.raw,
                                      confirmed: request.confirmed),
             alternateURLs: await store.mirrorAlternates(entryID: request.entryID,
                                                         channelID: request.channelID,

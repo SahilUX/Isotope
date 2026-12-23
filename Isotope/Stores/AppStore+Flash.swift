@@ -603,7 +603,7 @@ extension AppStore {
                 operation.finishedAt = Date()
                 if isDownloadFailure { operation.failedDownload = .init(confirmed: nil) }
             }
-            if isDownloadFailure { refreshInterruptedDownloads() }
+            refreshInterruptedDownloads()
             if error.leavesDeviceUndefined {
                 markFlashFailure(driveID: request.driveID,
                                  reason: error.errorDescription ?? "the flash did not finish")
