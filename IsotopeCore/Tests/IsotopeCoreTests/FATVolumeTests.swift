@@ -61,6 +61,17 @@ final class FATVolumeTests: XCTestCase {
         XCTAssertEqual(version(FATImageBuilder.ventoyLike(grubConfig: text).build()), VentoyVersion("1.1.14"))
     }
 
+    /// The read holds the stick, so its cost must grow with the file, not with
+    /// the square of how often the file names the marker.
+    func testManyBareMarkersDoNotStallTheRead() {
+        let line = "VENTOY_VERSION" + String(repeating: " ", count: 512 - 15) + "\n"
+        let text = String(repeating: line, count: 1500) + "set VENTOY_VERSION=\"1.1.18\"\n"
+        let data = FATImageBuilder.ventoyLike(grubConfig: text).build()
+        let started = Date()
+        XCTAssertEqual(version(data), version118)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    }
+
     func testCRLFGrubConfigThroughTheFilesystem() {
         let crlf = "# header\r\nset timeout=0\r\n" + String(repeating: "# pad\r\n", count: 3000)
             + "set VENTOY_VERSION=\"1.1.18\"\r\nset x=1\r\n"
