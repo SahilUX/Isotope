@@ -60,6 +60,10 @@ Your original file stays in place, regardless of the download cleanup settings. 
 
 *Activity records every download, copy and flash. Failures stay in the history with the reason they failed, and a failed update leads back to its drive.*
 
+## Several downloads at once
+
+ISOs for the same drive download side by side, up to **Concurrent downloads** in Settings (2 by default, counted across all drives). They are still copied to a drive one at a time, in the order the downloads finish; one that is ready early shows "Waiting for the drive". When the cache limit or the free space on your Mac has no room for another ISO, or its size can't be found out, it waits until the one before it is on the drive.
+
 ## Downloading from the fastest mirror
 
 One distribution server can be slow or far away from you. For entries whose publishers run official mirror networks (Ubuntu and its flavours, Debian, Kali, MX Linux, FreeBSD and Tails), the catalog lists a few long-lived https mirrors on different continents. Before a download starts, Isotope requests the first 1 MiB of the file from the original server and from each mirror at the same time, and uses the fastest. This takes a few seconds at most, and Activity shows **Finding the fastest mirror** while it runs.
@@ -231,7 +235,7 @@ The cache does not accumulate. By default an ISO is deleted the moment it has be
 
 No telemetry: no account, analytics or crash reporting, and nothing about you or your drives is sent to the developer. The app talks to:
 
-- the ISO sources in the catalog, their checksum files, the mirrors the catalog lists for them, the GitHub API for entries that use it, and any custom source you add. Before each new download of an entry with mirrors, every listed mirror receives one 1 MiB range request for that ISO, unless **Download from the fastest mirror** is off;
+- the ISO sources in the catalog, their checksum files, the mirrors the catalog lists for them, the GitHub API for entries that use it, and any custom source you add. Before each new download of an entry with mirrors, every listed mirror receives one 1 MiB range request for that ISO, unless **Download from the fastest mirror** is off. When an update has to wait behind another one for the same drive, the download server of each ISO of unknown size receives one HEAD request for it;
 - Microsoft, for Windows, on every release check: its download page, the release-information pages on learn.microsoft.com and its download-connector product data, which is how the app tracks releases and media revisions;
 - Microsoft's session registration (`vlscppe.microsoft.com`) and download-link service, only when **Try to download Windows ISOs without the browser** is on (it is off by default) or you press **Test Now** next to it in Settings. Test Now runs the same requests to get a link but downloads nothing. When the setting is on and a link comes back, the ISO is downloaded only if the link is HTTPS on one of Microsoft's download hosts (`software.download.prss.microsoft.com` or the older `software-download.microsoft.com`, listed in the catalog). A link anywhere else is not used: the hand-off sheet says why the automatic download didn't work, naming the host, and you download the ISO from Microsoft's page as usual.
 
@@ -241,7 +245,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 449 unit tests in `IsotopeCore`, 490 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 458 unit tests in `IsotopeCore`, 513 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

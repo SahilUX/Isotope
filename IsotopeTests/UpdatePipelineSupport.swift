@@ -123,7 +123,10 @@ final class FakeISOProvider: ISOProviding, @unchecked Sendable {
         }
         return discard ? 1_234 : 0
     }
-    func pause(cacheKey: String) async { lock.withLock { _pausedKeys.append(cacheKey) } }
+    func pause(cacheKey: String) async -> Bool {
+        lock.withLock { _pausedKeys.append(cacheKey) }
+        return true
+    }
     func resume(cacheKey: String) async {}
     func cancel(cacheKey: String) async { lock.withLock { _cancelledKeys.append(cacheKey) } }
 }
@@ -173,7 +176,7 @@ final class GatedISOProvider: ISOProviding, @unchecked Sendable {
 
     @discardableResult
     func endUse(cacheKey: String, discard: Bool) async -> Int64 { 0 }
-    func pause(cacheKey: String) async {}
+    func pause(cacheKey: String) async -> Bool { lock.withLock { waiters[cacheKey] != nil } }
     func resume(cacheKey: String) async {}
     func cancel(cacheKey: String) async {
         let waiter = lock.withLock {

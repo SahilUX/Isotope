@@ -411,3 +411,16 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 ## 36. Naming the download server (2026-12-23)
 
 - **F82** **The server is named while downloading.** Activity's detail and the ISO's sheet show the host that is sending the file, after any redirect. Nothing is shown while probing, verifying, copying or paused, or if the host is unknown.
+
+## 37. Several downloads for one drive (2026-12-23)
+
+- **F83** **One drive's ISOs download side by side.** "Concurrent downloads" is 2 by default, but updates for one drive ran strictly one after the other, so the setting only helped with a second drive.
+  - **Downloads** for one drive run at the same time, up to the setting. The setting still limits all drives together.
+  - **Copies** to one drive stay one at a time, in the order the downloads finish. A downloaded ISO whose drive is busy says "Waiting for the drive". It cannot be paused, and cancelling it ends it at once and keeps the download.
+  - **Room.** An ISO downloads ahead of its turn only if everything downloaded or downloading and not yet on a drive, plus this one, fits the cache limit and leaves 2 GB free on the Mac. Otherwise it waits as "Queued" until there is room, as before F83. Lack of room never fails an update that would have worked one at a time.
+  - **Unknown sizes.** If the catalog source does not give an ISO's size and another update for that drive is under way, its download server is asked for the size (one HEAD request). If it does not say, the ISO waits.
+  - **The drive is looked at again** when its turn comes: if it was unplugged, made read-only, or given another ISO folder in the meantime, that is what counts.
+  - **The drive stays busy** throughout: Eject, Unregister, deleting and flashing are unavailable while anything for it is downloading, waiting or copying.
+- **F18 (amended)** The free-space check and everything after it happen in the drive's turn (F83).
+- **F19 (amended)** The limit on concurrent downloads applies within one drive too. Only a download that is really transferring, or looking for a mirror, shows as paused. Once the app is quitting, no further download starts.
+- **F20 (amended)** The cache limit also bounds how much is downloaded ahead of the drives. A file is protected from eviction from the moment it enters the cache until its copy ends.

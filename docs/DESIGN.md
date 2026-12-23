@@ -144,13 +144,20 @@ Merges bundled + custom entries; runs checks (`TaskGroup`, per-source 15 s timeo
 `URLSession` download tasks; resume data persisted to disk on failure/quit (PRD F19); max-2 semaphore; progress via delegate → `AppStore`. On completion: stream-hash with `CryptoKit.SHA256` (incremental, memory-safe for 6 GB files), compare to `Release.sha256`, move into cache, update LRU index, evict beyond cap. Cache hit check by (URL, sha256) before downloading (F20).
 
 ### 4.5 UpdateEngine (actor)
-Orchestrates one `UpdateOperation` per confirmed assignment:
-1. Resolve target drive path via bookmark (`startAccessingSecurityScopedResource`).
-2. Free-space pre-flight: `volumeAvailableCapacityForImportantUsage` + reclaimable old ISO size (F18).
+Orchestrates one `UpdateOperation` per confirmed assignment, in two stages (F83, §29). Several operations of one drive can be in the first stage at once; the second belongs to one operation per drive at a time.
+
+Getting the ISO:
+1. Check that the drive is connected, its bookmark resolves and it is writable, so a hopeless update fails before the download. The security scope is released again.
+2. Work out what is placed: the release's link and file name.
 3. Ensure ISO in cache (delegate to DownloadManager).
-4. Copy to drive as `.<name>.iso.part`, then atomic-ish rename to final name (F25). Copy uses chunked streaming with progress.
-5. Delete old ISO (unless keepOldVersions).
-6. Update `Assignment.installed`, append history, notify completion.
+
+The drive's turn:
+4. Wait for the turn, then read the drive's state again and open it via its bookmark (`startAccessingSecurityScopedResource`).
+5. Free-space pre-flight: `volumeAvailableCapacityForImportantUsage` + reclaimable old ISO size (F18). Copy to drive as `.<name>.iso.part`, then atomic-ish rename to final name (F25). Copy uses chunked streaming with progress.
+6. Delete old ISO (unless keepOldVersions), update `Assignment.installed`, append history, notify completion.
+
+A file the user picked (F64, local files) has only the second stage.
+
 Failure at any step rolls back the `.part` file and surfaces a typed `UpdateError` with the PRD's actionable messages.
 
 ### 4.6 NotificationService
@@ -200,6 +207,8 @@ Isotope follows the shared page rules in sahilsaleem.com `docs/redesign/design.m
 | App quit mid-download | Resume data persisted; offered on relaunch |
 | Checksum mismatch | Discard file, keep resume-less retry available, actionable error (F25) |
 | Two drives need same ISO | Single download, two copies (F20) |
+| Drive unplugged while an ISO waits for it | That update fails with "not connected"; the download stays cached (F83) |
+| Mac short of space, or cache limit full | Downloads for a drive go one at a time; nothing fails that did not fail before (F83) |
 | Custom source regex matches nothing | Test button and check status show "no match" with the fetched context snippet |
 | Same entry assigned twice to one drive | Prevented at assignment time |
 | Drive full even after reclaiming old ISO | Pre-flight fails with exact shortfall figure |
@@ -410,3 +419,25 @@ The hold is **not** released by an unplug, unmount or unregister. Those forget t
 ## 28. The download server (implements PRD F82)
 
 `TransferProgress.serverHost` is filled from the transfer task's current request, so it follows redirects and is known for a transfer resumed after a relaunch. `UpdateOperationState.downloadServer` hides it outside an unpaused download, and pausing or resuming forgets it until bytes arrive. The sheet shows it on its own line; rows do not, to keep their width. The history line still names the mirror the transfer started from.
+
+## 29. Downloading ahead of the drive (implements PRD F83)
+
+**Two stages.** `UpdateEngine` runs one task per operation. The operations of one drive meet at two places. The *admission queue* decides when a download may start. The *drive's turn* is a first-in, first-out lock per drive, joined when the ISO is ready, so a slow or paused download never blocks a finished one. `end(_:)` is the only place that gives back an operation's claim, admission and turn. It runs after `finishOperation`, so the next operation's snapshot already has the file just installed, and it does not suspend.
+
+**A fresh look at the drive.** `openDrive` runs twice: once before the download as a check, and once inside the turn, whose snapshot is the one that is used. Connection, bookmark, read-only state, ISO folder and installed file name may all have changed. The security scope is held only inside the turn.
+
+**Admission.** `DownloadAhead.mayStart` (IsotopeCore, pure) lets a drive's first operation start always, whatever its size, so running out of room can only cost the head start and nothing can deadlock. Another one starts early only if every admitted ISO that is not placed yet, on all drives, plus this one, fits both the cache limit and the Mac's free space less 2 GB. A finished download counts against the cache limit only. A running one counts in full against the free space, although part of it is already written: too cautious, never too bold. A zip counts eleven times its size (itself plus an assumed tenfold ISO, because no source publishes the unpacked size). One drive never downloads the same file for two operations at once, so Pause and Cancel act on one of them. The queue is reviewed when an operation is queued, has its ISO, or ends, and when a size is learnt; a changed cache limit is noticed at the next review.
+
+**Sizes.** 81 of the catalog's 104 channels resolve from a checksum file or a page that gives no size, and an unknown size never goes ahead. Once an operation has to wait, `DownloadHeadroom.remoteSize` therefore asks for the missing sizes with one HEAD request each. The answer is used for this decision only; the download, its mirror ranking and its size check do not see it. An HTML answer or a refusal leaves the size unknown.
+
+**What it does not see.** Flashes are not in the budget. A flash that is downloading reduces the free space as it goes, but its remaining bytes are not reserved.
+
+**Limit on transfers.** Still `DownloadManager`'s slots alone (F19). An admitted operation without a slot stays "Queued".
+
+**Holds.** `ISOCache.adopt(holds:)` and `holdHit` take the hold in the same actor step that stores or finds the file. Before, it was taken after a hop back, and with more ISOs held than the limit allows, another operation's `release` could evict the file in between. A shared download is adopted with one hold, and the run tops it up to one per caller immediately before it returns. An archive is held while it is unpacked. The F47 claims are now keyed by operation and compare the download's own key; the old comparison used the unpacked ISO's key, which no claim ever has, so an archive shared by two drives could be deleted too early.
+
+**Quit.** `suspendForQuit` parks transfers, which frees slots. From then on no slot is granted, and a mirror probe that is running is stopped before it can start a transfer.
+
+**Pause.** `ISOProviding.pause` says whether it paused anything, and the operation is marked paused only then. Progress reports travel on their own tasks and may arrive late: `updateOperationProgress` ignores a download report once the operation is waiting, copying or over.
+
+**Part files.** A mount runs `PartFileCleanup` in the same main-actor step that marks the drive connected, so an operation that finds the drive connected in its turn starts after the clean-up. The gap was a turn that read its snapshot just before an unplug and replug. `DriveMonitor` now skips the clean-up while an operation on that drive is copying or finishing, a phase the engine enters before it creates the file; a leftover it skips is removed at the next connect.
