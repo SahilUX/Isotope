@@ -26,7 +26,8 @@ enum FlashRegistrationError: LocalizedError, Equatable {
 /// What an attach-time label comparison concluded. Returned rather than only
 /// applied so the behaviour is assertable without a USB stick.
 enum FlashedContentsOutcome: Equatable {
-    /// No labels, or no pattern for this entry — nothing can be concluded.
+    /// No labels, or an entry with nothing to recognise it by on a stick that is
+    /// not laid out for files: nothing can be concluded.
     case noEvidence
     /// Still the recorded image, at the recorded version.
     case unchanged
@@ -226,6 +227,27 @@ extension AppStore {
                 // (a label that fits no record, a probe) may replace or lift it.
                 return .contentsChanged
             }
+        }
+
+        // PRD F74: an entry with no pattern and no probe (a custom source) has
+        // only the layout to say that the stick was reused for files.
+        if entry.volumeLabelPattern(forChannel: assignment.channelID) == nil,
+           entry.contentProbes(forChannel: assignment.channelID).isEmpty {
+            // An incomplete scan may still show the layout from before a flash,
+            // and the safety gate refuses to flash on one anyway.
+            if scanComplete, assignment.installed != nil,
+               let data = DataStickLayout.dataPartition(in: partitions, deviceSizeBytes: deviceSizeBytes) {
+                setIssue(.contentsChanged(label: data.volumeName ?? labels.first ?? "Untitled",
+                                          expected: entry.name), for: driveID)
+                return .contentsChanged
+            }
+            // A mounted volume on a stick with no partitions may still be files,
+            // so it does not take the warning back.
+            if scanComplete, !partitions.isEmpty || (scanned && labels.isEmpty) || assignment.installed == nil,
+               case .contentsChanged = driveIssues[driveID] {
+                setIssue(nil, for: driveID)
+            }
+            return .noEvidence
         }
 
         let hasLabelEvidence = entry.volumeLabelPattern(forChannel: assignment.channelID) != nil
