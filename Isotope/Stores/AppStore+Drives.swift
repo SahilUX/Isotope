@@ -187,8 +187,28 @@ extension AppStore {
         return drive
     }
 
-    /// PRD F5: stops tracking. Files on the drive are never touched.
-    func unregisterDrive(id: UUID) {
+    /// PRD F5 / F23: why `drive` cannot be unregistered right now, or nil
+    /// when it can. The settings sheet and the sidebar menu both show this
+    /// next to the disabled Unregister, so it is never greyed out silently.
+    func unregisterBlocker(for drive: ManagedDrive) -> String? {
+        guard hasOperationsInFlight(drive) else { return nil }
+        let active = operations.filter { $0.driveID == drive.id && $0.isActive }
+        if active.contains(where: \.isPaused) {
+            return "A paused download for this drive is still queued. Resume or cancel it in Activity, then unregister."
+        }
+        if drive.isFlashed {
+            return "Wait for this drive's download and flash to finish, or cancel them in Activity."
+        }
+        return "Wait for this drive's downloads and updates to finish, or cancel them in Activity."
+    }
+
+    /// PRD F5: stops tracking. Files on the drive are never touched. Refused
+    /// (returns false) while an operation for the drive is in flight (PRD F23),
+    /// the same rule the buttons follow, so a confirmation that was left open
+    /// while a new update started cannot pull the drive out from under it.
+    @discardableResult
+    func unregisterDrive(id: UUID) -> Bool {
+        if let drive = drive(id: id), hasOperationsInFlight(drive) { return false }
         forgetWindowsBuildAttempts(on: id)
         removeDrive(id: id)
         driveIssues[id] = nil
@@ -197,7 +217,9 @@ extension AppStore {
         isoSizes[id] = nil
         lastScanAt[id] = nil
         isScanning.remove(id)
+        flashEjectOffers.remove(id)
         if selection == .drive(id) { selection = .drives }
+        return true
     }
 
     // MARK: Connection state (PRD F2/F3)

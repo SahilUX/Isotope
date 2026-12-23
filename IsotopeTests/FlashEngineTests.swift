@@ -583,4 +583,44 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
     }
 
+
+    // MARK: - In-flight flag and Unregister (PRD F5/F23, TASK-2026-00641)
+
+    func testInFlightFlagClearsAfterAFlashSucceedsFailsOrIsCancelled() async throws {
+        // Success.
+        var (store, drive) = await makeStore()
+        await run(makeEngine(store: store, io: FakeFlashDeviceIO(description: device())), request(drive: drive))
+        XCTAssertEqual(store.operations.first?.phase, .completed)
+        XCTAssertFalse(store.hasOperationsInFlight(drive))
+        XCTAssertNil(store.unregisterBlocker(for: drive))
+
+        // A flash that throws midway (the stick vanishes).
+        (store, drive) = await makeStore()
+        let vanishing = FakeFlashDeviceIO(description: device())
+        vanishing.vanish(afterBytes: Int64(isoSize) / 2)
+        await run(makeEngine(store: store, io: vanishing), request(drive: drive))
+        XCTAssertNotNil(store.operations.first?.errorMessage)
+        XCTAssertFalse(store.hasOperationsInFlight(drive))
+
+        // A flash cancelled from Activity while it downloads.
+        (store, drive) = await makeStore()
+        let gated = GatedISOProvider(file: isoURL)
+        let engine = FlashEngine(store: store, downloads: gated,
+                                 io: FakeFlashDeviceIO(description: device()), hashing: store.hashing)
+        store.flashEngine = engine
+        let flash = request(drive: drive)
+        await engine.enqueue(flash)
+        await waitUntil { gated.started.count == 1 }
+        XCTAssertTrue(store.hasOperationsInFlight(drive))
+        // A flashed drive's reason names the flash, not "updates".
+        let reason = try XCTUnwrap(store.unregisterBlocker(for: drive))
+        XCTAssertTrue(reason.contains("flash"), reason)
+        XCTAssertFalse(store.unregisterDrive(id: drive.id))
+        store.cancelOperation(id: flash.id)
+        await engine.drain()
+        XCTAssertEqual(store.operations.first?.phase, .cancelled)
+        XCTAssertFalse(store.hasOperationsInFlight(drive))
+        XCTAssertTrue(store.unregisterDrive(id: drive.id))
+        XCTAssertNil(store.drive(id: drive.id))
+    }
 }

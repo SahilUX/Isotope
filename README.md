@@ -87,7 +87,7 @@ Register a mounted Ventoy volume, assign the ISOs you want tracked, and Isotope 
 
 ISOs already sitting on the drive are matched against the catalog and listed under **Files on drive**; open one to choose **Track Latest** or **Pin as Is**. Files it can't identify are listed, and Isotope never changes them on its own. Every ISO shows its size, so it is clear where a full stick went.
 
-To get rid of an ISO, open its row, choose **Remove…** and then **Delete ISO**, or **Stop Tracking** to leave it on the stick. Untracked and unrecognised files are listed under **Files on drive**, where each one has **Delete from Drive…**. Every delete asks first, and deletes are permanent rather than to the Trash, because on a USB stick the Trash keeps the space in use. **Eject** is on the drive's page, and in its sidebar row's right-click menu.
+To get rid of an ISO, open its row, choose **Remove…** and then **Delete ISO**, or **Stop Tracking** to leave it on the stick. Untracked and unrecognised files are listed under **Files on drive**, where each one has **Delete from Drive…**. Every delete asks first, and deletes are permanent rather than to the Trash, because on a USB stick the Trash keeps the space in use. **Eject** is on the drive's page, and in its sidebar row's right-click menu. To stop managing a drive, right-click its sidebar row and choose **Unregister…**, or use **Unregister Drive…** in the drive's settings (the gear by its name); nothing on the drive is deleted. While the drive has a download, update or flash in progress, Unregister is unavailable and says so, including when a paused download is still holding it.
 
 ### Flashed drives
 
@@ -224,7 +224,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 347 unit tests in `IsotopeCore`, 361 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 350 unit tests in `IsotopeCore`, 374 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 
