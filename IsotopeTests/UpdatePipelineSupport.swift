@@ -15,6 +15,8 @@ final class FakeDriveWriter: DriveWriting, @unchecked Sendable {
     private var _refreshedBookmark: Data?
     private var _resolveError: Error?
     private(set) var accessBalance = 0
+    /// Runs whenever the free space is read, the last step before a copy.
+    var onVolumeInfo: (@Sendable () -> Void)?
 
     init(availableBytes: Int64 = 64 << 30, isReadOnly: Bool = false) {
         self._availableBytes = availableBytes
@@ -49,7 +51,8 @@ final class FakeDriveWriter: DriveWriting, @unchecked Sendable {
     }
 
     func volumeInfo(at url: URL) throws -> VolumeInfo {
-        VolumeInfo(url: url, volumeUUID: "FAKE-UUID", name: url.lastPathComponent,
+        onVolumeInfo?()
+        return VolumeInfo(url: url, volumeUUID: "FAKE-UUID", name: url.lastPathComponent,
                    capacityBytes: 64 << 30, availableBytes: availableBytes,
                    isReadOnly: isReadOnly, isRemovable: true)
     }

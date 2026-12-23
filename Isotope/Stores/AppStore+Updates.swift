@@ -424,7 +424,8 @@ extension AppStore {
     /// False when nothing was started; the offer then stands.
     @discardableResult
     func resumeInterruptedDownload(_ download: InterruptedDownload) -> Bool {
-        guard let request = resumeRequest(for: download), let engine = updateEngine else { return false }
+        guard let request = resumeRequest(for: download), let engine = updateEngine,
+              resumeBlocker(download) == nil else { return false }
         // PRD F76: the offer stays when a read has the disk, so the user can resume afterwards.
         guard admitUpdate(request, recordRefusal: false) else { return false }
         interruptedDownloads.removeAll { $0.id == download.id }
@@ -438,15 +439,64 @@ extension AppStore {
         Task { await downloads.discardResumable(key: download.id) }
     }
 
+    /// The record says neither which release was confirmed, only the file's
+    /// checksum, nor whether the old ISO was to be kept (PRD F84). So a resume
+    /// goes ahead only for that same file, and deletes nothing on the drive.
     private func resumeRequest(for download: InterruptedDownload) -> UpdateRequest? {
-        guard let driveID = download.driveID, let assignmentID = download.assignmentID,
-              let drive = drive(id: driveID),
-              let assignment = drive.assignments.first(where: { $0.id == assignmentID }),
+        guard let (drive, assignment) = resumeTarget(of: download),
+              resumeNeedsConfirmation(download) == nil,
               let release = release(for: assignment) else { return nil }
-        return UpdateRequest(driveID: driveID, driveName: drive.displayName,
-                             assignmentID: assignmentID, entryID: assignment.entryID,
+        return UpdateRequest(driveID: drive.id, driveName: drive.displayName,
+                             assignmentID: assignment.id, entryID: assignment.entryID,
                              channelID: assignment.channelID,
-                             title: title(for: assignment), release: release)
+                             title: title(for: assignment), release: release,
+                             keepReplacedAsPinned: true, deletesNothing: true)
+    }
+
+    private func resumeTarget(of download: InterruptedDownload) -> (ManagedDrive, Assignment)? {
+        guard let driveID = download.driveID, let drive = drive(id: driveID),
+              let assignment = drive.assignments.first(where: { $0.id == download.assignmentID })
+        else { return nil }
+        return (drive, assignment)
+    }
+
+    /// Why this download has to be confirmed again on its drive's page, or nil.
+    func resumeNeedsConfirmation(_ download: InterruptedDownload) -> String? {
+        guard let (drive, assignment) = resumeTarget(of: download) else { return nil }
+        if drive.isFlashed { return "Flashing erases the device, so it has to be confirmed again." }
+        if assignment.isPinned { return "This ISO is now set to “Keep as is”, so it is not updated." }
+        // Without a checksum the key is only the address, where a newer build
+        // may have replaced the confirmed one.
+        guard let release = release(for: assignment), release.sha256?.isEmpty == false,
+              download.sha256?.isEmpty == false, let key = UpdateEngine.cacheKey(for: release) else {
+            return "Isotope can't tell whether this is still the release you confirmed. Confirm the update again on the drive's page."
+        }
+        guard key == download.id else {
+            return "The release has changed since this download was confirmed. Confirm the update again on the drive's page."
+        }
+        let newName = DownloadArtifact.placedFileName(for: release) ?? ""
+        let holder = drive.assignments.first {
+            $0.installed?.fileName.caseInsensitiveCompare(newName) == .orderedSame
+        }
+        if let holder, let existing = holder.installed?.fileName {
+            guard holder.id == assignment.id else {
+                return "“\(existing)” is already on the drive and belongs to another ISO you track. Move or rename that file, then start the update from the drive's page."
+            }
+            return "“\(existing)” is already on the drive under the same name. Confirm the update again on the drive's page; it carries on from what is already downloaded."
+        }
+        return nil
+    }
+
+    /// The ISO a resume would leave on the drive as a pinned copy, although the
+    /// confirmation may have said to replace it.
+    func isoKeptByResuming(_ download: InterruptedDownload) -> String? {
+        guard let (drive, assignment) = resumeTarget(of: download), !drive.keepOldVersions,
+              canResumeInterruptedDownload(download) else { return nil }
+        return assignment.installed?.fileName
+    }
+
+    func driveToConfirm(_ download: InterruptedDownload) -> ManagedDrive? {
+        resumeNeedsConfirmation(download) == nil ? nil : resumeTarget(of: download)?.0
     }
 
     // MARK: Engine callbacks
@@ -454,12 +504,16 @@ extension AppStore {
     func updateSnapshot(driveID: UUID, assignmentID: UUID) -> DriveUpdateSnapshot? {
         guard let drive = drive(id: driveID) else { return nil }
         let assignment = drive.assignments.first { $0.id == assignmentID }
+        let others = drive.assignments.filter { $0.id != assignmentID }
         return DriveUpdateSnapshot(driveID: drive.id,
                                    driveName: drive.displayName,
                                    bookmark: drive.bookmark,
                                    isoFolder: drive.isoFolder,
                                    keepOldVersions: drive.keepOldVersions,
                                    installedFileName: assignment?.installed?.fileName,
+                                   otherFileNames: others.compactMap(\.installed?.fileName),
+                                   otherPinnedFileNames: others.filter(\.isPinned)
+                                       .compactMap(\.installed?.fileName),
                                    isConnected: isConnected(drive))
     }
 
@@ -547,6 +601,10 @@ extension AppStore {
                 operation.eta = nil
             }
             applyPlacement(placed, request: request)
+            // Its partial file is gone, whichever way this download was started.
+            if let key = UpdateEngine.cacheKey(for: request.release) {
+                interruptedDownloads.removeAll { $0.id == key }
+            }
             let replaced = placed.removedFileName.map { " (replaced \($0))" } ?? ""
             // PRD F47: say so when the download was deleted again, so the
             // reclaimed space is visible rather than mysterious.

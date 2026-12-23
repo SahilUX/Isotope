@@ -369,6 +369,245 @@ final class UpdateEngineTests: XCTestCase {
         XCTAssertTrue(fixture.store.updatePlanForAllStale(driveID: fixture.driveID).isEmpty)
     }
 
+    // MARK: - Resuming an interrupted download (PRD F84)
+
+    private let oldISO = InstalledISO(fileName: "ubuntu-24.04.1-desktop-amd64.iso",
+                                      version: .parse("24.04.1"), placedByApp: true)
+
+    /// What a quit during this fixture's download leaves behind.
+    private func interrupted(_ fixture: Fixture) throws -> InterruptedDownload {
+        let release = fixture.release
+        return InterruptedDownload(id: try XCTUnwrap(UpdateEngine.cacheKey(for: release)),
+                                   sourceURL: try XCTUnwrap(release.isoURL), fileName: release.fileName,
+                                   sha256: release.sha256, driveID: fixture.driveID,
+                                   entryID: "ubuntu", channelID: "lts",
+                                   assignmentID: fixture.assignmentID)
+    }
+
+    private func onDrive(_ name: String) -> Bool {
+        FileManager.default.fileExists(atPath: volume.appendingPathComponent(name).path)
+    }
+
+    func testResumingLeavesTheOldISOOnTheDrive() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        let download = try interrupted(fixture)
+        fixture.store.interruptedDownloads = [download]
+        XCTAssertEqual(fixture.store.isoKeptByResuming(download), oldISO.fileName)
+
+        XCTAssertTrue(fixture.store.resumeInterruptedDownload(download))
+        await waitUntil { fixture.store.operations.first?.isActive == false }
+
+        XCTAssertEqual(fixture.store.operations.first?.phase, .completed)
+        XCTAssertTrue(onDrive(oldISO.fileName))
+        XCTAssertTrue(onDrive(fixture.release.fileName))
+        let assignments = fixture.store.drive(id: fixture.driveID)!.assignments
+        XCTAssertEqual(assignments.first { $0.isPinned }?.installed?.fileName, oldISO.fileName)
+        XCTAssertTrue(fixture.store.interruptedDownloads.isEmpty)
+    }
+
+    func testResumingWithoutRoomForBothDeletesNothing() async throws {
+        // Fits only if the old ISO went first.
+        let fixture = try await makeFixture(installed: oldISO, availableBytes: 128 * 1024,
+                                            isoSize: 256 * 1024, installedSize: 256 * 1024)
+        XCTAssertTrue(fixture.store.resumeInterruptedDownload(try interrupted(fixture)))
+        await waitUntil { fixture.store.operations.first?.isActive == false }
+
+        let message = try XCTUnwrap(fixture.store.operations.first?.errorMessage)
+        XCTAssertTrue(message.contains("nothing was deleted"), message)
+        XCTAssertTrue(onDrive(oldISO.fileName))
+        XCTAssertFalse(onDrive(fixture.release.fileName))
+    }
+
+    func testAChangedReleaseIsNotResumed() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        let download = try interrupted(fixture)
+        fixture.store.interruptedDownloads = [download]
+        let newer = Release(version: .parse("24.04.5")!,
+                            isoURL: URL(string: "https://example.test/ubuntu-24.04.5-desktop-amd64.iso"),
+                            fileName: "ubuntu-24.04.5-desktop-amd64.iso", sha256: "def456", sizeBytes: 1)
+        fixture.store.setRelease(newer, for: ReleaseKey(entryID: "ubuntu", channelID: "lts"))
+
+        XCTAssertFalse(fixture.store.canResumeInterruptedDownload(download))
+        XCTAssertFalse(fixture.store.resumeInterruptedDownload(download))
+        XCTAssertNotNil(fixture.store.resumeNeedsConfirmation(download))
+        XCTAssertEqual(fixture.store.driveToConfirm(download)?.id, fixture.driveID)
+        XCTAssertEqual(fixture.store.interruptedDownloads, [download])
+        XCTAssertTrue(fixture.store.operations.isEmpty)
+        XCTAssertTrue(fixture.provider.requests.isEmpty)
+    }
+
+    func testAResumeThatWouldOverwriteTheInstalledFileIsRefused() async throws {
+        let sameName = InstalledISO(fileName: "ubuntu-24.04.4-desktop-amd64.iso",
+                                    version: .parse("24.04.1"), placedByApp: true)
+        let fixture = try await makeFixture(installed: sameName)
+        let download = try interrupted(fixture)
+        XCTAssertFalse(fixture.store.resumeInterruptedDownload(download))
+        XCTAssertTrue(try XCTUnwrap(fixture.store.resumeNeedsConfirmation(download)).contains(sameName.fileName))
+    }
+
+    func testAResumeNeverOverwritesAFileTheRecordsDoNotKnow() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        let final = volume.appendingPathComponent(fixture.release.fileName)
+        try TestFiles.write(final, size: 1024)
+        XCTAssertTrue(fixture.store.resumeInterruptedDownload(try interrupted(fixture)))
+        await waitUntil { fixture.store.operations.first?.isActive == false }
+
+        XCTAssertTrue(try XCTUnwrap(fixture.store.operations.first?.errorMessage).contains("nothing was replaced"))
+        XCTAssertEqual(try Data(contentsOf: final).count, 1024)
+        XCTAssertTrue(onDrive(oldISO.fileName))
+        XCTAssertTrue(fixture.provider.requests.isEmpty)
+    }
+
+    func testAFileThatAppearsDuringAResumedDownloadIsNotOverwritten() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        let final = volume.appendingPathComponent(fixture.release.fileName)
+        fixture.provider.beforeReturn = { try? Data(count: 1024).write(to: final) }
+        XCTAssertTrue(fixture.store.resumeInterruptedDownload(try interrupted(fixture)))
+        await waitUntil { fixture.store.operations.first?.isActive == false }
+
+        XCTAssertTrue(try XCTUnwrap(fixture.store.operations.first?.errorMessage).contains("nothing was replaced"))
+        XCTAssertEqual(try Data(contentsOf: final).count, 1024)
+        XCTAssertTrue(onDrive(oldISO.fileName))
+        XCTAssertFalse(onDrive(DownloadArtifact.partFileName(for: fixture.release.fileName)))
+    }
+
+    func testAFileThatAppearsDuringAResumedCopyIsNotOverwritten() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        let final = volume.appendingPathComponent(fixture.release.fileName)
+        let writer = fixture.writer
+        fixture.provider.beforeReturn = {
+            writer.onVolumeInfo = { try? Data(count: 1024).write(to: final) }
+        }
+        XCTAssertTrue(fixture.store.resumeInterruptedDownload(try interrupted(fixture)))
+        await waitUntil { fixture.store.operations.first?.isActive == false }
+
+        XCTAssertTrue(try XCTUnwrap(fixture.store.operations.first?.errorMessage).contains("nothing was replaced"))
+        XCTAssertEqual(try Data(contentsOf: final).count, 1024)
+        XCTAssertFalse(onDrive(DownloadArtifact.partFileName(for: fixture.release.fileName)))
+    }
+
+    /// Adds an assignment that holds `file` beside the fixture's tracker.
+    private func hold(_ file: InstalledISO, in fixture: Fixture, policy: UpdatePolicy = .keepAsIs) {
+        var drive = fixture.store.drive(id: fixture.driveID)!
+        drive.assignments.append(Assignment(entryID: "ubuntu", channelID: "lts",
+                                            installed: file, updatePolicy: policy))
+        fixture.store.updateDrive(drive)
+    }
+
+    func testAConfirmedUpdateNeverOverwritesAPinnedISOOfTheSameName() async throws {
+        let fixture = try await makeFixture()
+        let pinned = InstalledISO(fileName: fixture.release.fileName, version: .parse("24.04.1"),
+                                  placedByApp: true)
+        let file = volume.appendingPathComponent(pinned.fileName)
+        try TestFiles.write(file, size: 1024)
+        hold(pinned, in: fixture)
+        await run(fixture)
+
+        XCTAssertTrue(try XCTUnwrap(fixture.store.operations.first?.errorMessage).contains("nothing was replaced"))
+        XCTAssertEqual(try Data(contentsOf: file).count, 1024)
+    }
+
+    func testTwoTrackedChannelsWithTheSameISOBothUpdate() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        let placed = InstalledISO(fileName: fixture.release.fileName, version: fixture.release.version,
+                                  placedByApp: true)
+        try TestFiles.write(volume.appendingPathComponent(placed.fileName), size: 256 * 1024)
+        hold(placed, in: fixture, policy: .trackLatest)
+        await run(fixture)
+
+        XCTAssertEqual(fixture.store.operations.first?.phase, .completed)
+        XCTAssertTrue(onDrive(placed.fileName))
+        XCTAssertFalse(onDrive(oldISO.fileName))
+    }
+
+    func testAConfirmedUpdateKeepsAnOldISOThatAPinAlsoHolds() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        hold(oldISO, in: fixture)
+        await run(fixture)
+
+        XCTAssertEqual(fixture.store.operations.first?.phase, .completed)
+        XCTAssertTrue(onDrive(oldISO.fileName))
+        XCTAssertTrue(onDrive(fixture.release.fileName))
+        XCTAssertEqual(fixture.store.drive(id: fixture.driveID)?.assignments.count, 2)
+    }
+
+    func testAReleaseWithoutAChecksumIsNotResumed() async throws {
+        let fixture = try await makeFixture(installed: oldISO, sha256: nil)
+        let download = try interrupted(fixture)
+        XCTAssertFalse(fixture.store.resumeInterruptedDownload(download))
+        XCTAssertTrue(try XCTUnwrap(fixture.store.resumeNeedsConfirmation(download)).contains("can't tell"))
+    }
+
+    func testAnOfferWaitsWhileTheSameISOIsBeingUpdated() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        let download = try interrupted(fixture)
+        fixture.store.operations = [UpdateOperationState(
+            id: UUID(), driveID: fixture.driveID, driveName: "VENTOY", assignmentID: fixture.assignmentID,
+            entryID: "ubuntu", channelID: "lts", title: "Ubuntu", fileName: "a.iso", version: "1",
+            phase: .downloading)]
+        XCTAssertNotNil(fixture.store.resumeBlocker(download))
+        XCTAssertFalse(fixture.store.resumeInterruptedDownload(download))
+    }
+
+    func testAnOfferEndsWhenTheSameUpdateIsConfirmedAgain() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        fixture.store.interruptedDownloads = [try interrupted(fixture)]
+        await run(fixture)
+        XCTAssertEqual(fixture.store.operations.first?.phase, .completed)
+        XCTAssertTrue(fixture.store.interruptedDownloads.isEmpty)
+    }
+
+    func testTwoOffersForOneDriveCanBothResumeAtOnce() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        let first = try interrupted(fixture)
+        fixture.store.addCustomEntry(CatalogEntry(
+            id: "debian", name: "Debian", kind: .linux, channels: [
+                Channel(id: "stable", name: "Stable",
+                        provider: .checksumFile(url: URL(string: "https://example.test/debian/SHA256SUMS")!,
+                                                filePattern: #"debian-(\d+)\.iso"#))
+            ], isBuiltIn: false))
+        let assignment = try XCTUnwrap(fixture.store.addAssignment(entryID: "debian", channelID: "stable",
+                                                                   to: fixture.driveID))
+        let release = Release(version: .parse("13")!, isoURL: URL(string: "https://example.test/debian-13.iso"),
+                              fileName: "debian-13.iso", sha256: "feed", sizeBytes: 1)
+        fixture.store.setRelease(release, for: ReleaseKey(entryID: "debian", channelID: "stable"))
+        var second = first
+        second.id = try XCTUnwrap(UpdateEngine.cacheKey(for: release))
+        second.sha256 = release.sha256
+        second.assignmentID = assignment.id
+
+        XCTAssertTrue(fixture.store.resumeInterruptedDownload(first))
+        XCTAssertTrue(fixture.store.resumeInterruptedDownload(second))
+        await waitUntil { fixture.store.operations.filter { $0.phase == .completed }.count == 2 }
+    }
+
+    func testAnInstalledNameThatDiffersOnlyInCaseIsNotDeletedAfterTheCopy() async throws {
+        let fixture = try await makeFixture(installed: InstalledISO(
+            fileName: "Ubuntu-24.04.4-desktop-amd64.iso", version: .parse("24.04.1"), placedByApp: true))
+        await run(fixture)
+        XCTAssertEqual(fixture.store.operations.first?.phase, .completed)
+        XCTAssertTrue(onDrive(fixture.release.fileName))
+    }
+
+    func testAnAssignmentPinnedSinceIsNotResumed() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        let download = try interrupted(fixture)
+        XCTAssertTrue(fixture.store.setUpdatePolicy(.keepAsIs, forAssignment: fixture.assignmentID,
+                                                    on: fixture.driveID))
+        XCTAssertFalse(fixture.store.resumeInterruptedDownload(download))
+        XCTAssertTrue(fixture.store.operations.isEmpty)
+    }
+
+    func testAnInterruptedAdditionResumesWithNothingToKeep() async throws {
+        let fixture = try await makeFixture()
+        let download = try interrupted(fixture)
+        XCTAssertNil(fixture.store.isoKeptByResuming(download))
+        XCTAssertTrue(fixture.store.resumeInterruptedDownload(download))
+        await waitUntil { fixture.store.operations.first?.isActive == false }
+        XCTAssertEqual(fixture.store.operations.first?.phase, .completed)
+        XCTAssertEqual(fixture.store.drive(id: fixture.driveID)?.assignments.count, 1)
+    }
+
     // MARK: - Failures (PRD F25)
 
     func testChecksumMismatchFailsWithTheActionableMessageAndPlacesNothing() async throws {

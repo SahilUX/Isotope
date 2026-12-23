@@ -256,8 +256,16 @@ final class FlashedDriveStoreTests: XCTestCase {
         XCTAssertEqual(store.status(of: flagged), .needsAttention)
         XCTAssertEqual(store.staleness(of: flagged.assignments[0], on: flagged), .pinned)
 
-        // Un-pinning brings the reflash prompt back (F36).
+        // Un-pinned, a half-written stick still announces nothing (PRD F80).
         XCTAssertTrue(store.setUpdatePolicy(.trackLatest, forAssignment: assignmentID, on: drive.id))
+        store.announceUpdates(for: drive.id)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+
+        // Once the failure is gone the reflash prompt is back (F36).
+        var repaired = try XCTUnwrap(store.drive(id: drive.id))
+        repaired.flashFailure = nil
+        store.updateDrive(repaired)
         store.announceUpdates(for: drive.id)
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(recorder.driveNotices.count, 1)
