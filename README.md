@@ -58,7 +58,7 @@ Your original file stays in place, regardless of the download cleanup settings. 
 
 ![The Activity page with the current download as its hero, an interrupted download and the history below](docs/screenshots/activity.png)
 
-*Activity records every download, copy and flash. Failures stay in the history with the reason they failed.*
+*Activity records every download, copy and flash. Failures stay in the history with the reason they failed, and a failed update opens its drive so you can try again.*
 
 ## Downloading from the fastest mirror
 
@@ -224,7 +224,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 346 unit tests in `IsotopeCore`, 360 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 346 unit tests in `IsotopeCore`, 363 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

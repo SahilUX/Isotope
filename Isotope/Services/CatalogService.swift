@@ -70,6 +70,8 @@ actor CatalogService {
         }
     }
 
+    static let offlineMessage = "This Mac is not connected to the internet."
+
     static func message(for error: Error) -> String {
         if let providerError = error as? ProviderError, let text = providerError.errorDescription {
             return text
@@ -78,7 +80,7 @@ actor CatalogService {
             return "The source did not answer within \(Int(sourceTimeout)) seconds."
         }
         if let urlError = error as? URLError {
-            return urlError.localizedDescription
+            return urlError.code == .notConnectedToInternet ? offlineMessage : urlError.localizedDescription
         }
         return error.localizedDescription
     }

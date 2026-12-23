@@ -188,7 +188,7 @@ Isotope follows the shared page rules in sahilsaleem.com `docs/redesign/design.m
 - **Flashed drive** (`FlashedDriveDetailView`): the one image as hero, device details muted, the flash action as the pinned primary, read-back and Unregister in its settings sheet.
 - **Confirmations** (`UpdateConfirmationSheet`, `FlashConfirmationSheet`, local-file copy and flash): `BrandSheet` with the plan, warnings as callouts, Cancel plain, one action. The flash sheet names the exact device and stays disabled while the safety gate fails.
 - **Catalog** (`CatalogView`): list page grouped by organisation; an entry's sheet holds channels, sizes, check times, the publisher link, and Edit/Delete for custom sources.
-- **Activity** (`ActivityView`): the current transfer as hero with a lime bar (indeterminate while hashing); other transfers and interrupted downloads below; history muted.
+- **Activity** (`ActivityView`): the current transfer as hero with a lime bar (indeterminate while hashing); other transfers and interrupted downloads below; history muted. A failed transfer's sheet has Show Drive, which opens the page where the update is confirmed again; there is no one-press retry, because every write is confirmed.
 - **Settings** (`SettingsView`): About first, then the groups as before, with Clear Update History alone at the bottom.
 - **Screenshots**: `IsotopeTests/ScreenSnapshotTests*.swift` renders every page and sheet from fixture data in light and dark when `TEST_RUNNER_ISOTOPE_SNAPSHOT_DIR` is set (skipped otherwise). No real drive, state folder or network is involved.
 

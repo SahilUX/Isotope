@@ -8,6 +8,7 @@ private struct StubProvider: VersionProvider {
     enum Behaviour: Sendable {
         case release(Release)
         case failure(ProviderError)
+        case offline
         case hang
     }
 
@@ -17,6 +18,8 @@ private struct StubProvider: VersionProvider {
         switch behaviours[config.mechanism] {
         case .release(let release): return release
         case .failure(let error): throw error
+        case .offline:
+            throw URLError(.notConnectedToInternet)
         case .hang, .none:
             try await Task.sleep(nanoseconds: 60 * 1_000_000_000)
             throw ProviderError.invalidResponse(URL(string: "https://example.test")!)
@@ -142,6 +145,51 @@ final class AppStoreCatalogTests: XCTestCase {
         await reloaded.loadAtLaunch()
         XCTAssertEqual(reloaded.release(for: goodKey)?.version.raw, "41")
         XCTAssertEqual(reloaded.status(for: goodKey), .never, "status is transient, not persisted")
+    }
+
+    func testACheckWithNoConnectionSaysTheMacIsOffline() async throws {
+        let service = CatalogService(resolver: StubProvider(behaviours: [
+            .checksumFile: .offline, .pageScrape: .offline
+        ]))
+        let store = try makeStore(service: service, catalog: [
+            makeEntry(id: "one", mechanism: .checksumFile),
+            makeEntry(id: "two", mechanism: .pageScrape)
+        ])
+        await store.loadAtLaunch()
+        XCTAssertFalse(store.catalogCheckWasOffline, "nothing has been checked yet")
+        await store.refreshCatalog()
+        XCTAssertTrue(store.catalogCheckWasOffline)
+    }
+
+    func testABrokenSourceIsNotReportedAsBeingOffline() async throws {
+        let service = CatalogService(resolver: StubProvider(behaviours: [
+            .checksumFile: .offline,
+            .pageScrape: .failure(.httpStatus(503, URL(string: "https://example.test/bad")!))
+        ]))
+        let store = try makeStore(service: service, catalog: [
+            makeEntry(id: "one", mechanism: .checksumFile),
+            makeEntry(id: "bad", mechanism: .pageScrape)
+        ])
+        await store.loadAtLaunch()
+        await store.refreshCatalog()
+        XCTAssertFalse(store.catalogCheckWasOffline)
+    }
+
+    func testOnlyAFailedOperationOnARegisteredDriveLeadsBackToIt() async throws {
+        let store = try makeStore(service: CatalogService(resolver: StubProvider(behaviours: [:])), catalog: [])
+        await store.loadAtLaunch()
+        let drive = ManagedDrive(volumeUUID: "U", displayName: "Ventoy", bookmark: Data(), assignments: [])
+        store.addDrive(drive)
+        var operation = UpdateOperationState(id: UUID(), driveID: drive.id, driveName: "Ventoy",
+                                             assignmentID: UUID(), entryID: "one", channelID: "default",
+                                             title: "One", fileName: "one.iso", version: "1")
+        operation.phase = .failed("The copy failed.")
+        XCTAssertEqual(store.driveToRetry(for: operation)?.id, drive.id)
+        operation.phase = .cancelled
+        XCTAssertNil(store.driveToRetry(for: operation))
+        operation.phase = .failed("The copy failed.")
+        operation.driveID = UUID()
+        XCTAssertNil(store.driveToRetry(for: operation), "the drive was unregistered")
     }
 
     func testUnchangedETagSourceDoesNotLookNewer() async throws {

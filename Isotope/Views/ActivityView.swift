@@ -268,6 +268,15 @@ private struct OperationSheet: View {
                     .padding(Space.xl)
             }
             HStack {
+                if let operation = store.operations.first(where: { $0.id == operationID }),
+                   let drive = store.driveToRetry(for: operation) {
+                    Button("Show Drive") {
+                        store.selection = .drive(drive.id)
+                        dismiss()
+                    }
+                    .buttonStyle(.plainAction)
+                    .help("Open “\(drive.displayName)” to try again")
+                }
                 Spacer()
                 Button("Done") { dismiss() }
                     .buttonStyle(.plainAction)

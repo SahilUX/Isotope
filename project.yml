@@ -67,6 +67,7 @@ targets:
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.utilities
         NSHumanReadableCopyright: ""
+        NSRemovableVolumesUsageDescription: "Isotope reads and updates the ISO files on the USB drives you add."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sahil.isotope
