@@ -397,3 +397,13 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - **An unplugged drive** with known updates says so in the sidebar, All Drives and its page, "as of the last scan" with the last-seen date, and asks to be plugged in first. Its dot stays grey (F42), and Update, Add and Flash stay unavailable. Its notification says it is not plugged in, and clicking it opens the drive's page.
 - **F16 (amended)** The notice is no longer only a connect notice, and the in-memory "already announced" rule is replaced by F80's. A drive plugged in with an announced update shows it in the app and posts nothing.
 
+## 35. Registering as Ventoy checks for Ventoy (2026-12-23)
+
+- **F81** **A volume without Ventoy is not registered as a Ventoy drive unnoticed.** Any volume could be registered, and ISOs copied to a stick without Ventoy do not boot.
+  - **Check.** After the volume is picked, its whole device is found among the attached USB devices by volume UUID and the F74 Ventoy check (names and partition layout) is run on the device list. Nothing is opened, read or written, and there is no password prompt.
+  - **Found:** registered as before.
+  - **Not found:** not registered yet. The sheet says Isotope didn't find Ventoy, that without it ISOs copied to the drive won't boot, and suggests installing Ventoy or registering a flashed drive, with **Register Anyway** and **Cancel**. The wording is "didn't find", because reserved space at the end of the disk plus a renamed data volume escapes the check.
+  - **Can't tell** (device not listed, or its partition data incomplete): the sheet says Isotope couldn't check, with the same two buttons.
+  - Several attached devices with the same volume UUID that disagree count as "can't tell". "Register Anyway" covers only the volume it warned about; a different volume at that path is checked again.
+  - Existing registrations are not re-checked.
+

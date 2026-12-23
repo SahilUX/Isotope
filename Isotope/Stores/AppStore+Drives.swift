@@ -174,18 +174,7 @@ extension AppStore {
     /// sandbox grants a security-scoped bookmark (PRD N2).
     @discardableResult
     func registerDrive(at url: URL) throws -> ManagedDrive {
-        let info: VolumeInfo
-        do {
-            info = try driveProbe.info(url)
-        } catch {
-            throw DriveRegistrationError.unreadable(error.localizedDescription)
-        }
-        guard let volumeUUID = info.volumeUUID, !volumeUUID.isEmpty else {
-            throw DriveRegistrationError.noVolumeUUID(info.name)
-        }
-        if let existing = drives.first(where: { $0.volumeUUID == volumeUUID }) {
-            throw DriveRegistrationError.alreadyRegistered(existing.displayName)
-        }
+        let (info, volumeUUID) = try registrableVolume(at: url)
         let bookmark: Data
         do {
             bookmark = try driveProbe.bookmark(url)
@@ -200,6 +189,39 @@ extension AppStore {
         addDrive(drive)
         connectedVolumes[volumeUUID] = info
         return drive
+    }
+
+    /// PRD F81: whether the volume about to be registered sits on a Ventoy
+    /// device, from the device list alone (nothing is opened or read). Throws
+    /// what `registerDrive` would, so no one is warned about a volume that
+    /// cannot be registered anyway.
+    func ventoyCheck(forVolumeAt url: URL) throws -> VentoyRegistrationCheck {
+        let (info, volumeUUID) = try registrableVolume(at: url)
+        let evidence = attachedDevices.filter { device in
+            device.volumeUUIDs.contains { $0.caseInsensitiveCompare(volumeUUID) == .orderedSame }
+        }.map { device in
+            VentoyEvidence(volumeLabels: device.allVolumeLabels, partitions: device.partitions,
+                           deviceSizeBytes: device.sizeBytes,
+                           partitionsComplete: device.partitionsScanned && device.partitionsReadable)
+        }
+        return VentoyRegistrationCheck(volumeName: info.name, volumeUUID: volumeUUID,
+                                       presence: VentoyLayout.presence(across: evidence))
+    }
+
+    private func registrableVolume(at url: URL) throws -> (info: VolumeInfo, volumeUUID: String) {
+        let info: VolumeInfo
+        do {
+            info = try driveProbe.info(url)
+        } catch {
+            throw DriveRegistrationError.unreadable(error.localizedDescription)
+        }
+        guard let volumeUUID = info.volumeUUID, !volumeUUID.isEmpty else {
+            throw DriveRegistrationError.noVolumeUUID(info.name)
+        }
+        if let existing = drives.first(where: { $0.volumeUUID == volumeUUID }) {
+            throw DriveRegistrationError.alreadyRegistered(existing.displayName)
+        }
+        return (info, volumeUUID)
     }
 
     /// PRD F5 / F23: why `drive` cannot be unregistered right now, or nil
@@ -587,5 +609,17 @@ enum ISODeletionError: LocalizedError, Equatable {
         let text = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
         guard !text.hasPrefix("Isotope"), let first = text.first else { return text }
         return first.lowercased() + text.dropFirst()
+    }
+}
+
+struct VentoyRegistrationCheck: Equatable {
+    var volumeName: String
+    var volumeUUID: String
+    var presence: VentoyPresence
+
+    /// `warnedAbout` is the volume whose warning the user chose to pass: it
+    /// covers that volume only, not whatever is mounted at its path now.
+    func mayRegister(warnedAbout: String?) -> Bool {
+        presence == .found || volumeUUID == warnedAbout
     }
 }
