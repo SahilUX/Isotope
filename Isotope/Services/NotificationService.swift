@@ -2,6 +2,13 @@ import Foundation
 import os
 import UserNotifications
 
+/// PRD F78: how a finished write is worded.
+enum PlacementKind: String, Sendable {
+    case added = "added to"
+    case updated = "updated on"
+    case flashed = "flashed to"
+}
+
 /// DESIGN §4.6. Behind a protocol because `UNUserNotificationCenter.current()`
 /// traps in a headless test bundle (no app bundle identifier) — tests inject
 /// `RecordingNotificationService`, the app injects the real one.
@@ -12,7 +19,7 @@ protocol NotificationPosting: Sendable {
     /// Completion notice for a finished or failed update (only when the app is
     /// not frontmost — the caller decides).
     func postOperationFinished(title: String, driveName: String,
-                               succeeded: Bool, message: String?) async
+                               succeeded: Bool, placement: PlacementKind, message: String?) async
 }
 
 /// What a click on a notification means: focus the app on that drive.
@@ -54,10 +61,10 @@ struct UserNotificationService: NotificationPosting {
     }
 
     func postOperationFinished(title: String, driveName: String,
-                               succeeded: Bool, message: String?) async {
+                               succeeded: Bool, placement: PlacementKind, message: String?) async {
         guard Self.isAvailable else { return }
         let content = UNMutableNotificationContent()
-        content.title = succeeded ? "\(title) updated on “\(driveName)”" : "\(title) failed on “\(driveName)”"
+        content.title = succeeded ? "\(title) \(placement.rawValue) “\(driveName)”" : "\(title) failed on “\(driveName)”"
         if let message { content.body = message }
         await post(content, identifier: "op-\(UUID().uuidString)")
     }
@@ -102,6 +109,7 @@ final class RecordingNotificationService: NotificationPosting, Sendable {
     private struct State {
         var driveNotices: [DriveNotice] = []
         var completions: [String] = []
+        var placements: [PlacementKind] = []
         var authorizationRequests = 0
     }
 
@@ -109,6 +117,7 @@ final class RecordingNotificationService: NotificationPosting, Sendable {
 
     var driveNotices: [DriveNotice] { state.withLock { $0.driveNotices } }
     var completions: [String] { state.withLock { $0.completions } }
+    var placements: [PlacementKind] { state.withLock { $0.placements } }
     var authorizationRequests: Int { state.withLock { $0.authorizationRequests } }
 
     func requestAuthorization() async {
@@ -121,8 +130,11 @@ final class RecordingNotificationService: NotificationPosting, Sendable {
     }
 
     func postOperationFinished(title: String, driveName: String,
-                               succeeded: Bool, message: String?) async {
+                               succeeded: Bool, placement: PlacementKind, message: String?) async {
         let entry = "\(succeeded ? "ok" : "fail"):\(title)@\(driveName)"
-        state.withLock { $0.completions.append(entry) }
+        state.withLock {
+            $0.completions.append(entry)
+            $0.placements.append(placement)
+        }
     }
 }

@@ -48,7 +48,7 @@ enum DriveStatus: Equatable {
     case disconnected
     case needsAttention
     case upToDate
-    case updates(Int)
+    case pending(PendingWork)
     /// Connected, nothing stale, but at least one assignment could not be
     /// compared (never checked, or an unrecognised installed version) or there
     /// is nothing assigned at all. Green, with its own wording (PRD F42).
@@ -59,7 +59,7 @@ enum DriveStatus: Equatable {
         case .disconnected: return "Not connected"
         case .needsAttention: return "Needs attention"
         case .upToDate: return "Up to date"
-        case .updates(let count): return "\(count) update\(count == 1 ? "" : "s") available"
+        case .pending(let work): return work.summary
         case .unknown: return "Nothing to update"
         }
     }
@@ -116,8 +116,8 @@ extension AppStore {
         // DESIGN §9: a half-written stick is an attention case, not an update.
         if drive.flashFailure != nil { return .needsAttention }
         guard isConnected(drive) else { return .disconnected }
-        let stale = staleAssignments(on: drive).count
-        if stale > 0 { return .updates(stale) }
+        let work = pendingWork(on: drive)
+        if !work.isEmpty { return .pending(work) }
         // PRD F42: from here on the drive is connected with nothing stale, so
         // the dot is green either way. `.upToDate` is claimed only when every
         // assignment was actually compared; the rest — no assignments yet, a

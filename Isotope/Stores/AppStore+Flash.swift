@@ -563,6 +563,8 @@ extension AppStore {
     /// notification, eject offer (DESIGN §9 steps 7–8).
     func finishFlashOperation(request: FlashRequest, result: FlashOutcome) {
         flashTargetDisks[request.id] = nil
+        // Read before `applyFlashResult` records the image.
+        let isFirstFlash = drive(id: request.driveID)?.singleAssignment?.installed == nil
         var event: HistoryEvent
         switch result {
         case .success(let flashed):
@@ -606,7 +608,8 @@ extension AppStore {
         }
         appendHistory(event)
         releaseFlashInFlight(driveID: request.driveID)
-        notifyFlashCompletion(request: request, result: result)
+        notifyFlashCompletion(request: request, result: result,
+                              placement: isFirstFlash ? .flashed : .updated)
     }
 
     /// PRD F27/F29: the fresh volume UUID is recorded for display, the
@@ -657,19 +660,21 @@ extension AppStore {
         if !stillBusy { drivesWithOperationsInFlight.remove(driveID) }
     }
 
-    private func notifyFlashCompletion(request: FlashRequest, result: FlashOutcome) {
+    private func notifyFlashCompletion(request: FlashRequest, result: FlashOutcome,
+                                       placement: PlacementKind) {
         guard settings.notificationsEnabled, !NSApplication.shared.isActive else { return }
         let service = notifications
         switch result {
         case .success:
             Task { await service.postOperationFinished(title: request.title,
                                                        driveName: request.driveName,
-                                                       succeeded: true, message: nil) }
+                                                       succeeded: true, placement: placement,
+                                                       message: nil) }
         case .failure(let error):
             guard error != .cancelled else { return }
             Task { await service.postOperationFinished(title: request.title,
                                                        driveName: request.driveName,
-                                                       succeeded: false,
+                                                       succeeded: false, placement: placement,
                                                        message: error.errorDescription) }
         }
     }

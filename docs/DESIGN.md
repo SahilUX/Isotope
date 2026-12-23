@@ -184,7 +184,7 @@ Isotope follows the shared page rules in sahilsaleem.com `docs/redesign/design.m
 
 - **Shell** (`RootView`): `NavigationSplitView` with a hand-drawn brand sidebar (the "Isotope" wordmark with no icon tile, since the icon is already in the Dock and About, Sahil 2026-12-12; All Drives, each drive with its status mark, Catalog, Activity with an active-transfer count, Settings; check interval and "Check now" muted at the foot). The selected row is lime with ink text. Eject moved from the sidebar row to the drive page. A drive row's right-click menu holds Eject (connected drives only) and Unregister… (every drive, with the reason underneath when it is disabled). Settings has one entry point: the sidebar page, which ⌘, and the app menu also open. About opens as a sheet from Settings and from the app menu.
 - **Drives** (`DrivesView`): list page. Hero: updates waiting across drives. First run: three numbered steps and Register Drive as the primary.
-- **Ventoy drive** (`DriveDetailView`): hero status and capacity; Eject and Rescan as plain text; + adds an ISO; assignment rows open the assignment sheet; Update All pinned when more than one is stale; Files on drive and drive settings in sheets.
+- **Ventoy drive** (`DriveDetailView`): hero status and capacity; Eject and Rescan as plain text; + adds an ISO; assignment rows open the assignment sheet; Update All / Add All / Add and Update All pinned when more than one is waiting; Files on drive and drive settings in sheets.
 - **Flashed drive** (`FlashedDriveDetailView`): the one image as hero, device details muted, the flash action as the pinned primary, read-back and Unregister in its settings sheet.
 - **Confirmations** (`UpdateConfirmationSheet`, `FlashConfirmationSheet`, local-file copy and flash): `BrandSheet` with the plan, warnings as callouts, Cancel plain, one action. The flash sheet names the exact device and stays disabled while the safety gate fails.
 - **Catalog** (`CatalogView`): list page grouped by organisation; an entry's sheet holds channels, sizes, check times, the publisher link, and Edit/Delete for custom sources.
@@ -393,3 +393,8 @@ The hold is **not** released by an unplug, unmount or unregister. Those forget t
 ## 24. Unreadable drives (implements PRD F77)
 
 `FolderReadFailure.message(for:)` (IsotopeCore, pure) builds the text of `DriveIssue.unreadable` in `scanAndReconcile`. It walks the error's `NSUnderlyingErrorKey` chain, at most eight deep, looking for a permission code in the Cocoa or POSIX domain.
+
+## 25. Add and update (implements PRD F78, F79)
+
+`Staleness.needsUpdate` still means "Isotope can act on this", which plans rely on. The split is made where it is counted: `AppStore.pendingWork(on:)` sorts those assignments by whether anything is recorded as installed into `PendingWork` (IsotopeCore: updates, additions, first flashes), which also words the summaries and verbs. `DriveStatus.pending(PendingWork)` carries it to the dot and the pages, and `UpdatePlanItem.isAddition` to the confirmation. Whether a finished operation was an addition is read when it begins (`UpdateOperationState.isAddition`), because placing the file fills `installed`. `OperationActions` is the one view of Pause/Resume and Cancel, used by Activity, the assignment sheet and the row's context menu.
+

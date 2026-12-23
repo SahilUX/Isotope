@@ -145,10 +145,11 @@ struct DriveDetailView: View {
             AddAssignmentMenu(drive: drive)
         } footer: {
             // PRD F17 batch confirmation.
-            if store.staleAssignments(on: drive).count > 1 {
+            let work = store.pendingWork(on: drive)
+            if work.total > 1 {
                 HStack {
                     Spacer()
-                    Button("Update All") { requestUpdateAll() }
+                    Button("\(work.verb) All") { requestUpdateAll() }
                         .buttonStyle(.primary)
                         .disabled(!store.isConnected(drive))
                 }
@@ -391,6 +392,10 @@ struct AssignmentFacts {
     }
 
     var versionSummary: String {
+        // PRD F78: with nothing installed there is no "from", only what would be added.
+        if assignment.installed == nil, !assignment.isPinned {
+            return store.release(for: assignment)?.displayVersion ?? "Not installed"
+        }
         let installed = assignment.installed?.displayVersion ?? "Not installed"
         // PRD F60: what this ISO takes up on the stick, where the last scan
         // could read it. Appended rather than inserted, so the version
@@ -444,6 +449,14 @@ struct AssignmentFacts {
         return staleness.needsUpdate || staleness == .buildBehind
     }
 
+    /// PRD F78: nothing installed, so the action is "Add".
+    var isAddition: Bool { assignment.installed == nil }
+
+    var actionTitle: String {
+        if isManual { return "Get ISO…" }
+        return isAddition ? "Add" : "Update"
+    }
+
     var isUpdatable: Bool {
         guard let drive = store.drive(id: driveID), store.isConnected(drive) else { return false }
         return store.release(for: assignment) != nil
@@ -451,7 +464,7 @@ struct AssignmentFacts {
 
     var updateHelp: String {
         guard let drive = store.drive(id: driveID) else { return "" }
-        if !store.isConnected(drive) { return "Connect the drive to update it" }
+        if !store.isConnected(drive) { return "Connect the drive to \(isAddition ? "add it" : "update it")" }
         if store.release(for: assignment) == nil { return "No release resolved yet. Check the catalog" }
         return isManual ? "Download this ISO from the vendor, then place it" : "Download and copy to this drive"
     }
@@ -495,7 +508,7 @@ struct AssignmentFacts {
         case .stale:
             StatusLabel(.update, "Update available")
         case .notInstalled:
-            StatusLabel(.idle, "Not installed")
+            StatusLabel(.update, "To add")
         case .unknown:
             StatusLabel(.checking, "Unknown")
         }
@@ -532,8 +545,12 @@ private struct AssignmentRow: View {
                 // on demand, whatever the comparison concluded. A row that is up to
                 // date, or whose installed file could not be recognised, is not a
                 // row the user should have to argue with.
-                Button(facts.isManual ? "Get ISO…" : "Update Now") { onUpdate() }
-                    .disabled(assignment.isPinned || !facts.isUpdatable)
+                Button(facts.isManual ? "Get ISO…" : facts.isAddition ? "Add Now" : "Update Now") { onUpdate() }
+                    .disabled(assignment.isPinned || !facts.isUpdatable || facts.activeOperation != nil)
+                if let operation = facts.activeOperation {
+                    Divider()
+                    OperationActions(operation: operation)
+                }
                 Divider()
                 Button("Track Latest") { facts.setPolicy(.trackLatest) }
                     .disabled(!facts.canTrackLatest)

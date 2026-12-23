@@ -104,20 +104,9 @@ private struct OperationRow: View {
     @ViewBuilder
     private var controls: some View {
         HStack(spacing: 8) {
-            if operation.canPause, !operation.isCancelling {
-                Button(operation.isPaused ? "Resume" : "Pause") {
-                    if operation.isPaused {
-                        store.resumeOperation(id: operation.id)
-                    } else {
-                        store.pauseOperation(id: operation.id)
-                    }
-                }
-                .buttonStyle(.plainAction)
-            }
-            Button("Cancel") { store.cancelOperation(id: operation.id) }
-                .buttonStyle(.plainAction)
-                .disabled(operation.isCancelling)
+            OperationActions(operation: operation)
         }
+        .buttonStyle(.plainAction)
         .font(.caption)
     }
 

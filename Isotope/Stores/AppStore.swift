@@ -225,6 +225,21 @@ final class AppStore {
         drive.assignments.filter { staleness(of: $0, on: drive).needsUpdate }
     }
 
+    /// PRD F78: the same assignments, counted by what would happen to them.
+    func pendingWork(on drive: ManagedDrive) -> PendingWork {
+        var work = PendingWork()
+        for assignment in staleAssignments(on: drive) {
+            if assignment.installed != nil {
+                work.updates += 1
+            } else if drive.isFlashed {
+                work.flashes += 1
+            } else {
+                work.additions += 1
+            }
+        }
+        return work
+    }
+
     func staleness(of assignment: Assignment) -> Staleness {
         Staleness.evaluate(assignment: assignment, latest: release(for: assignment))
     }

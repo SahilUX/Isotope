@@ -50,6 +50,10 @@ struct AssignmentSheet: View {
                     .foregroundStyle(Brand.ink)
                 if let operation = facts.activeOperation {
                     OperationProgressView(operation: operation, barWidth: nil)
+                    HStack(spacing: Space.s) {
+                        OperationActions(operation: operation)
+                    }
+                    .buttonStyle(.plainAction)
                 } else {
                     facts.statusLabel
                 }
@@ -71,7 +75,7 @@ struct AssignmentSheet: View {
                     .buttonStyle(.plainAction)
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(facts.isManual ? "Get ISO…" : "Update") {
+                Button(facts.actionTitle) {
                     onUpdate()
                     dismiss()
                 }
@@ -88,8 +92,12 @@ struct AssignmentSheet: View {
         }
     }
 
-    /// "24.04.3 → 24.04.4", or the held version alone when pinned.
+    /// "24.04.3 → 24.04.4", the release alone when there is nothing to replace,
+    /// or the held version alone when pinned.
     private func headline(_ facts: AssignmentFacts) -> String {
+        if facts.assignment.installed == nil, !facts.assignment.isPinned {
+            return store.release(for: facts.assignment)?.displayVersion ?? "Not installed"
+        }
         let installed = facts.assignment.installed?.displayVersion ?? "Not installed"
         guard !facts.assignment.isPinned else { return installed }
         let latest = store.release(for: facts.assignment)?.displayVersion ?? "unknown"

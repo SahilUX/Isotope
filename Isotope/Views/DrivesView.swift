@@ -47,13 +47,12 @@ struct DrivesView: View {
     /// The one thing this page is about: how many updates are waiting, across
     /// connected drives.
     private var hero: some View {
-        let waiting = store.drives.reduce(0) { total, drive in
-            if case .updates(let count) = store.status(of: drive) { return total + count }
-            return total
+        let waiting = store.drives.reduce(into: PendingWork()) { total, drive in
+            if case .pending(let work) = store.status(of: drive) { total.add(work) }
         }
         let connected = store.drives.filter { store.isConnected($0) }.count
         return VStack(alignment: .leading, spacing: 2) {
-            Text(waiting == 0 ? "Everything is current" : "\(waiting) update\(waiting == 1 ? "" : "s") waiting")
+            Text(waiting.isEmpty ? "Everything is current" : waiting.summary)
                 .font(.brand(18, weight: .semibold))
                 .foregroundStyle(Brand.ink)
             Text("\(store.drives.count) drive\(store.drives.count == 1 ? "" : "s") · \(connected) connected")
@@ -136,7 +135,7 @@ struct DriveStatusDot: View {
         case .disconnected: return Brand.muted
         case .needsAttention: return Brand.red
         case .upToDate, .unknown: return Brand.good
-        case .updates: return Brand.ink
+        case .pending: return Brand.ink
         }
     }
 }
@@ -148,7 +147,7 @@ extension DriveStatus {
         case .disconnected: return StatusLabel(.idle, summary)
         case .needsAttention: return StatusLabel(.failure, summary)
         case .upToDate: return StatusLabel(.good, summary)
-        case .updates: return StatusLabel(.update, summary)
+        case .pending: return StatusLabel(.update, summary)
         case .unknown: return StatusLabel(.checking, summary)
         }
     }

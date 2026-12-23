@@ -93,7 +93,7 @@ final class FlashedContentsChangedTests: XCTestCase {
 
         let current = try XCTUnwrap(store.drive(id: drive.id))
         XCTAssertNil(store.driveIssues[drive.id])
-        XCTAssertEqual(store.status(of: current), .updates(1))
+        XCTAssertEqual(store.status(of: current), .pending(PendingWork(updates: 1)))
         XCTAssertEqual(store.staleness(of: current.assignments[0], on: current), .stale)
         XCTAssertTrue(offersFlash(current, in: store))
     }

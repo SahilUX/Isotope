@@ -160,7 +160,7 @@ final class ContentDetectionTests: XCTestCase {
                          for: stale.releaseKey)
         // A second assignment nothing is known about must not mask the update.
         _ = store.addAssignment(entryID: "systemrescue", channelID: "default", to: drive.id)
-        XCTAssertEqual(store.status(of: try XCTUnwrap(store.drive(id: drive.id))), .updates(1))
+        XCTAssertEqual(store.status(of: try XCTUnwrap(store.drive(id: drive.id))), .pending(PendingWork(additions: 1)))
     }
 
     // MARK: - F41: detection

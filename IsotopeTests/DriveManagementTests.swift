@@ -196,7 +196,7 @@ final class DriveManagementTests: XCTestCase {
                                  fileName: "ubuntu-24.04.3-desktop-amd64.iso"),
                          for: assignment.releaseKey)
         drive = try XCTUnwrap(store.drive(id: drive.id))
-        XCTAssertEqual(store.status(of: drive), .updates(1))   // nothing installed yet
+        XCTAssertEqual(store.status(of: drive), .pending(PendingWork(additions: 1)))   // nothing installed yet
 
         store.apply(ReconcileResult(outcomes: [ReconcileOutcome(
             assignmentID: assignment.id,
