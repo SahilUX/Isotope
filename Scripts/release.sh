@@ -36,16 +36,16 @@ drive_busy() {
     echo "error: lsof failed (exit $rc); cannot tell whether Isotope is writing to a drive" >&2
     return 0
   fi
-  # A running Isotope always has rows (cwd, its executable), so an empty list
-  # while it runs means the lookup failed even though lsof exited 1.
+  # A running Isotope always has rows (cwd, its executable) and lsof exits 0,
+  # so anything else while it runs is a failed or partial lookup.
   local prc=0
   pgrep -x Isotope >/dev/null 2>&1 || prc=$?
   if [ "$prc" -gt 1 ]; then
     echo "error: pgrep failed (exit $prc); cannot tell whether Isotope is running" >&2
     return 0
   fi
-  if [ -z "$open" ] && [ "$prc" -eq 0 ]; then
-    echo "error: lsof listed nothing for a running Isotope; cannot tell whether it is writing to a drive" >&2
+  if [ "$prc" -eq 0 ] && { [ -z "$open" ] || [ "$rc" -ne 0 ]; }; then
+    echo "error: lsof gave no complete answer for a running Isotope; cannot tell whether it is writing to a drive" >&2
     return 0
   fi
   if printf '%s\n' "$open" | grep -E ' /dev/r?disk| /Volumes/' >/dev/null; then
