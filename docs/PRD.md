@@ -446,3 +446,15 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - **Meanwhile** the operation says "Reconnecting" and shows how much has arrived. It gives its place to another queued download and takes one again to retry. Pause holds it, Resume tries at once, Cancel ends it. Quitting keeps the offer to resume.
   - **A refused partial file.** If the server answers a request for the rest with an HTTP error, the partial file is dropped and the download starts over once, from the fastest server.
 - **F19 (amended)** A download between two attempts can be paused and cancelled too (F85). Cancelling it deletes what had arrived, as for a running download.
+
+## 40. Resuming a failed download (2026-12-23)
+
+- **F86** **A failed download can be resumed where it failed.** After a failure the sheet offered only Done and Show Drive. The offer to resume appeared after a relaunch, and it did not know everything the user had confirmed.
+  - **Where.** A failed download has **Resume** on its row and in its sheet in Activity, with how much is downloaded. If nothing was kept, the button says **Start Over**. Show Drive stays. A failed copy, a wrong checksum and a full drive are as before.
+  - **One row per download.** While the failed operation is listed, the same download is not listed under "Interrupted downloads". It appears there after "Clear finished". A new try takes the place of the failed row.
+  - **Without asking** only if it is still the update the user confirmed: the same release, the same installed ISO on the drive, the same "keep old versions" setting and ISO folder. The choice to keep the current version as a pinned copy is remembered and followed. If the source has no checksum, the version must match too.
+  - **Otherwise** the button reads **Resume…** (or **Start Over…**) and opens the normal update confirmation, after saying what changed.
+  - **Not at all**, with the reason, when the drive is not connected or read-only, when the drive or assignment is gone, when it is now "Keep as is", when no release is known, for an ISO from its publisher's own page, and for a flashed drive, which is confirmed again on its page.
+  - A successful flash ends the offer for its download.
+- **F19 (amended)** What the user confirmed is recorded with an interrupted download. "Resume downloads automatically" starts only what F86 allows without asking; the rest stays offered in Activity. Cancelling a paused download deletes what had arrived.
+- **F84 (amended)** A record that does not hold everything that was confirmed, as from an earlier version, no longer resumes with the old ISO kept as a pinned copy. It opens the confirmation. An ISO of the same name that another assignment tracks no longer stops a resume by itself; the rules for a confirmed update (F83, F84) apply to it.

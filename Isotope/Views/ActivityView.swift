@@ -7,7 +7,7 @@ struct ActivityView: View {
     @Environment(AppStore.self) private var store
 
     private var isEmpty: Bool {
-        store.operations.isEmpty && store.history.isEmpty && store.interruptedDownloads.isEmpty
+        store.operations.isEmpty && store.history.isEmpty && store.listedInterruptedDownloads.isEmpty
     }
 
     private var currentOperation: UpdateOperationState? { store.operations.first(where: \.isActive) }
@@ -25,10 +25,10 @@ struct ActivityView: View {
                     EmptyStateView(symbol: "arrow.down.circle", title: "Nothing yet",
                         message: "Downloads, copies and finished updates show up here. Assign an ISO to a drive and confirm an update to get started.")
                 } else {
-                    if !store.interruptedDownloads.isEmpty {
+                    if !store.listedInterruptedDownloads.isEmpty {
                         VStack(alignment: .leading, spacing: Space.m) {
                             GroupHeading("Interrupted downloads")
-                            ForEach(store.interruptedDownloads) { download in
+                            ForEach(store.listedInterruptedDownloads) { download in
                                 InterruptedDownloadRow(download: download) { openDownload = download }
                             }
                         }
@@ -173,21 +173,14 @@ private struct InterruptedDownloadSheet: View {
     @Environment(\.dismiss) private var dismiss
     let download: InterruptedDownload
     @State private var confirmingDiscard = false
+    private var answer: AppStore.ResumeAnswer { store.resumeAnswer(for: download) }
 
     var body: some View {
         BrandSheet(download.wasPaused ? "Paused download" : "Interrupted download",
                    subtitle: download.fileName) {
             Text(interruptedSummary(download)).font(.body).foregroundStyle(Brand.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            if let reason = store.resumeNeedsConfirmation(download) {
-                HelpText(reason)
-            } else if !store.canResumeInterruptedDownload(download) {
-                HelpText("This download can't be resumed right now.")
-            } else if let blocker = store.resumeBlocker(download) {
-                HelpText(blocker + ".")
-            } else if let kept = store.isoKeptByResuming(download) {
-                HelpText("“\(kept)” stays on the drive as a pinned copy, because Isotope doesn't remember whether you chose to keep it. You can remove it from the drive's page afterwards.")
-            }
+            if let note = answer.reason ?? store.resumeBlocker(download).map({ $0 + "." }) { HelpText(note) }
             Button(role: .destructive) { confirmingDiscard = true } label: {
                 Label("Discard Download…", systemImage: "trash")
             }
@@ -197,21 +190,14 @@ private struct InterruptedDownloadSheet: View {
             Button("Close") { dismiss() }
                 .buttonStyle(.plainAction)
                 .keyboardShortcut(.cancelAction)
-            if let drive = store.driveToConfirm(download) {
-                Button("Show Drive") {
-                    store.selection = .drive(drive.id)
-                    dismiss()
-                }
-                .buttonStyle(.plainAction)
-                .help("Open the page of “\(drive.displayName)”")
+            if case .unavailable = answer, let drive = download.driveID.flatMap({ store.drive(id: $0) }) {
+                ShowDriveButton(drive: drive) { dismiss() }
             }
             Spacer()
-            Button("Resume") {
-                if store.resumeInterruptedDownload(download) { dismiss() }
-            }
-            .buttonStyle(.primary)
-            .keyboardShortcut(.defaultAction)
-            .disabled(!store.canResumeInterruptedDownload(download) || store.resumeBlocker(download) != nil)
+            ResumeButton(title: "Resume", answer: answer, blocker: store.resumeBlocker(download),
+                         goAhead: { store.resumeInterruptedDownload(download) }, done: { dismiss() })
+                .buttonStyle(.primary)
+                .keyboardShortcut(.defaultAction)
         }
         .sheet(isPresented: $confirmingDiscard) {
             ConfirmSheet(title: "Discard this download?",
@@ -224,18 +210,112 @@ private struct InterruptedDownloadSheet: View {
     }
 }
 
+/// Goes on with a download that stopped early, or opens the update confirmation
+/// when it is no longer the update the user confirmed (PRD F86).
+private struct ResumeButton: View {
+    @Environment(AppStore.self) private var store
+    let title: String
+    let answer: AppStore.ResumeAnswer
+    let blocker: String?
+    let goAhead: () -> Bool
+    var done: () -> Void = {}
+    @State private var plan: UpdatePlan?
+
+    private var isUnavailable: Bool {
+        if case .unavailable = answer { return true }
+        return blocker != nil
+    }
+
+    var body: some View {
+        Button(label) {
+            switch answer {
+            case .goAhead: if goAhead() { done() }
+            case .confirm(let plan, _): self.plan = plan
+            case .unavailable: break
+            }
+        }
+        .disabled(isUnavailable)
+        .help(blocker ?? answer.reason ?? "Go on with the update you confirmed")
+        .sheet(item: $plan) { plan in
+            UpdateConfirmationSheet(plan: plan) { confirmed in
+                store.startUpdates(confirmed)
+                done()
+            }
+            .environment(store)
+        }
+    }
+
+    private var label: String {
+        if case .confirm = answer { return title + "…" }
+        return title
+    }
+}
+
+private struct ShowDriveButton: View {
+    @Environment(AppStore.self) private var store
+    let drive: ManagedDrive
+    let done: () -> Void
+
+    var body: some View {
+        Button("Show Drive") {
+            store.selection = .drive(drive.id)
+            done()
+        }
+        .buttonStyle(.plainAction)
+        .help("Open the page of “\(drive.displayName)”")
+    }
+}
+
+/// Resume for a failed download, "Start Over" when nothing of it was kept.
+private struct FailedDownloadButton: View {
+    @Environment(AppStore.self) private var store
+    let operation: UpdateOperationState
+    var done: () -> Void = {}
+
+    var body: some View {
+        if let answer = store.resumeAnswer(for: operation) {
+            ResumeButton(title: store.keptDownload(for: operation) == nil ? "Start Over" : "Resume",
+                         answer: answer,
+                         blocker: store.resumeBlocker(driveID: operation.driveID,
+                                                      assignmentID: operation.assignmentID),
+                         goAhead: { store.resumeFailedOperation(operation) }, done: done)
+                .accessibilityHint(operation.title)
+        }
+    }
+}
+
+/// "1.2 GB of 4 GB downloaded", for a failed download.
+@MainActor
+private func keptSummary(_ operation: UpdateOperationState, in store: AppStore) -> String? {
+    guard operation.failedDownload != nil else { return nil }
+    guard let kept = store.keptDownload(for: operation) else {
+        return "Nothing kept, so a new try starts over"
+    }
+    return TransferSummary.bytes(completed: kept.bytesDownloaded,
+                                 total: kept.expectedSizeBytes ?? operation.totalBytes) + " downloaded"
+}
+
 // MARK: - Other operations
 
 private struct OperationListRow: View {
+    @Environment(AppStore.self) private var store
     let operation: UpdateOperationState
     let open: () -> Void
 
     var body: some View {
-        BrandRow(icon: operation.rowSymbol,
-                 title: operation.title,
-                 detail: "\(operation.version) · \(operation.driveName)",
-                 status: { status },
-                 action: open)
+        HStack(spacing: Space.m) {
+            BrandRow(icon: operation.rowSymbol,
+                     title: operation.title,
+                     detail: detail,
+                     status: { status },
+                     action: open)
+            FailedDownloadButton(operation: operation).buttonStyle(.plainAction)
+        }
+    }
+
+    private var detail: String {
+        [operation.version, operation.driveName, keptSummary(operation, in: store)]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -267,20 +347,22 @@ private struct OperationSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let operation = store.operations.first(where: { $0.id == operationID }) {
-                OperationRow(operation: operation, prominent: true)
-                    .padding(Space.xl)
+                VStack(alignment: .leading, spacing: Space.m) {
+                    OperationRow(operation: operation, prominent: true)
+                    if let kept = keptSummary(operation, in: store) { HelpText(kept + ".") }
+                    if let reason = store.resumeAnswer(for: operation)?.reason { HelpText(reason) }
+                }
+                .padding(Space.xl)
             }
             HStack {
                 if let operation = store.operations.first(where: { $0.id == operationID }),
                    let drive = store.driveToRetry(for: operation) {
-                    Button("Show Drive") {
-                        store.selection = .drive(drive.id)
-                        dismiss()
-                    }
-                    .buttonStyle(.plainAction)
-                    .help("Open the page of “\(drive.displayName)”")
+                    ShowDriveButton(drive: drive) { dismiss() }
                 }
                 Spacer()
+                if let operation = store.operations.first(where: { $0.id == operationID }) {
+                    FailedDownloadButton(operation: operation) { dismiss() }.buttonStyle(.plainAction)
+                }
                 Button("Done") { dismiss() }
                     .buttonStyle(.plainAction)
                     .keyboardShortcut(.defaultAction)

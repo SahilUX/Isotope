@@ -188,9 +188,7 @@ final class AppStore {
                 // PRD F19: resume automatically, or leave them offered in
                 // Activity, per the Settings toggle.
                 guard self.settings.autoResumeDownloads else { return }
-                for download in resumable where self.canResumeInterruptedDownload(download) {
-                    self.resumeInterruptedDownload(download)
-                }
+                for download in resumable { self.resumeInterruptedDownload(download) }
             }
         }
     }

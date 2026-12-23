@@ -78,15 +78,23 @@ struct UpdateRequest: Sendable, Identifiable {
     /// The ISO the confirmation said would be replaced. Nothing else on the
     /// drive is ever deleted; nil deletes nothing.
     var replacesFileName: String?
+    /// The drive's settings at the confirmation. Nil when there is nothing to
+    /// resume, as for a file the user picked.
+    var keepsOldVersions: Bool?
+    var isoFolder: String?
     /// PRD F35: the confirmation offered to keep the ISO being replaced, and the
     /// user took it — the old file is not deleted, and the store turns it into a
     /// pinned assignment afterwards.
     var keepReplacedAsPinned = false
-    /// PRD F84: a resume, whose confirmation was not recorded. No file on the
-    /// drive may be deleted or overwritten for it.
-    var deletesNothing = false
     /// A one-off copy preserves the source and refuses destination collisions.
     var isLocalFile = false
+
+    var confirmed: ConfirmedUpdate? {
+        guard let keepsOldVersions, let isoFolder, let key = UpdateEngine.cacheKey(for: release) else { return nil }
+        return ConfirmedUpdate(cacheKey: key, hasChecksum: release.isVerifiable, version: release.version.raw,
+                               installedFileName: installedFileName, keepsOldVersions: keepsOldVersions,
+                               keepsReplacedAsPinned: keepReplacedAsPinned, isoFolder: isoFolder)
+    }
 }
 
 /// Everything the engine needs off the main actor in one read, so drive state
@@ -618,12 +626,7 @@ actor UpdateEngine {
             context: DownloadContext(driveID: request.driveID, driveName: checked.snapshot.driveName,
                                      entryID: request.entryID, channelID: request.channelID,
                                      assignmentID: request.assignmentID,
-                                     // The choice to keep the old ISO as a pin is
-                                     // not recorded, so a resume deletes nothing.
-                                     installedFileName: request.keepReplacedAsPinned
-                                         ? nil : request.installedFileName,
-                                     replacesFileName: request.keepReplacedAsPinned
-                                         ? nil : request.replacesFileName),
+                                     confirmed: request.confirmed),
             alternateURLs: await store.mirrorAlternates(entryID: request.entryID,
                                                         channelID: request.channelID,
                                                         for: sourceURL))
@@ -782,10 +785,6 @@ actor UpdateEngine {
         var overwriting = Overwriting.onlyOwnCopy
 
         init(request: UpdateRequest, snapshot: DriveUpdateSnapshot?, finalName: String) {
-            guard !request.deletesNothing else {
-                overwriting = .never
-                return
-            }
             guard let snapshot else { return }
             let installed = snapshot.installedFileName
             let isConfirmed = !request.keepReplacedAsPinned && !snapshot.assignmentIsPinned

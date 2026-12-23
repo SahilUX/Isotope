@@ -66,7 +66,7 @@ ISOs for the same drive download side by side, up to **Concurrent downloads** in
 
 ## When the connection drops
 
-A download that loses its connection carries on by itself from where it stopped. It tries up to four times, after 5, 15, 45 and 120 seconds, and starts counting again once another 16 MB have arrived. Activity shows **Reconnecting** meanwhile, other queued downloads run, and you can pause or cancel as usual. If the connection stays away, the download fails and what had arrived is kept.
+A download that loses its connection carries on by itself from where it stopped. It tries up to four times, after 5, 15, 45 and 120 seconds, and starts counting again once another 16 MB have arrived. Activity shows **Reconnecting** meanwhile, other queued downloads run, and you can pause or cancel as usual. If the connection stays away, the download fails and what had arrived is kept. **Resume** on the failed download in Activity carries on from there, without a restart; if nothing was kept, the button says **Start Over**. If the release, the ISO on the drive or the drive's settings changed since you confirmed the update, you confirm it again first.
 
 ## Downloading from the fastest mirror
 
@@ -130,7 +130,7 @@ After every check for new releases (at launch, on the timer and when you ask), I
 
 Every assignment has an update policy. **Track latest** is the default: it counts toward staleness and gets update prompts. **Keep as is** pins the assignment, which is never counted as stale, never updated, and whose file is never touched.
 
-Because of this, one Ventoy drive can hold several versions of the same OS: one tracking the latest release, plus any number pinned. When you confirm an update, each item offers *"Keep current version on the drive as a pinned copy"*. Instead of deleting the outgoing ISO, it becomes its own pinned assignment. That's the intended way to accumulate versions deliberately. A download resumed after a quit replaces only the ISO you confirmed. If you chose to keep that one, or an earlier version of Isotope started the download, it deletes and overwrites nothing. If the release changed meanwhile or can't be checked, you confirm the update again on the drive's page.
+Because of this, one Ventoy drive can hold several versions of the same OS: one tracking the latest release, plus any number pinned. When you confirm an update, each item offers *"Keep current version on the drive as a pinned copy"*. Instead of deleting the outgoing ISO, it becomes its own pinned assignment. That's the intended way to accumulate versions deliberately. A resumed download remembers that choice and replaces only the ISO you confirmed. If an earlier version of Isotope started the download, or something changed meanwhile, you confirm the update again.
 
 ---
 
@@ -249,7 +249,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 466 unit tests in `IsotopeCore`, 566 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 472 unit tests in `IsotopeCore`, 577 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

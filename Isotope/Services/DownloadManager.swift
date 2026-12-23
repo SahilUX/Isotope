@@ -63,10 +63,9 @@ struct DownloadContext: Sendable, Hashable {
     var entryID: String
     var channelID: String
     var assignmentID: UUID
-    /// What the user confirmed about the installed ISO (see `UpdateRequest`), so
-    /// an update resumed after a relaunch does not go beyond it.
-    var installedFileName: String? = nil
-    var replacesFileName: String? = nil
+    /// What the user confirmed, so a resume can tell whether it is still the
+    /// same update (PRD F86). Nil for a flash, which is always confirmed again.
+    var confirmed: ConfirmedUpdate? = nil
 }
 
 /// A ready-to-copy ISO in the local cache. The caller holds a cache retain
@@ -228,10 +227,11 @@ actor DownloadManager: ISOProviding {
 
     // MARK: - Resume offers (PRD F19)
 
-    /// Interrupted downloads with resume data still on disk, newest first.
+    /// Interrupted downloads with resume data still on disk, newest first. A
+    /// paused or reconnecting one has a record too, but is not over.
     func resumableDownloads() -> [InterruptedDownload] {
         interrupted.values
-            .filter { FileManager.default.fileExists(atPath: resumeFileURL(key: $0.id).path) }
+            .filter { inFlight[$0.id] == nil && FileManager.default.fileExists(atPath: resumeFileURL(key: $0.id).path) }
             .sorted { $0.interruptedAt > $1.interruptedAt }
     }
 
@@ -557,7 +557,10 @@ actor DownloadManager: ISOProviding {
                 releaseSlot()
                 resumeData = error.resumeData ?? loadResumeData(key: key)
                 await parkUntilResumed(key: key)
-                if cancelledKeys.contains(key) { throw DownloadError.cancelled }
+                if cancelledKeys.contains(key) {
+                    discardResumable(key: key)
+                    throw DownloadError.cancelled
+                }
             } catch let refusal as PartialRefused {
                 releaseSlot()
                 guard !startedOver else { throw refusal.error }
@@ -907,7 +910,12 @@ actor DownloadManager: ISOProviding {
             entryID: context?.entryID, channelID: context?.channelID,
             assignmentID: context?.assignmentID, interruptedAt: Date(), wasPaused: paused,
             startedFromURL: sourcesInUse[request.cacheKey],
-            installedFileName: context?.installedFileName, replacesFileName: context?.replacesFileName)
+            installedFileName: context?.confirmed?.installedFileName,
+            replacesFileName: context?.confirmed?.replacesFileName,
+            confirmedVersion: context?.confirmed?.version,
+            keepsOldVersions: context?.confirmed?.keepsOldVersions,
+            keepsReplacedAsPinned: context?.confirmed?.keepsReplacedAsPinned,
+            isoFolder: context?.confirmed?.isoFolder)
     }
 
     private func persistInterrupted() {

@@ -185,6 +185,19 @@ final class DownloadReconnectTests: XCTestCase {
         _ = await run.result
     }
 
+    func testAnUnfinishedDownloadIsNotOfferedForResume() async throws {
+        clock.holds = true
+        transport.script("a.iso", [.lose(at: 40 * mb)])
+        let manager = makeManager()
+        let iso = request("a.iso")
+        let run = Task { try await manager.ensureLocalISO(iso) { _, _ in } }
+        await waitUntil { self.clock.waiting == 1 }
+        let offers = await manager.resumableDownloads()
+        XCTAssertTrue(offers.isEmpty)
+        await manager.cancel(cacheKey: iso.cacheKey)
+        _ = await run.result
+    }
+
     // MARK: - During the wait
 
     func testAnotherDownloadRunsDuringTheWait() async throws {
@@ -340,7 +353,7 @@ final class DownloadReconnectTests: XCTestCase {
 // MARK: - Fakes
 
 /// Plays a list of steps per file name; each transfer takes the next one.
-private final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
+final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
     enum Step {
         /// The connection goes away with `at` bytes of the file on disk.
         case lose(at: Int64, keepsData: Bool = true, code: Int = NSURLErrorTimedOut)
@@ -434,7 +447,7 @@ private final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
 
 /// Records the waits. They end at once unless `holds` is set, and then on
 /// `release` or, like the real one, when the wait is cancelled.
-private final class FakeReconnectClock: @unchecked Sendable {
+final class FakeReconnectClock: @unchecked Sendable {
     private let lock = NSLock()
     private var _holds = false
     private var _waits: [TimeInterval] = []
@@ -461,7 +474,7 @@ private final class FakeReconnectClock: @unchecked Sendable {
 }
 
 /// Every mirror answers, all equally fast.
-private struct InOrderProber: MirrorProbing {
+struct InOrderProber: MirrorProbing {
     func probe(_ urls: [URL]) async -> [MirrorProbeResult] {
         urls.map {
             MirrorProbeResult(url: $0, statusCode: 206, contentRangeTotal: 1 << 30,

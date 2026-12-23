@@ -551,7 +551,9 @@ extension AppStore {
             fileName: DownloadArtifact.placedFileName(for: request.release) ?? request.release.fileName,
             version: request.release.version.raw,
             totalBytes: request.release.sizeBytes)
-        operations.removeAll { $0.id == request.id }
+        operations.removeAll {
+            $0.id == request.id || $0.failedDownload != nil && $0.assignmentID == request.assignmentID
+        }
         operations.append(state)
         drivesWithOperationsInFlight.insert(request.driveID)
         admittedOperations[request.id] = nil     // PRD F76: in flight now
@@ -577,6 +579,10 @@ extension AppStore {
                 operation.eta = nil
             }
             applyFlashResult(flashed, request: request)
+            // The partial file its offer was for is gone.
+            if request.localFile == nil, let key = UpdateEngine.cacheKey(for: request.release) {
+                interruptedDownloads.removeAll { $0.id == key }
+            }
             let verified = flashed.verified ? " (verified)" : ""
             // PRD F73: name the mirror when one was used.
             let mirror = flashed.mirrorHost.map { " · downloaded from \($0)" } ?? ""
@@ -589,11 +595,15 @@ extension AppStore {
             flashEjectOffers.insert(request.driveID)
         case .failure(let error):
             let cancelled = error == .cancelled
+            var isDownloadFailure = false
+            if request.localFile == nil, case .downloadFailed = error { isDownloadFailure = true }
             mutateFlashOperation(id: request.id) { operation in
                 operation.phase = cancelled ? .cancelled
                     : .failed(error.errorDescription ?? "The flash failed.")
                 operation.finishedAt = Date()
+                if isDownloadFailure { operation.failedDownload = .init(confirmed: nil) }
             }
+            if isDownloadFailure { refreshInterruptedDownloads() }
             if error.leavesDeviceUndefined {
                 markFlashFailure(driveID: request.driveID,
                                  reason: error.errorDescription ?? "the flash did not finish")

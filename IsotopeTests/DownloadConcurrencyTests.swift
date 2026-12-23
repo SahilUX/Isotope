@@ -148,8 +148,10 @@ final class DownloadConcurrencyTests: XCTestCase {
         let manager = makeManager(maxConcurrent: 2)
         var first = request("quitting.iso")
         first.context = DownloadContext(driveID: UUID(), driveName: "VENTOY", entryID: "a", channelID: "main",
-                                        assignmentID: UUID(), installedFileName: "old.iso",
-                                        replacesFileName: "old.iso")
+                                        assignmentID: UUID(), confirmed: ConfirmedUpdate(
+                                            cacheKey: first.cacheKey, hasChecksum: false, version: "2",
+                                            installedFileName: "old.iso", keepsOldVersions: false,
+                                            keepsReplacedAsPinned: true, isoFolder: "ISOs"))
         let iso = first
         let started = expectation(description: "download is transferring")
         let progressed = OneShot(started)
@@ -173,8 +175,8 @@ final class DownloadConcurrencyTests: XCTestCase {
         XCTAssertEqual(manifest[0].fileName, "quitting.iso")
         XCTAssertEqual(manifest[0].startedFromURL, first.sourceURL,
                        "a relaunch needs to know where the bytes came from")
-        XCTAssertEqual(manifest[0].installedFileName, "old.iso")
-        XCTAssertEqual(manifest[0].replacesFileName, "old.iso", "and what the user agreed to replace")
+        XCTAssertEqual(manifest[0].confirmed, first.context?.confirmed, "and what the user agreed to")
+        XCTAssertNil(manifest[0].replacesFileName, "the old ISO was to be kept")
 
         await manager.cancel(cacheKey: first.cacheKey)
         _ = await run.result

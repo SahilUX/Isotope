@@ -19,7 +19,8 @@ final class InterruptedDownloadTests: XCTestCase {
                             fileName: "a.iso", bytesDownloaded: 10,
                             interruptedAt: Date(timeIntervalSince1970: 1_700_000_000),
                             wasPaused: true, startedFromURL: startedFrom,
-                            installedFileName: "old.iso", replacesFileName: "old.iso")
+                            installedFileName: "old.iso", replacesFileName: "old.iso", confirmedVersion: "2",
+                            keepsOldVersions: false, keepsReplacedAsPinned: false, isoFolder: "")
     }
 
     func testStartedFromURLRoundTrips() throws {
@@ -27,6 +28,27 @@ final class InterruptedDownloadTests: XCTestCase {
         let url = directory.appendingPathComponent("resume.json")
         try JSONStore.save([original], to: url)
         XCTAssertEqual(try JSONStore.load([InterruptedDownload].self, from: url), [original])
+        XCTAssertEqual(original.confirmed,
+                       ConfirmedUpdate(cacheKey: "abc", hasChecksum: false, version: "2",
+                                       installedFileName: "old.iso", keepsOldVersions: false, isoFolder: ""))
+    }
+
+    /// A manifest as an earlier build wrote it: such a record can't prove what
+    /// was confirmed.
+    func testARecordFromAnEarlierBuildLoadsWithoutAConfirmation() throws {
+        let url = directory.appendingPathComponent("resume.json")
+        try JSONStore.save([record(startedFrom: nil)], to: url)
+        var objects = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url))
+                                    as? [[String: Any]])
+        for key in ["installedFileName", "replacesFileName", "confirmedVersion", "keepsOldVersions",
+                    "keepsReplacedAsPinned", "isoFolder"] {
+            XCTAssertNotNil(objects[0].removeValue(forKey: key), key)
+        }
+        try JSONSerialization.data(withJSONObject: objects).write(to: url)
+
+        let loaded = try XCTUnwrap(JSONStore.load([InterruptedDownload].self, from: url))
+        XCTAssertEqual(loaded.map(\.bytesDownloaded), [10])
+        XCTAssertNil(loaded[0].confirmed)
     }
 
     /// What builds without the confirmed file names wrote.

@@ -157,11 +157,15 @@ extension AppStore {
             ? Self.ventoyReadHoldReason : nil
     }
 
-    /// Why an interrupted download cannot be resumed now, or nil.
     func resumeBlocker(_ download: InterruptedDownload) -> String? {
-        guard let id = download.driveID, let drive = drive(id: id) else { return nil }
+        resumeBlocker(driveID: download.driveID, assignmentID: download.assignmentID)
+    }
+
+    /// Why a download that stopped early cannot be resumed now, or nil.
+    func resumeBlocker(driveID: UUID?, assignmentID: UUID?) -> String? {
+        guard let driveID, let drive = drive(id: driveID) else { return nil }
         if isVentoyReadHolding(drive) { return Self.ventoyReadHoldReason }
-        let updating = operations.contains { $0.isActive && $0.assignmentID == download.assignmentID }
+        let updating = operations.contains { $0.isActive && $0.assignmentID == assignmentID }
         return updating ? "This ISO is already being updated" : nil
     }
 

@@ -184,6 +184,45 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertFalse(store.drivesWithOperationsInFlight.contains(drive.id))
     }
 
+    // MARK: - Resume offers (PRD F86)
+
+    private func interrupted(_ release: Release, drive: ManagedDrive) throws -> InterruptedDownload {
+        InterruptedDownload(id: try XCTUnwrap(UpdateEngine.cacheKey(for: release)),
+                            sourceURL: try XCTUnwrap(release.isoURL), fileName: release.fileName,
+                            bytesDownloaded: 1024, driveID: drive.id, assignmentID: drive.assignments[0].id)
+    }
+
+    func testASuccessfulFlashEndsItsResumeOfferOnly() async throws {
+        let (store, drive) = await makeStore()
+        var other = try interrupted(makeRelease(), drive: drive)
+        other.id = "another-download"
+        store.interruptedDownloads = [try interrupted(makeRelease(), drive: drive), other]
+
+        await run(makeEngine(store: store, io: FakeFlashDeviceIO(description: device())), request(drive: drive))
+
+        XCTAssertEqual(store.operations.first?.phase, .completed)
+        XCTAssertEqual(store.interruptedDownloads.map(\.id), ["another-download"])
+    }
+
+    func testAFailedFlashDownloadIsConfirmedAgainOnTheDrivesPage() async throws {
+        let (store, drive) = await makeStore()
+        store.interruptedDownloads = [try interrupted(makeRelease(), drive: drive)]
+        let io = FakeFlashDeviceIO(description: device())
+        let provider = FakeISOProvider(behaviour: .failure(DownloadError.httpStatus(500, host: "example.test")))
+
+        await run(FlashEngine(store: store, downloads: provider, io: io, hashing: store.hashing),
+                  request(drive: drive))
+
+        let failed = try XCTUnwrap(store.operations.first)
+        XCTAssertNotNil(failed.failedDownload)
+        guard case .unavailable? = store.resumeAnswer(for: failed) else {
+            return XCTFail("a flash must never start from a resume")
+        }
+        XCTAssertFalse(store.resumeFailedOperation(failed))
+        XCTAssertEqual(store.driveToRetry(for: failed)?.id, drive.id)
+        XCTAssertTrue(io.written.isEmpty)
+    }
+
     func testVerificationCanBeSkipped() async throws {
         let (store, drive) = await makeStore()
         let io = FakeFlashDeviceIO(description: device())
