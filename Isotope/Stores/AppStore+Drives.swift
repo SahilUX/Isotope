@@ -160,7 +160,7 @@ extension AppStore {
 
     /// True when any of this drive's channels has no cached release, or one
     /// older than `maxAge` (DESIGN §4.3: check on mount only if the cache is stale).
-    func releaseCacheIsStale(for drive: ManagedDrive, maxAge: TimeInterval = 6 * 60 * 60,
+    func releaseCacheIsStale(for drive: ManagedDrive, maxAge: TimeInterval = AppStore.releaseCacheMaxAge,
                              now: Date = Date()) -> Bool {
         drive.assignments.contains { assignment in
             guard let cached = release(for: assignment) else { return true }

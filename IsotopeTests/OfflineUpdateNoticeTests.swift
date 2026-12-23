@@ -135,6 +135,45 @@ final class OfflineUpdateNoticeTests: XCTestCase {
         XCTAssertTrue(recorder.driveNotices.isEmpty)
     }
 
+    func testARemovedSourceIsNotAnnounced() async throws {
+        let (store, recorder) = try await makeStore()
+        let drive = try makeAwayDrive(in: store)
+        store.settings.notificationsEnabled = false
+        await store.refreshCatalog()
+        store.settings.notificationsEnabled = true
+        store.removeCustomEntry(id: "ubuntu")
+
+        // Its release and check result are still in memory.
+        store.announceUpdates(for: drive.id)
+        try await settle()
+        XCTAssertTrue(recorder.driveNotices.isEmpty)
+    }
+
+    func testARunningOperationOnOneISOLeavesTheOthersAnnounced() async throws {
+        let (store, recorder) = try await makeStore()
+        var drive = try makeAwayDrive(in: store)
+        store.addCustomEntry(CatalogEntry(
+            id: "debian", name: "Debian", kind: .linux,
+            channels: [Channel(id: "stable", name: "Stable",
+                               provider: .staticURL(url: URL(string: "https://example.test/d.iso")!,
+                                                    checksumURL: nil))],
+            isBuiltIn: false))
+        drive = try XCTUnwrap(store.drive(id: drive.id))
+        drive.assignments.append(Assignment(entryID: "debian", channelID: "stable", installed: InstalledISO(
+            fileName: "debian-22.04.iso", version: VersionToken.parse("22.04"), placedByApp: true)))
+        store.updateDrive(drive)
+        var busy = UpdateOperationState(id: UUID(), driveID: drive.id, driveName: drive.displayName,
+                                        assignmentID: drive.assignments[0].id, entryID: "ubuntu",
+                                        channelID: "lts", title: "Ubuntu",
+                                        fileName: "ubuntu-24.04.iso", version: "24.04")
+        busy.isPaused = true
+        store.operations = [busy]
+
+        await store.refreshCatalog()
+        try await settle()
+        XCTAssertEqual(recorder.driveNotices.map(\.summaries), [["Debian 24.04"]])
+    }
+
     func testAConnectedDriveIsLeftToTheMonitor() async throws {
         let (store, recorder) = try await makeStore()
         let drive = try makeAwayDrive(in: store)

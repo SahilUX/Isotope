@@ -372,6 +372,8 @@ final class AppStore {
     }
 
     static let historyLimit = 500
+    /// DESIGN §4.3: how old a cached release may be before a mount checks again.
+    nonisolated static let releaseCacheMaxAge: TimeInterval = 6 * 60 * 60
 
     /// Settings' "Clear history" (PRD F24). Only the log is discarded; nothing
     /// on any drive is touched.

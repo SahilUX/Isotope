@@ -39,7 +39,7 @@ final class DriveMonitor {
 
     /// DESIGN §4.3: on mount, only re-check a drive's entries if the cached
     /// releases are older than this.
-    var releaseCacheMaxAge: TimeInterval = 6 * 60 * 60
+    var releaseCacheMaxAge: TimeInterval = AppStore.releaseCacheMaxAge
 
     /// Called once the mount sequence has fully settled — after the scan *and*
     /// after the targeted catalog check, so observers see post-check staleness.
@@ -57,11 +57,13 @@ final class DriveMonitor {
     /// announces when it is done; a Ventoy drive is scanned again first.
     func announceAfterCatalogCheck(driveID: UUID) {
         guard let drive = store.drive(id: driveID), store.isConnected(drive),
-              !store.hasOperationsInFlight(drive), mountTasks[driveID] == nil else { return }
+              mountTasks[driveID] == nil else { return }
         if drive.isFlashed {
             guard attachedDriveIDs.contains(driveID), !awaitingLabels.contains(driveID),
                   !unannounced.contains(driveID), scanIsComplete(driveID) else { return }
-        } else {
+        } else if !store.hasOperationsInFlight(drive) {
+            // While a copy is running the folder is not rescanned; the other
+            // ISOs are judged from the scan already recorded.
             guard store.scanAndReconcile(driveID: driveID) != nil else { return }
         }
         store.announceUpdates(for: driveID)
