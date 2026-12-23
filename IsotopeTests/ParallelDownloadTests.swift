@@ -299,27 +299,233 @@ final class ParallelDownloadTests: XCTestCase {
         XCTAssertEqual(fixture.writer.accessBalance, 0)
     }
 
-    func testTheCopyUsesTheFolderAndInstalledFileOfItsTurn() async throws {
+    /// Records `name` as the drive's installed ISO for `request` and puts a file
+    /// of that name in the ISO folder, as a rescan after a copy by hand would.
+    private func install(_ name: String, for request: UpdateRequest, in store: AppStore,
+                         folder: String = "", size: Int = 16) throws {
+        var drive = try XCTUnwrap(store.drive(id: request.driveID))
+        let index = try XCTUnwrap(drive.assignments.firstIndex { $0.id == request.assignmentID })
+        drive.isoFolder = folder
+        drive.assignments[index].installed = InstalledISO(fileName: name, version: .parse("0.9"), placedByApp: true)
+        store.updateDrive(drive)
+        try TestFiles.write(volume().appendingPathComponent(folder).appendingPathComponent(name), size: size)
+    }
+
+    /// A request whose confirmation said it replaces `old`, which is installed.
+    private func request(_ name: String, replacing old: String, size: Int = 16,
+                         in fixture: Fixture) throws -> UpdateRequest {
+        var request = try request(name, in: fixture.store, on: fixture.drives[0])
+        try install(old, for: request, in: fixture.store, size: size)
+        request.installedFileName = old
+        request.replacesFileName = old
+        return request
+    }
+
+    private func files(in folder: String = "") throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: volume().appendingPathComponent(folder).path).sorted()
+    }
+
+    private func message(_ request: UpdateRequest, in fixture: Fixture) -> String {
+        fixture.store.operations.first { $0.id == request.id }?.errorMessage ?? "no error"
+    }
+
+    func testTheCopyUsesTheFolderOfItsTurnAndKeepsAFileNobodyConfirmed() async throws {
         let fixture = try await makeFixture()
-        let a = try request("a", in: fixture.store, on: fixture.drives[0])
-        func install(_ name: String, folder: String) throws {
-            var drive = try XCTUnwrap(fixture.store.drive(id: fixture.drives[0]))
-            drive.isoFolder = folder
-            drive.assignments[0].installed = InstalledISO(fileName: name, version: .parse("0.9"), placedByApp: true)
-            fixture.store.updateDrive(drive)
-            try TestFiles.write(volume().appendingPathComponent(folder).appendingPathComponent(name), size: 16)
-        }
-        try install("before.iso", folder: "")
+        let a = try request("a", replacing: "before.iso", in: fixture)
         await fixture.engine.enqueue([a])
         await waitUntil { fixture.provider.hasStarted("a.iso") }
-        try install("during.iso", folder: "ISOs")
+        try install("during.iso", for: a, in: fixture.store, folder: "ISOs")
         fixture.provider.download("a.iso").open()
         await fixture.engine.drain()
 
         XCTAssertEqual(phase(a, in: fixture.store), .completed)
-        let folder = volume().appendingPathComponent("ISOs")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["a.iso"])
-        XCTAssertTrue(isOnDrive("before"), "only the file recorded at the time of the copy is replaced")
+        XCTAssertEqual(try files(in: "ISOs"), ["a.iso", "during.iso"])
+        XCTAssertTrue(isOnDrive("before"))
+    }
+
+    func testAnUnconfirmedFileIsNotDeletedToMakeRoom() async throws {
+        let fixture = try await makeFixture()
+        let a = try request("a", replacing: "before.iso", in: fixture)
+        await fixture.engine.enqueue([a])
+        await waitUntil { fixture.provider.hasStarted("a.iso") }
+        try install("during.iso", for: a, in: fixture.store, size: 2 * isoSize)
+        fixture.writer.availableBytes = 1024
+        fixture.provider.download("a.iso").open()
+        await fixture.engine.drain()
+
+        let message = message(a, in: fixture)
+        XCTAssertTrue(message.contains("does not have room") && message.contains("during.iso"), message)
+        XCTAssertEqual(try files(), ["before.iso", "during.iso"])
+    }
+
+    func testAFileThatTookTheNewNameIsNotOverwritten() async throws {
+        let fixture = try await makeFixture()
+        let a = try request("a", replacing: "before.iso", in: fixture)
+        await fixture.engine.enqueue([a])
+        await waitUntil { fixture.provider.hasStarted("a.iso") }
+        try install("a.iso", for: a, in: fixture.store)
+        fixture.provider.download("a.iso").open()
+        await fixture.engine.drain()
+
+        let message = message(a, in: fixture)
+        XCTAssertTrue(message.contains("is already on"), message)
+        XCTAssertEqual(try files(), ["a.iso", "before.iso"])
+        XCTAssertEqual(TestFiles.size(volume().appendingPathComponent("a.iso")), 16)
+    }
+
+    func testAnISOPinnedDuringTheWaitIsKept() async throws {
+        let fixture = try await makeFixture()
+        let a = try request("a", in: fixture.store, on: fixture.drives[0])
+        let b = try request("b", replacing: "b-old.iso", in: fixture)
+        let gate = await holdDrive(with: a, waiting: [b], in: fixture)
+        XCTAssertTrue(fixture.store.setUpdatePolicy(.keepAsIs, forAssignment: b.assignmentID, on: b.driveID))
+        gate.open()
+        await fixture.engine.drain()
+
+        let message = message(b, in: fixture)
+        XCTAssertTrue(message.contains("kept as it is"), message)
+        XCTAssertEqual(try files(), ["a.iso", "b-old.iso"])
+        let assignment = fixture.store.drive(id: b.driveID)?.assignments.first { $0.id == b.assignmentID }
+        XCTAssertEqual(assignment?.installed?.fileName, "b-old.iso")
+        XCTAssertEqual(fixture.provider.discarded, ["a.iso"], "the download is kept")
+        XCTAssertEqual(fixture.provider.unbalancedHolds, [:])
+    }
+
+    /// The confirmation said the old version is kept; the drive's setting was
+    /// turned off afterwards.
+    func testAnISOConfirmedAsKeptIsNotDeleted() async throws {
+        let fixture = try await makeFixture()
+        var a = try request("a", replacing: "before.iso", in: fixture)
+        a.replacesFileName = nil
+        fixture.provider.download("a.iso").open()
+        await fixture.engine.enqueue([a])
+        await fixture.engine.drain()
+        XCTAssertEqual(phase(a, in: fixture.store), .completed)
+        XCTAssertEqual(try files(), ["a.iso", "before.iso"])
+    }
+
+    /// Two channels of one system can resolve to the same ISO.
+    func testTwoAssignmentsThatPlaceTheSameFileBothSucceed() async throws {
+        let fixture = try await makeFixture()
+        let a = try request("a", in: fixture.store, on: fixture.drives[0])
+        var b = try request("b", in: fixture.store, on: fixture.drives[0])
+        b.release = a.release
+        fixture.provider.download("a.iso").open()
+        await fixture.engine.enqueue([a, b])
+        await fixture.engine.drain()
+        XCTAssertEqual([a, b].map { phase($0, in: fixture.store) }, [.completed, .completed])
+        XCTAssertEqual(try files(), ["a.iso"])
+    }
+
+    func testTheOldISOStaysWhenTheDownloadIsGone() async throws {
+        let fixture = try await makeFixture()
+        let a = try request("a", in: fixture.store, on: fixture.drives[0])
+        let b = try request("b", replacing: "b-old.iso", size: 2 * isoSize, in: fixture)
+        let gate = await holdDrive(with: a, waiting: [b], in: fixture)
+        fixture.writer.availableBytes = 1024
+        try FileManager.default.removeItem(at: root.appendingPathComponent("cache/b.iso"))
+        gate.open()
+        await fixture.engine.drain()
+
+        let message = message(b, in: fixture)
+        XCTAssertTrue(message.contains("could not be read"), message)
+        XCTAssertEqual(try files(), ["a.iso", "b-old.iso"])
+    }
+
+    /// A resume shows no confirmation, so it is held to the one before the quit.
+    func testAResumedDownloadDeletesOnlyWhatWasConfirmed() async throws {
+        for confirmed in [nil, "before.iso"] {
+            let fixture = try await makeFixture()
+            let a = try request("a", replacing: "before.iso", in: fixture)
+            fixture.store.setRelease(a.release, for: ReleaseKey(entryID: "a", channelID: "main"))
+            fixture.provider.download("a.iso").open()
+            XCTAssertTrue(fixture.store.resumeInterruptedDownload(InterruptedDownload(
+                id: "k", sourceURL: a.release.isoURL!, fileName: "a.iso", driveID: a.driveID,
+                assignmentID: a.assignmentID, installedFileName: confirmed, replacesFileName: confirmed)))
+            await waitUntil { fixture.store.operations.first?.phase == .completed }
+            XCTAssertEqual(try files(), confirmed == nil ? ["a.iso", "before.iso"] : ["a.iso"])
+            try tearDownWithError()
+            try setUpWithError()
+        }
+    }
+
+    // MARK: - Room that an earlier operation will free
+
+    /// `a` replaces a large ISO with a small one. The others do not fit before.
+    private func makeTightFixture(others: [String]) async throws -> (Fixture, UpdateRequest, [UpdateRequest]) {
+        let fixture = try await makeFixture()
+        let a = try request("a", replacing: "a-old.iso", size: 4 * isoSize, in: fixture)
+        let rest = try others.map { try request($0, in: fixture.store, on: fixture.drives[0]) }
+        fixture.writer.volumeCapacity = Int64(4 * isoSize + 16 * 1024)
+        await fixture.engine.enqueue([a] + rest)
+        await waitUntil { ([a] + rest).allSatisfy { fixture.provider.hasStarted("\($0.entryID).iso") } }
+        for request in rest.reversed() {
+            fixture.provider.download("\(request.entryID).iso").open()
+            await waitUntil { self.phase(request, in: fixture.store) == .waitingForDrive }
+        }
+        return (fixture, a, rest)
+    }
+
+    func testOnesShortOfRoomWaitForAnEarlierOneAndThenGoInOrder() async throws {
+        let (fixture, a, rest) = try await makeTightFixture(others: ["b", "c"])
+        XCTAssertEqual(try files(), ["a-old.iso"])
+        fixture.provider.download("a.iso").open()
+        await fixture.engine.drain()
+
+        XCTAssertEqual(([a] + rest).map { phase($0, in: fixture.store) }, [.completed, .completed, .completed])
+        XCTAssertEqual(try files(), ["a.iso", "b.iso", "c.iso"])
+        XCTAssertEqual(fixture.provider.events.suffix(3), ["end a.iso", "end b.iso", "end c.iso"])
+        XCTAssertEqual(fixture.provider.unbalancedHolds, [:])
+        XCTAssertEqual(fixture.writer.accessBalance, 0)
+    }
+
+    func testOneShortOfRoomFailsWhenNoEarlierOneIsLeft() async throws {
+        let (fixture, a, rest) = try await makeTightFixture(others: ["b"])
+        fixture.store.cancelOperation(id: a.id)
+        await fixture.engine.drain()
+        XCTAssertEqual(phase(a, in: fixture.store), .cancelled)
+        let message = message(rest[0], in: fixture)
+        XCTAssertTrue(message.contains("does not have room"), message)
+        XCTAssertEqual(try files(), ["a-old.iso"])
+        XCTAssertEqual(fixture.provider.unbalancedHolds, [:])
+    }
+
+    func testCancellingOneThatWaitsForRoom() async throws {
+        let (fixture, a, rest) = try await makeTightFixture(others: ["b"])
+        fixture.store.cancelOperation(id: rest[0].id)
+        await waitUntil { self.phase(rest[0], in: fixture.store) == .cancelled }
+        XCTAssertEqual(phase(a, in: fixture.store)?.isTerminal, false)
+        fixture.provider.download("a.iso").open()
+        await fixture.engine.drain()
+        XCTAssertEqual(phase(a, in: fixture.store), .completed)
+        XCTAssertEqual(try files(), ["a.iso"])
+        XCTAssertEqual(fixture.provider.unbalancedHolds, [:])
+    }
+
+    // MARK: - Quitting
+
+    func testNoCopyStartsOnceTheQuitHasBegun() async throws {
+        let fixture = try await makeFixture(driveCount: 2)
+        let a = try request("a", in: fixture.store, on: fixture.drives[0])
+        let b = try request("b", in: fixture.store, on: fixture.drives[0])
+        let other = try request("c", in: fixture.store, on: fixture.drives[1])
+        await fixture.engine.enqueue([other])
+        let gate = await holdDrive(with: a, waiting: [b], in: fixture)
+
+        await fixture.store.prepareForQuit()
+        // Its drive is free, and it is still not given the turn.
+        fixture.provider.download("c.iso").open()
+        await waitUntil { self.phase(other, in: fixture.store) == .waitingForDrive }
+        gate.open()
+        await waitUntil { self.phase(a, in: fixture.store) == .completed }
+
+        // Waiting ones can still be cancelled, which lets the engine drain.
+        await fixture.engine.cancel(operationID: b.id)
+        await fixture.engine.cancel(operationID: other.id)
+        await fixture.engine.drain()
+        XCTAssertEqual([b, other].map { phase($0, in: fixture.store) }, [.cancelled, .cancelled])
+        XCTAssertFalse(isOnDrive("b") || isOnDrive("c", drive: 1))
+        XCTAssertEqual(fixture.provider.unbalancedHolds, [:])
     }
 
     // MARK: - Downloading ahead
@@ -392,10 +598,23 @@ final class ParallelDownloadTests: XCTestCase {
     // MARK: - Shared ISOs (PRD F47)
 
     func testASharedISOIsDeletedOnlyAfterItsLastUser() async throws {
+        try await assertSharedISOIsDeletedAfterItsLastUser(publishedAs: "shared.iso")
+    }
+
+    /// The unpacked ISO is cached under a key of its own, which no claim has.
+    func testAnISOFromASharedArchiveIsDeletedOnlyAfterItsLastUser() async throws {
+        try await assertSharedISOIsDeletedAfterItsLastUser(publishedAs: "shared.iso.zip")
+    }
+
+    private func assertSharedISOIsDeletedAfterItsLastUser(publishedAs fileName: String) async throws {
         let fixture = try await makeFixture(driveCount: 2)
         // The second drive is busy with `a` while the shared ISO waits for it.
         let a = try request("a", in: fixture.store, on: fixture.drives[1])
-        let shared = try fixture.drives.map { try request("shared", in: fixture.store, on: $0) }
+        let shared = try fixture.drives.map { driveID -> UpdateRequest in
+            var request = try request("shared", in: fixture.store, on: driveID)
+            request.release.fileName = fileName
+            return request
+        }
         let gate = fixture.provider.holdDrive(after: "a.iso")
         await fixture.engine.enqueue([a] + shared)
         fixture.provider.download("a.iso").open()
@@ -431,6 +650,44 @@ final class ParallelDownloadTests: XCTestCase {
             store.markOperationPaused(id: id, paused: true)
             XCTAssertEqual(store.operations.first, operation, phase.label)
         }
+    }
+
+    func testALatePhaseDoesNotReviveAFinishedOperation() async throws {
+        let (store, _) = try await makeStore(driveCount: 0)
+        for phase in [UpdateOperationState.Phase.completed, .failed("no"), .cancelled] {
+            var operation = UpdateOperationState(id: UUID(), driveID: UUID(), driveName: "Stick",
+                                                 assignmentID: UUID(), entryID: "a", channelID: "b",
+                                                 title: "A", fileName: "a.iso", version: "1")
+            operation.phase = phase
+            store.operations = [operation]
+            store.updateOperationPhase(id: operation.id, phase: .finishing, totalBytes: 9)
+            XCTAssertEqual(store.operations.first, operation, phase.label)
+            XCTAssertFalse(store.isWritingToDrive(id: operation.driveID))
+        }
+    }
+
+    func testAReplugLeavesThePartFileOfARunningCopyAlone() async throws {
+        let (store, drives) = try await makeStore(driveCount: 1)
+        let drive = try XCTUnwrap(store.drive(id: drives[0]))
+        let info = VolumeInfo(url: volume(), volumeUUID: drive.volumeUUID, name: "VENTOY0",
+                              capacityBytes: 64 << 30, availableBytes: 64 << 30,
+                              isReadOnly: false, isRemovable: true)
+        let monitor = DriveMonitor(store: store)
+        var cleaned: [UUID] = []
+        monitor.removePartFiles = { cleaned.append($0.id) }
+        var operation = UpdateOperationState(id: UUID(), driveID: drive.id, driveName: "VENTOY0",
+                                             assignmentID: UUID(), entryID: "a", channelID: "b",
+                                             title: "A", fileName: "a.iso", version: "1")
+        operation.phase = .copying
+        store.operations = [operation]
+        monitor.connect(drive: drive, info: info)
+        XCTAssertEqual(cleaned, [])
+
+        operation.phase = .waitingForDrive
+        store.operations = [operation]
+        monitor.connect(drive: drive, info: info)
+        XCTAssertEqual(cleaned, [drive.id])
+        monitor.stop()
     }
 
     /// PRD F25: a replug cleans up `.part` files, but not one being written.
@@ -509,12 +766,50 @@ final class DownloadHoldTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
     }
 
+    private func waitForCallers(_ count: Int, of iso: ISORequest, in manager: DownloadManager) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while await manager.callers[iso.cacheKey] != count {
+            guard Date() < deadline else { return XCTFail("the second caller never joined") }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
+    func testALoweredLimitIsReachedAsTransfersEnd() async throws {
+        let manager = makeManager(maxConcurrent: 2)
+        let requests = ["a.iso", "b.iso", "c.iso"].map(request)
+        let running = requests[..<2].map { iso in Task { try await manager.ensureLocalISO(iso) { _, _ in } } }
+        await waitForStart(count: 2)
+        let queued = Task { try await manager.ensureLocalISO(requests[2]) { _, _ in } }
+        try await waitForQueue(1, in: manager)
+
+        await manager.setMaxConcurrent(1)
+        await manager.cancel(cacheKey: requests[0].cacheKey)
+        _ = await running[0].result
+        // Passed on, the slot would still be counted.
+        let count = await manager.runningCount
+        XCTAssertEqual(count, 1)
+
+        GatedServer.current.gate.open()
+        _ = try await running[1].value
+        _ = try await queued.value
+        XCTAssertEqual(GatedServer.current.started.last, "c.iso")
+    }
+
+    private func waitForQueue(_ count: Int, in manager: DownloadManager) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while await manager.queuedCount != count {
+            guard Date() < deadline else { return XCTFail("nothing joined the queue") }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
     func testEveryCallerSharingADownloadHasItsOwnHold() async throws {
         let manager = makeManager(maxConcurrent: 2)
         let iso = request("shared.iso")
         let first = Task { try await manager.ensureLocalISO(iso) { _, _ in } }
         await waitForStart(count: 1)
         let second = Task { try await manager.ensureLocalISO(iso) { _, _ in } }
+        try await waitForCallers(2, of: iso, in: manager)
         GatedServer.current.gate.open()
         let local = try await first.value
         _ = try await second.value
@@ -530,14 +825,16 @@ final class DownloadHoldTests: XCTestCase {
     func testTheSizeLookupBelievesOnlyAFile() async throws {
         let url = URL(string: "https://example.test/a.iso")!
         func size(_ status: Int, _ headers: [String: String]) async -> Int64? {
-            let http = HeadOnlyClient(response: HTTPResponse(url: url, statusCode: status, headers: headers))
-            return await DownloadHeadroom.live(cache: ISOCache(locations: locations), folder: root, http: http)
-                .remoteSize(url)
+            let response = HTTPResponse(url: url, statusCode: status, headers: headers)
+            return await DownloadHeadroom.live(cache: ISOCache(locations: locations), folder: root,
+                                               head: { _ in response }).remoteSize(url)
         }
         let file = await size(200, ["Content-Length": "4096", "Content-Type": "application/octet-stream"])
         XCTAssertEqual(file, 4096)
-        let ranged = await size(206, ["Content-Length": "1", "Content-Range": "bytes 0-0/4096"])
-        XCTAssertEqual(ranged, 4096)
+        let noTotal = await size(206, ["Content-Length": "1", "Content-Range": "bytes 0-0/*"])
+        XCTAssertNil(noTotal)
+        let headRefused = await size(405, ["Content-Length": "4096"])
+        XCTAssertNil(headRefused)
         let page = await size(200, ["Content-Length": "4096", "Content-Type": "text/html; charset=utf-8"])
         XCTAssertNil(page)
         let refusal = await size(403, ["Content-Length": "4096"])
@@ -577,8 +874,3 @@ final class DownloadHoldTests: XCTestCase {
     }
 }
 
-private struct HeadOnlyClient: HTTPClient {
-    var response: HTTPResponse
-    func data(from url: URL, headers: [String: String]) async throws -> HTTPResponse { response }
-    func head(for url: URL, headers: [String: String]) async throws -> HTTPResponse { response }
-}

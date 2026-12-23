@@ -11,6 +11,7 @@ import IsotopeCore
 final class FakeDriveWriter: DriveWriting, @unchecked Sendable {
     private let lock = NSLock()
     private var _availableBytes: Int64
+    private var _volumeCapacity: Int64?
     private var _isReadOnly: Bool
     private var _refreshedBookmark: Data?
     private var _resolveError: Error?
@@ -24,6 +25,19 @@ final class FakeDriveWriter: DriveWriting, @unchecked Sendable {
     var availableBytes: Int64 {
         get { lock.withLock { _availableBytes } }
         set { lock.withLock { _availableBytes = newValue } }
+    }
+
+    /// When set, the free space is this less the files at the volume's root,
+    /// so it changes as files come and go. `availableBytes` is then ignored.
+    var volumeCapacity: Int64? {
+        get { lock.withLock { _volumeCapacity } }
+        set { lock.withLock { _volumeCapacity = newValue } }
+    }
+
+    private func freeBytes(at url: URL) -> Int64 {
+        guard let capacity = volumeCapacity else { return availableBytes }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+        return names.reduce(capacity) { $0 - max(0, TestFiles.size(url.appendingPathComponent($1))) }
     }
 
     var isReadOnly: Bool {
@@ -50,7 +64,7 @@ final class FakeDriveWriter: DriveWriting, @unchecked Sendable {
 
     func volumeInfo(at url: URL) throws -> VolumeInfo {
         VolumeInfo(url: url, volumeUUID: "FAKE-UUID", name: url.lastPathComponent,
-                   capacityBytes: 64 << 30, availableBytes: availableBytes,
+                   capacityBytes: 64 << 30, availableBytes: freeBytes(at: url),
                    isReadOnly: isReadOnly, isRemovable: true)
     }
 

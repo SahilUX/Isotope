@@ -96,11 +96,15 @@ final class StagedISOProvider: ISOProviding, @unchecked Sendable {
         async throws -> LocalISO {
         let name = request.isoFileName
         let key = request.cacheKey
+        // As in `DownloadManager`, an unpacked ISO has a key of its own.
+        let isoKey = DownloadArtifact.isZipArchive(request.fileName)
+            ? DownloadArtifact.extractedCacheKey(parentKey: key) : key
         // Two drives can share one file, so only the first call writes it.
         let file = folder.appendingPathComponent(name)
         lock.withLock {
             _events.append("start \(name)")
             names[key] = name
+            names[isoKey] = name
             if !FileManager.default.fileExists(atPath: file.path) {
                 _ = try? TestFiles.write(file, size: fileSize)
             }
@@ -108,8 +112,8 @@ final class StagedISOProvider: ISOProviding, @unchecked Sendable {
         progress(.downloading, TransferProgress(completedBytes: 1, totalBytes: Int64(fileSize)))
         await download(name).wait()
         if lock.withLock({ cancelled.contains(key) }) { throw DownloadError.cancelled }
-        lock.withLock { _holds[key, default: 0] += 1 }
-        return LocalISO(url: file, fileName: name, sizeBytes: Int64(fileSize), cacheKey: key)
+        lock.withLock { _holds[isoKey, default: 0] += 1 }
+        return LocalISO(url: file, fileName: name, sizeBytes: Int64(fileSize), cacheKey: isoKey)
     }
 
     @discardableResult

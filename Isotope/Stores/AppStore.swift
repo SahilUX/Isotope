@@ -195,10 +195,11 @@ final class AppStore {
         }
     }
 
-    /// Clean quit (PRD F19): park in-flight downloads with resume data so a
+    /// Clean quit (PRD F19): start no further copy, and park in-flight downloads with resume data so a
     /// relaunch can carry on. Called from `applicationShouldTerminate`.
     func prepareForQuit() async {
         stopPeriodicRefresh()
+        await updateEngine?.stopGrantingTurns()
         guard let downloads = downloadManager else { return }
         await downloads.suspendForQuit()
     }

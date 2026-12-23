@@ -103,10 +103,15 @@ final class UpdateEngineTests: XCTestCase {
     }
 
     private func run(_ fixture: Fixture, keepReplacedAsPinned: Bool = false) async {
+        // What the confirmation would have shown.
+        let item = fixture.store.updatePlan(driveID: fixture.driveID, assignmentIDs: [fixture.assignmentID])
+            .items.first
         let request = UpdateRequest(driveID: fixture.driveID, driveName: "VENTOY",
                                     assignmentID: fixture.assignmentID, entryID: "ubuntu",
                                     channelID: "lts", title: "Ubuntu Desktop · LTS",
                                     release: fixture.release,
+                                    installedFileName: item?.installedFileName,
+                                    replacesFileName: item?.replacesFileName,
                                     keepReplacedAsPinned: keepReplacedAsPinned)
         await fixture.engine.enqueue([request])
         await fixture.engine.drain()

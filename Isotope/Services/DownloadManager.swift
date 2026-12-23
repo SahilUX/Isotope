@@ -63,6 +63,10 @@ struct DownloadContext: Sendable, Hashable {
     var entryID: String
     var channelID: String
     var assignmentID: UUID
+    /// What the user confirmed about the installed ISO (see `UpdateRequest`), so
+    /// an update resumed after a relaunch does not go beyond it.
+    var installedFileName: String? = nil
+    var replacesFileName: String? = nil
 }
 
 /// A ready-to-copy ISO in the local cache. The caller holds a cache retain
@@ -139,9 +143,10 @@ actor DownloadManager: ISOProviding {
 
     /// PRD F19: max 2 concurrent downloads, configurable.
     private var maxConcurrent: Int
-    private var runningCount = 0
+    private(set) var runningCount = 0
     /// Resumed with `true` when handed a slot, `false` when cancelled first.
     private var slotWaiters: [(key: String, continuation: CheckedContinuation<Bool, Never>)] = []
+    var queuedCount: Int { slotWaiters.count }
     /// Set for good by `suspendForQuit`. Parking a transfer frees its slot, and
     /// a queued download must not take it while the app is quitting.
     private var isQuitting = false
@@ -150,7 +155,7 @@ actor DownloadManager: ISOProviding {
 
     private var inFlight: [String: Task<LocalISO, Error>] = [:]
     /// How many `ensureLocalISO` calls share each run; every one is owed a hold.
-    private var callers: [String: Int] = [:]
+    private(set) var callers: [String: Int] = [:]
     private var observers: [String: [UUID: @Sendable (DownloadStage, TransferProgress) -> Void]] = [:]
     private var activeTasks: [String: URLSessionDownloadTask] = [:]
     /// What each in-flight transfer is for, so a quit can record it as
@@ -729,7 +734,8 @@ actor DownloadManager: ISOProviding {
     }
 
     private func releaseSlot() {
-        if isQuitting || slotWaiters.isEmpty {
+        // Over the limit after it was lowered: this slot goes, it is not passed on.
+        if isQuitting || slotWaiters.isEmpty || runningCount > maxConcurrent {
             runningCount = max(0, runningCount - 1)
         } else {
             // Hand the slot straight over rather than decrementing and racing.
@@ -772,7 +778,8 @@ actor DownloadManager: ISOProviding {
             bytesDownloaded: bytes, driveID: context?.driveID, driveName: context?.driveName,
             entryID: context?.entryID, channelID: context?.channelID,
             assignmentID: context?.assignmentID, interruptedAt: Date(), wasPaused: paused,
-            startedFromURL: sourcesInUse[request.cacheKey])
+            startedFromURL: sourcesInUse[request.cacheKey],
+            installedFileName: context?.installedFileName, replacesFileName: context?.replacesFileName)
     }
 
     private func persistInterrupted() {

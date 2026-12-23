@@ -62,7 +62,7 @@ Your original file stays in place, regardless of the download cleanup settings. 
 
 ## Several downloads at once
 
-ISOs for the same drive download side by side, up to **Concurrent downloads** in Settings (2 by default, counted across all drives). They are still copied to a drive one at a time, in the order the downloads finish; one that is ready early shows "Waiting for the drive". When the cache limit or the free space on your Mac has no room for another ISO, or its size can't be found out, it waits until the one before it is on the drive.
+ISOs for the same drive download side by side, up to **Concurrent downloads** in Settings (2 by default, counted across all drives). They are still copied to a drive one at a time, in the order the downloads finish; one that is ready early shows "Waiting for the drive". An ISO that does not fit yet waits for the updates you confirmed before it, in case they free the space. Only the ISO named when you confirmed is ever replaced: if the drive holds another one by then, or you set it to be kept, that file stays. When the cache limit or the free space on your Mac has no room for another ISO, or its size can't be found out, it waits until the one before it is on the drive.
 
 ## Downloading from the fastest mirror
 
@@ -245,7 +245,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 458 unit tests in `IsotopeCore`, 513 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 461 unit tests in `IsotopeCore`, 529 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

@@ -146,11 +146,15 @@ final class DownloadConcurrencyTests: XCTestCase {
     /// A quit while a download is in flight records it as resumable (PRD F19).
     func testQuitRecordsInFlightDownloadsAsResumable() async throws {
         let manager = makeManager(maxConcurrent: 2)
-        let first = request("quitting.iso")
+        var first = request("quitting.iso")
+        first.context = DownloadContext(driveID: UUID(), driveName: "VENTOY", entryID: "a", channelID: "main",
+                                        assignmentID: UUID(), installedFileName: "old.iso",
+                                        replacesFileName: "old.iso")
+        let iso = first
         let started = expectation(description: "download is transferring")
         let progressed = OneShot(started)
         let run = Task {
-            _ = try? await manager.ensureLocalISO(first) { _, progress in
+            _ = try? await manager.ensureLocalISO(iso) { _, progress in
                 if progress.completedBytes > 0 { progressed.fire() }
             }
         }
@@ -169,6 +173,8 @@ final class DownloadConcurrencyTests: XCTestCase {
         XCTAssertEqual(manifest[0].fileName, "quitting.iso")
         XCTAssertEqual(manifest[0].startedFromURL, first.sourceURL,
                        "a relaunch needs to know where the bytes came from")
+        XCTAssertEqual(manifest[0].installedFileName, "old.iso")
+        XCTAssertEqual(manifest[0].replacesFileName, "old.iso", "and what the user agreed to replace")
 
         await manager.cancel(cacheKey: first.cacheKey)
         _ = await run.result

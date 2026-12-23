@@ -279,6 +279,26 @@ final class MirrorSelectionTests: XCTestCase {
         await manager.endUse(cacheKey: local.cacheKey)
     }
 
+    func testQuittingStopsTheProbeAndStartsNoTransfer() async throws {
+        let probing = expectation(description: "probe started")
+        let stopped = expectation(description: "probe stopped")
+        let prober = FakeProber(delay: .seconds(60), started: { probing.fulfill() },
+                                stopped: { stopped.fulfill() }) { urls in
+            urls.map { self.answered($0, seconds: 0.1) }
+        }
+        let manager = makeManager(prober: prober)
+        let request = request(alternates: ["fast.test"])
+        let run = Task { try await manager.ensureLocalISO(request) { _, _ in } }
+        await fulfillment(of: [probing], timeout: 5)
+
+        await manager.suspendForQuit()
+        await fulfillment(of: [stopped], timeout: 5)
+
+        await manager.cancel(cacheKey: request.cacheKey)
+        _ = await run.result
+        XCTAssertTrue(MirrorStubProtocol.visits(for: request.fileName).isEmpty)
+    }
+
     // MARK: - Where alternates come from
 
     @MainActor
@@ -313,12 +333,15 @@ private final class FakeProber: MirrorProbing, @unchecked Sendable {
     private var _calls: [[URL]] = []
     private var _delay: Duration
     private let started: @Sendable () -> Void
+    private let stopped: @Sendable () -> Void
     private let answer: @Sendable ([URL]) -> [MirrorProbeResult]
 
     init(delay: Duration = .zero, started: @escaping @Sendable () -> Void = {},
+         stopped: @escaping @Sendable () -> Void = {},
          answer: @escaping @Sendable ([URL]) -> [MirrorProbeResult]) {
         self._delay = delay
         self.started = started
+        self.stopped = stopped
         self.answer = answer
     }
 
@@ -335,7 +358,10 @@ private final class FakeProber: MirrorProbing, @unchecked Sendable {
         }
         started()
         if delay > .zero {
-            do { try await Task.sleep(for: delay) } catch { return [] }
+            do { try await Task.sleep(for: delay) } catch {
+                stopped()
+                return []
+            }
         }
         return answer(urls)
     }

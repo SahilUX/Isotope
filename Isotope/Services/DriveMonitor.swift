@@ -45,6 +45,15 @@ final class DriveMonitor {
     /// after the targeted catalog check, so observers see post-check staleness.
     var onDriveMounted: ((ManagedDrive, ReconcileResult?) -> Void)?
 
+    /// Deletes the `.part` leftovers on a drive. Tests replace it, because
+    /// their drives have no security-scoped bookmark.
+    var removePartFiles: (ManagedDrive) -> Void = { drive in
+        guard let resolved = try? DriveAccess.resolveBookmark(drive.bookmark) else { return }
+        _ = try? DriveAccess.withAccess(to: resolved.url) { volume in
+            PartFileCleanup.run(volume: volume, isoFolder: drive.isoFolder)
+        }
+    }
+
     init(store: AppStore) {
         self.store = store
         store.announceConnectedDrive = { [weak self] driveID in
@@ -171,11 +180,11 @@ final class DriveMonitor {
 
     // MARK: - Mount handling
 
-    private func connect(drive: ManagedDrive, info: VolumeInfo) {
+    func connect(drive: ManagedDrive, info: VolumeInfo) {
         store.markConnected(drive, info: info)
         // DESIGN §6: `.part` leftovers from a copy that was cut short are
         // cleaned up the next time the drive shows up.
-        cleanUpPartFiles(drive: drive)
+        if !store.isWritingToDrive(id: drive.id) { removePartFiles(drive) }
         let result = store.scanAndReconcile(driveID: drive.id)
 
         // DESIGN §4.3: a targeted catalog check for this drive's entries, and
@@ -212,14 +221,6 @@ final class DriveMonitor {
         guard store.isConnected(drive) else { return }
         onDriveMounted?(drive, result)
         store.announceUpdates(for: driveID)
-    }
-
-    private func cleanUpPartFiles(drive: ManagedDrive) {
-        guard !store.isWritingToDrive(id: drive.id) else { return }
-        guard let resolved = try? DriveAccess.resolveBookmark(drive.bookmark) else { return }
-        _ = try? DriveAccess.withAccess(to: resolved.url) { volume in
-            PartFileCleanup.run(volume: volume, isoFolder: drive.isoFolder)
-        }
     }
 
     /// PRD F4: the bookmark still resolves, but the volume sitting there has a

@@ -267,6 +267,8 @@ extension AppStore {
             UpdateRequest(driveID: item.driveID, driveName: item.driveName,
                           assignmentID: item.id, entryID: item.entryID,
                           channelID: item.channelID, title: item.title, release: item.release,
+                          installedFileName: item.installedFileName,
+                          replacesFileName: item.replacesFileName,
                           keepReplacedAsPinned: item.keepReplacedAsPinned)
         }
         // PRD F76: the check and the admission are one synchronous step, so a
@@ -286,7 +288,9 @@ extension AppStore {
         let request = UpdateRequest(driveID: item.driveID, driveName: item.driveName,
                                     assignmentID: item.id, entryID: item.entryID,
                                     channelID: item.channelID, title: item.title,
-                                    release: item.release)
+                                    release: item.release,
+                                    installedFileName: item.installedFileName,
+                                    replacesFileName: item.replacesFileName)
         guard admitUpdate(request) else { return false }
         let engine = updateEngine
         launchAdmitted([request.id], work: engine.map { engine in
@@ -387,6 +391,8 @@ extension AppStore {
                                     assignmentID: item.id, entryID: item.entryID,
                                     channelID: item.channelID, title: item.title,
                                     release: release,
+                                    installedFileName: item.installedFileName,
+                                    replacesFileName: item.replacesFileName,
                                     keepReplacedAsPinned: item.keepReplacedAsPinned)
         guard admitUpdate(request) else { return false }
         let engine = updateEngine
@@ -455,7 +461,11 @@ extension AppStore {
         return UpdateRequest(driveID: driveID, driveName: drive.displayName,
                              assignmentID: assignmentID, entryID: assignment.entryID,
                              channelID: assignment.channelID,
-                             title: title(for: assignment), release: release)
+                             title: title(for: assignment), release: release,
+                             // As confirmed before the quit, not as installed now:
+                             // a resume shows no confirmation.
+                             installedFileName: download.installedFileName,
+                             replacesFileName: download.replacesFileName)
     }
 
     // MARK: Engine callbacks
@@ -469,6 +479,9 @@ extension AppStore {
                                    isoFolder: drive.isoFolder,
                                    keepOldVersions: drive.keepOldVersions,
                                    installedFileName: assignment?.installed?.fileName,
+                                   pinnedFileNames: Set(drive.assignments.filter(\.isPinned)
+                                       .compactMap { $0.installed?.fileName }),
+                                   assignmentIsPinned: assignment?.isPinned ?? false,
                                    isConnected: isConnected(drive))
     }
 
@@ -525,6 +538,8 @@ extension AppStore {
 
     func updateOperationPhase(id: UUID, phase: UpdateOperationState.Phase, totalBytes: Int64?) {
         mutateOperation(id: id) { operation in
+            // The copy reports from its own task, so this can come after the end.
+            guard !operation.phase.isTerminal else { return }
             operation.phase = phase
             operation.isPaused = false
             if let totalBytes { operation.totalBytes = totalBytes }

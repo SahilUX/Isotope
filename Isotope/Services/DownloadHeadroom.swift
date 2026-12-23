@@ -16,8 +16,14 @@ struct DownloadHeadroom: Sendable {
     static let none = DownloadHeadroom(freeBytes: { nil }, cacheCapacityBytes: { 0 },
                                        remoteSize: { _ in nil })
 
+    static let client = URLSessionHTTPClient()
+
+    /// `head` must send a HEAD and nothing else: a server that refuses it may
+    /// also ignore a Range header, and would answer a GET with the whole ISO.
     static func live(cache: ISOCache, folder: URL,
-                     http: HTTPClient = URLSessionHTTPClient()) -> DownloadHeadroom {
+                     head: @escaping @Sendable (URL) async throws -> HTTPResponse = {
+                         try await client.headOnly(for: $0)
+                     }) -> DownloadHeadroom {
         let path = folder.path
         return DownloadHeadroom(
             freeBytes: {
@@ -30,7 +36,7 @@ struct DownloadHeadroom: Sendable {
             },
             cacheCapacityBytes: { await cache.capacityBytes },
             remoteSize: { url in
-                guard let response = try? await http.head(for: url), response.isSuccess,
+                guard let response = try? await head(url), response.isSuccess,
                       // A landing page's size says nothing about the ISO's.
                       response.header("Content-Type")?.lowercased().hasPrefix("text/html") != true
                 else { return nil }
