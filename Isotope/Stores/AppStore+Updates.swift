@@ -14,6 +14,8 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
         case downloading
         case verifying
         case extracting
+        /// PRD F83: the ISO is ready and another one is being written to the drive.
+        case waitingForDrive
         case copying
         /// PRD §8: writing the image to a raw device.
         case flashing
@@ -31,6 +33,23 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
             }
         }
 
+        /// The steps `DownloadStage` reports. Reports reach the main actor on
+        /// their own tasks, so one can arrive after the operation has moved on.
+        var isFetching: Bool {
+            switch self {
+            case .queued, .findingMirror, .downloading, .verifying, .extracting: return true
+            default: return false
+            }
+        }
+
+        /// The steps a pause can apply to; checking and unpacking always run on.
+        var isPausable: Bool {
+            switch self {
+            case .queued, .findingMirror, .downloading: return true
+            default: return false
+            }
+        }
+
         var label: String {
             switch self {
             case .queued: return "Queued"
@@ -38,6 +57,7 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
             case .downloading: return "Downloading"
             case .verifying: return "Verifying"
             case .extracting: return "Unpacking"
+            case .waitingForDrive: return "Waiting for the drive"
             case .copying: return "Copying to drive"
             case .flashing: return "Writing to device"
             case .verifyingDevice: return "Verifying device"
@@ -85,8 +105,8 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
 
     var fractionCompleted: Double? {
         if phase == .completed { return 1 }
-        // Probing moves no bytes of the ISO; an empty bar would say it stalled.
-        guard phase != .findingMirror, let totalBytes, totalBytes > 0 else { return nil }
+        // Neither moves any bytes; an empty bar would say it stalled.
+        guard phase != .findingMirror, phase != .waitingForDrive, let totalBytes, totalBytes > 0 else { return nil }
         return min(1, max(0, Double(completedBytes) / Double(totalBytes)))
     }
 
@@ -485,12 +505,14 @@ extension AppStore {
     func updateOperationProgress(id: UUID, stage: DownloadStage?, progress: TransferProgress) {
         mutateOperation(id: id) { operation in
             if let stage {
+                guard operation.phase.isFetching else { return }
                 switch stage {
                 case .probing: operation.phase = .findingMirror
                 case .cached, .downloading: operation.phase = .downloading
                 case .verifying: operation.phase = .verifying
                 case .extracting: operation.phase = .extracting
                 }
+                if !operation.phase.isPausable { operation.isPaused = false }
             }
             operation.completedBytes = progress.completedBytes
             if let total = progress.totalBytes, total > 0 { operation.totalBytes = total }
@@ -504,8 +526,10 @@ extension AppStore {
     func updateOperationPhase(id: UUID, phase: UpdateOperationState.Phase, totalBytes: Int64?) {
         mutateOperation(id: id) { operation in
             operation.phase = phase
-            operation.completedBytes = 0
+            operation.isPaused = false
             if let totalBytes { operation.totalBytes = totalBytes }
+            // An ISO waiting for the drive is all there.
+            operation.completedBytes = phase == .waitingForDrive ? operation.totalBytes ?? 0 : 0
             operation.bytesPerSecond = nil
             operation.eta = nil
             operation.serverHost = nil
@@ -514,9 +538,18 @@ extension AppStore {
 
     func markOperationPaused(id: UUID, paused: Bool) {
         mutateOperation(id: id) {
+            // A pause that lost the race with the end of the download.
+            if paused, !$0.phase.isPausable { return }
             $0.isPaused = paused
             $0.serverHost = nil
         }
+    }
+
+    /// PRD F25: whether a copy to the drive has a `.part` file open, which the
+    /// clean-up on connect must leave alone. The engine enters `.copying` before
+    /// it creates the file.
+    func isWritingToDrive(id driveID: UUID) -> Bool {
+        operations.contains { $0.driveID == driveID && ($0.phase == .copying || $0.phase == .finishing) }
     }
 
     /// Terminal step: write the assignment back, log history, release the

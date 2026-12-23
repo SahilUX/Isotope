@@ -215,6 +215,7 @@ final class DriveMonitor {
     }
 
     private func cleanUpPartFiles(drive: ManagedDrive) {
+        guard !store.isWritingToDrive(id: drive.id) else { return }
         guard let resolved = try? DriveAccess.resolveBookmark(drive.bookmark) else { return }
         _ = try? DriveAccess.withAccess(to: resolved.url) { volume in
             PartFileCleanup.run(volume: volume, isoFolder: drive.isoFolder)

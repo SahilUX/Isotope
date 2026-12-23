@@ -25,6 +25,16 @@ public struct HTTPResponse: Sendable {
 
     public var isSuccess: Bool { (200..<300).contains(statusCode) }
 
+    /// The size of the whole resource. The one-byte ranged GET that replaces a
+    /// refused HEAD reports it in Content-Range, not in Content-Length.
+    public var resourceSizeBytes: Int64? {
+        if let range = header("Content-Range"),
+           let total = range.split(separator: "/").last, let value = Int64(total) {
+            return value
+        }
+        return header("Content-Length").flatMap(Int64.init)
+    }
+
     /// Decodes as UTF-8, falling back to ISO Latin-1 so a stray byte in a
     /// checksum file or HTML page never fails the whole check.
     public var text: String {

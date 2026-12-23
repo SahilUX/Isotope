@@ -173,7 +173,8 @@ final class AppStore {
                                         probesMirrors: settings.probeMirrors)
         isoCache = cache
         downloadManager = downloads
-        updateEngine = UpdateEngine(store: self, downloads: downloads)
+        updateEngine = UpdateEngine(store: self, downloads: downloads,
+                                    headroom: .live(cache: cache, folder: cacheLocations.root))
         // PRD §8: the same cache and download manager feed the flash pipeline,
         // so a Ventoy copy and a flash of the same ISO share one download (F20).
         flashEngine = FlashEngine(store: self, downloads: downloads,
