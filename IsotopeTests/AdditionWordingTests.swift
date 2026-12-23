@@ -8,6 +8,7 @@ import XCTest
 final class AdditionWordingTests: XCTestCase {
     private var root: URL!
     private var volume: URL!
+    private let suite = "IsotopeAdditionTests-\(UUID().uuidString)"
 
     override func setUpWithError() throws {
         root = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -17,12 +18,14 @@ final class AdditionWordingTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        UserDefaults().removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
     }
 
     private func makeStore() async throws -> (AppStore, RecordingNotificationService, UUID) {
         let store = AppStore(locations: StoreLocations(root: root.appendingPathComponent("state")),
-                             catalogResourceURL: nil)
+                             catalogResourceURL: nil,
+                             settings: AppSettings(defaults: try XCTUnwrap(UserDefaults(suiteName: suite))))
         let path = volume.path
         store.driveProbe = DriveProbe(
             info: { url in

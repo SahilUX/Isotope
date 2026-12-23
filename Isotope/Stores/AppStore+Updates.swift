@@ -649,10 +649,16 @@ extension AppStore {
               driveIssues[driveID] == nil, flashOfferHold(for: drive) == nil else { return }
         let inFlight = announcementsInFlight[driveID] ?? []
         let found = UpdateAnnouncement.unannounced(on: drive, releases: releases).filter { item in
-            // A failed or unfinished check announces nothing from the cache.
+            guard entry(id: item.assignment.entryID) != nil else { return false }
+            // Only what was checked in this run. A plugged-in drive's mount
+            // skips the check while its cache is fresh, so that counts too.
             switch status(for: item.assignment.releaseKey) {
+            case .ok: break
+            case .never:
+                guard isConnected(drive),
+                      Date().timeIntervalSince(item.release.checkedAt) <= Self.releaseCacheMaxAge
+                else { return false }
             case .failed, .checking: return false
-            case .never, .ok: break
             }
             return !inFlight.contains(item.id)
                 && !operations.contains { $0.assignmentID == item.assignment.id && $0.isActive }
@@ -662,7 +668,7 @@ extension AppStore {
         announcementsInFlight[driveID, default: []].formUnion(ids)
         let summaries = found.map { item in
             let name = entry(id: item.assignment.entryID)?.name ?? item.assignment.entryID
-            return "\(name) \(item.release.version.raw)"
+            return "\(name) \(item.release.displayRelease)"
         }
         let service = notifications
         let name = drive.displayName
@@ -687,7 +693,9 @@ extension AppStore {
     /// in doubt.
     func knownUpdatesWhileAway(on drive: ManagedDrive) -> [Assignment] {
         guard !isConnected(drive), driveIssues[drive.id] == nil, drive.flashFailure == nil else { return [] }
-        return drive.assignments.filter { $0.installed != nil && staleness(of: $0) == .stale }
+        return drive.assignments.filter {
+            $0.installed != nil && entry(id: $0.entryID) != nil && staleness(of: $0) == .stale
+        }
     }
 
     /// The drive's status in words, naming the updates an unplugged drive is

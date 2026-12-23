@@ -2,9 +2,6 @@ import Foundation
 import os
 import UserNotifications
 
-/// DESIGN §4.6. Behind a protocol because `UNUserNotificationCenter.current()`
-/// traps in a headless test bundle (no app bundle identifier) — tests inject
-/// `RecordingNotificationService`, the app injects the real one.
 /// PRD F78: how a finished write is worded.
 enum PlacementKind: String, Sendable {
     case added = "added to"
@@ -12,6 +9,9 @@ enum PlacementKind: String, Sendable {
     case flashed = "flashed to"
 }
 
+/// DESIGN §4.6. Behind a protocol because `UNUserNotificationCenter.current()`
+/// traps in a headless test bundle (no app bundle identifier) — tests inject
+/// `RecordingNotificationService`, the app injects the real one.
 protocol NotificationPosting: Sendable {
     func requestAuthorization() async
     /// PRD F16/F80: one notification per drive listing its new updates. True

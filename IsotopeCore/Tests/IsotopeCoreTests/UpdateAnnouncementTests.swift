@@ -42,6 +42,36 @@ final class UpdateAnnouncementTests: XCTestCase {
                           UpdateAnnouncement.id(for: key, release: releases("24.04", revision: 2)[key.description]!))
     }
 
+    private func windows(installed: String, announced: [String]) -> ManagedDrive {
+        var drive = drive(announced: announced)
+        drive.assignments[0].installed = InstalledISO(
+            fileName: installed, version: VersionToken.parse(installed.contains("24H2") ? "24H2" : "25H2"),
+            placedByApp: true)
+        return drive
+    }
+
+    func testARevisionAppearingAfterABareIdIsQuietUnlessTheDriveHoldsAnOlderIssue() {
+        let told = ["ubuntu#lts@25H2"]
+        let older = windows(installed: "Win11_24H2_English_x64.iso", announced: told)
+        XCTAssertTrue(UpdateAnnouncement.unannounced(on: older, releases: releases("25H2", revision: 2)).isEmpty)
+        let held = windows(installed: "Win11_25H2_English_x64.iso", announced: told)
+        XCTAssertEqual(UpdateAnnouncement.unannounced(on: held, releases: releases("25H2", revision: 2)).map(\.id),
+                       ["ubuntu#lts@25H2#2"])
+    }
+
+    func testARevisionGoingMissingSaysNothingAgain() {
+        let drive = windows(installed: "Win11_24H2_English_x64.iso", announced: ["ubuntu#lts@25H2#2"])
+        XCTAssertTrue(UpdateAnnouncement.unannounced(on: drive, releases: releases("25H2")).isEmpty)
+    }
+
+    func testARealReissueIsAnnouncedAgain() {
+        let drive = windows(installed: "Win11_24H2_English_x64.iso", announced: ["ubuntu#lts@25H2#1"])
+        XCTAssertEqual(UpdateAnnouncement.unannounced(on: drive, releases: releases("25H2", revision: 2)).map(\.id),
+                       ["ubuntu#lts@25H2#2"])
+        let later = windows(installed: "Win11_24H2_English_x64.iso", announced: ["ubuntu#lts@25H2#2"])
+        XCTAssertTrue(UpdateAnnouncement.unannounced(on: later, releases: releases("25H2", revision: 1)).isEmpty)
+    }
+
     func testQuietCases() {
         XCTAssertTrue(UpdateAnnouncement.unannounced(on: drive(installed: nil), releases: releases("24.04")).isEmpty)
         XCTAssertTrue(UpdateAnnouncement.unannounced(on: drive(pinned: true), releases: releases("24.04")).isEmpty)
