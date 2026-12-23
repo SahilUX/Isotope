@@ -185,9 +185,25 @@ struct UpdatePlanItem: Identifiable, Sendable {
     /// Update rather than in the ISO.
     var isBuildOnlyDifference = false
     var isoFolder = ""
+    /// Another assignment that holds a different ISO under the new one's name.
+    var nameHolder: NameHolder?
     /// PRD F78: nothing is installed for this assignment, so this adds an ISO
     /// rather than replacing one.
     var isAddition: Bool { installedFileName == nil }
+
+    struct NameHolder: Hashable, Sendable {
+        var fileName: String
+        /// The system it belongs to.
+        var title: String
+        /// Set to "Keep as is", so the engine refuses to replace it (PRD F33).
+        var isKeptAsIs: Bool
+
+        var message: String {
+            isKeptAsIs
+                ? "“\(fileName)” is already on the drive and belongs to \(title), which is set to “Keep as is”, so it is not replaced. Move or rename that file first."
+                : "“\(fileName)” is already on the drive and belongs to \(title). The new ISO has the same name and replaces it."
+        }
+    }
 
     /// PRD F35: the checkbox is offered only when an old file would actually be
     /// deleted — something is installed, it is not the file we are about to
@@ -219,6 +235,10 @@ struct UpdatePlan: Sendable, Identifiable {
         return PendingWork(updates: items.count - additions, additions: additions)
     }
     var manualItems: [UpdatePlanItem] { items.filter(\.needsManualDownload) }
+    var nameHolders: [UpdatePlanItem.NameHolder] {
+        var seen: Set<UpdatePlanItem.NameHolder> = []
+        return automatableItems.compactMap(\.nameHolder).filter { seen.insert($0).inserted }
+    }
     var hasUnverified: Bool { automatableItems.contains { !$0.isVerifiable } }
     var isEmpty: Bool { items.isEmpty }
 }
@@ -262,9 +282,26 @@ extension AppStore {
                 installedFileName: installed?.fileName,
                 driveKeepsOldVersions: drive.keepOldVersions,
                 isBuildOnlyDifference: staleness(of: assignment, on: drive) == .buildBehind,
-                isoFolder: drive.isoFolder)
+                isoFolder: drive.isoFolder,
+                nameHolder: nameHolder(for: release, on: drive, besides: assignment))
         }
         return UpdatePlan(items: items, driveName: drive.displayName)
+    }
+
+    /// Nil also when the file is the same ISO, placed by Isotope for a second
+    /// channel that leads to it: replacing it changes nothing.
+    private func nameHolder(for release: Release, on drive: ManagedDrive,
+                            besides assignment: Assignment) -> UpdatePlanItem.NameHolder? {
+        let newName = DownloadArtifact.placedFileName(for: release)
+        let holders = drive.assignments.compactMap { other -> UpdatePlanItem.NameHolder? in
+            guard other.id != assignment.id, let installed = other.installed,
+                  DriveUpdateSnapshot.sameFile(installed.fileName, newName) else { return nil }
+            let isSameISO = installed.placedByApp && installed.version == release.version
+                && self.release(for: other).flatMap(UpdateEngine.cacheKey) == UpdateEngine.cacheKey(for: release)
+            guard other.isPinned || !isSameISO else { return nil }
+            return .init(fileName: installed.fileName, title: title(for: other), isKeptAsIs: other.isPinned)
+        }
+        return holders.first(where: \.isKeptAsIs) ?? holders.first
     }
 
     /// PRD F17 "Update all": every stale assignment on the drive.
@@ -489,11 +526,12 @@ extension AppStore {
         }
         let release = release(for: assignment)
         let plan = updatePlan(driveID: drive.id, assignmentIDs: [assignment.id])
+        let holder = plan.items.first?.nameHolder
         let current = ResumeCheck.Current(
             isFlashed: drive.isFlashed, isPinned: assignment.isPinned, isConnected: isConnected(drive),
             isReadOnly: volumeInfo(for: drive)?.isReadOnly == true,
             needsManualDownload: !plan.manualItems.isEmpty,
-            newNameIsTaken: release.map { holdsAnotherISO(named: $0, on: drive, besides: assignment) } ?? false,
+            newNameHolder: holder.map { $0.isKeptAsIs ? .keptAsIs : .tracked },
             update: release.flatMap { release in
                 UpdateEngine.cacheKey(for: release).map { key in
                     ConfirmedUpdate(cacheKey: key, hasChecksum: release.isVerifiable, version: release.version.raw,
@@ -515,30 +553,20 @@ extension AppStore {
                                           keepsOldVersions: confirmed.keepsOldVersions,
                                           isoFolder: confirmed.isoFolder,
                                           keepReplacedAsPinned: confirmed.keepsReplacedAsPinned))
-        case .confirm(let change): return .confirm(plan, reason: reason(change))
+        case .confirm(let change): return .confirm(plan, reason: reason(change, plan: plan))
         case .unavailable(let obstacle):
-            return .unavailable(reason: reason(obstacle, driveName: drive.displayName))
+            return .unavailable(reason: reason(obstacle, driveName: drive.displayName, holder: holder))
         }
     }
 
-    /// Whether another assignment holds a file with this release's name that is
-    /// not the same ISO, placed by Isotope for a second channel that leads to it.
-    private func holdsAnotherISO(named release: Release, on drive: ManagedDrive,
-                                 besides assignment: Assignment) -> Bool {
-        let newName = DownloadArtifact.placedFileName(for: release)
-        return drive.assignments.contains { other in
-            guard other.id != assignment.id, let installed = other.installed,
-                  DriveUpdateSnapshot.sameFile(installed.fileName, newName) else { return false }
-            let isSameISO = installed.placedByApp && installed.version == release.version
-                && self.release(for: other).flatMap(UpdateEngine.cacheKey) == UpdateEngine.cacheKey(for: release)
-            return other.isPinned || !isSameISO
-        }
-    }
-
-    private func reason(_ change: ResumeCheck.Change) -> String {
+    private func reason(_ change: ResumeCheck.Change, plan: UpdatePlan) -> String {
         switch change {
         case .notRecorded:
-            return "Isotope has no record of everything you confirmed for this download, so you confirm the update again. If the release is still the same, it carries on from what is already downloaded."
+            // Without a checksum, `DownloadManager` drops bytes of an unknown version.
+            let rest = plan.hasUnverified
+                ? "It may start from the beginning, because its source has no checksum."
+                : "If the release is still the same, it carries on from what is already downloaded."
+            return "Isotope has no record of everything you confirmed for this download, so you confirm the update again. " + rest
         case .release:
             return "The release has changed since you confirmed this download, so you confirm the update again."
         case .installedISO:
@@ -546,15 +574,19 @@ extension AppStore {
         case .driveSettings:
             return "The drive's settings have changed since you confirmed this update, so you confirm it again."
         case .newNameTaken:
-            return "Another ISO you track on this drive has the file name of the new one and would be replaced, so you confirm the update again."
+            return [plan.items.first?.nameHolder?.message, "Confirm the update again to go on."]
+                .compactMap { $0 }.joined(separator: " ")
         }
     }
 
-    private func reason(_ obstacle: ResumeCheck.Obstacle, driveName: String) -> String {
+    private func reason(_ obstacle: ResumeCheck.Obstacle, driveName: String,
+                        holder: UpdatePlanItem.NameHolder? = nil) -> String {
         switch obstacle {
         case .notRegistered: return "The drive or the ISO this was for is no longer in Isotope."
-        case .flashedDrive: return "Flashing erases the device, so it is confirmed again on the drive's page. It carries on from what is already downloaded."
+        case .flashedDrive: return "Flashing erases the device, so it is confirmed again on the drive's page. It usually carries on from what is already downloaded."
         case .pinned: return "This ISO is now set to “Keep as is”, so it is not updated."
+        case .newNameKeptAsIs:
+            return holder?.message ?? "Another ISO on the drive has the new one's name and is set to “Keep as is”."
         case .noRelease: return "Isotope doesn't know the current release of this ISO. Check for updates first."
         case .manualDownload: return "This ISO comes from its publisher's own page. Start it again on the drive's page."
         case .disconnected: return "Connect “\(driveName)” to carry on."

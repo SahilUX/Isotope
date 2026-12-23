@@ -223,6 +223,53 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertTrue(io.written.isEmpty)
     }
 
+    /// A flash whose download stopped part-way, over the real `DownloadManager`.
+    private func stoppedFlash(then next: ScriptedTransport.Step) async throws
+        -> (store: AppStore, drive: ManagedDrive, manager: DownloadManager, transport: ScriptedTransport) {
+        let (store, drive) = await makeStore()
+        let locations = CacheLocations(root: root.appendingPathComponent("cache"))
+        try locations.ensureDirectoriesExist()
+        let transport = ScriptedTransport(folder: root)
+        transport.script(makeRelease().fileName, [.lose(at: 1024, code: NSURLErrorCannotWriteToFile), next])
+        let manager = DownloadManager(cache: ISOCache(locations: locations), locations: locations,
+                                      hashing: store.hashing, transport: transport)
+        store.downloadManager = manager
+        await run(FlashEngine(store: store, downloads: manager,
+                              io: FakeFlashDeviceIO(description: device()), hashing: store.hashing),
+                  request(drive: drive))
+        await waitUntil { store.interruptedDownloads.count == 1 }
+        return (store, drive, manager, transport)
+    }
+
+    func testAFlashThatFailsAfterItsResumedDownloadLeavesNoOffer() async throws {
+        let (store, drive, manager, transport) = try await stoppedFlash(then: .deliver)
+        let io = FakeFlashDeviceIO(description: device())
+        io.set(openBehaviour: .authorizationCancelled)
+
+        await run(FlashEngine(store: store, downloads: manager, io: io, hashing: store.hashing),
+                  request(drive: drive))
+
+        XCTAssertEqual(transport.starts(makeRelease().fileName).last, "resume 1024")
+        XCTAssertNotNil(store.operations.first?.errorMessage)
+        await waitUntil { store.interruptedDownloads.isEmpty }
+    }
+
+    func testAFlashCancelledDuringItsResumedDownloadLeavesNoOffer() async throws {
+        let (store, drive, manager, transport) = try await stoppedFlash(then: .hold(at: 2048, carriesOnFrom: 1024))
+        let engine = FlashEngine(store: store, downloads: manager,
+                                 io: FakeFlashDeviceIO(description: device()), hashing: store.hashing)
+        store.flashEngine = engine
+        let flash = request(drive: drive)
+        await engine.enqueue(flash)
+        await waitUntil { transport.starts(self.makeRelease().fileName).count == 2 }
+
+        store.cancelOperation(id: flash.id)
+        await engine.drain()
+
+        XCTAssertEqual(store.operations.first?.phase, .cancelled)
+        await waitUntil { store.interruptedDownloads.isEmpty }
+    }
+
     func testVerificationCanBeSkipped() async throws {
         let (store, drive) = await makeStore()
         let io = FakeFlashDeviceIO(description: device())

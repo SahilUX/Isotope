@@ -151,7 +151,9 @@ An HTTP error on a resumed transfer throws `PartialRefused`, which clears the re
 
 **Resuming (F86).** `ConfirmedUpdate` (IsotopeCore) is what a confirmation agreed to: cache key, version, installed ISO, keep-old-versions, keep-as-pinned and ISO folder. `UpdateRequest.confirmed` builds it, and `InterruptedDownload` stores it in optional fields, so a manifest from an earlier build loads and yields nil. `ResumeCheck.outcome` compares it with the drive as it is now and answers *go ahead*, *confirm* (with what changed) or *unavailable* (with the obstacle). `AppStore.resumeAnswer` is the only caller. The offer, the failed operation and the automatic resume at launch all go through it, and only *go ahead* yields a request, built from the confirmed values. The drive can still change afterwards; `Replacement` (§29) guards that, by the rules for any confirmed update.
 
-The resume data and the record are dropped as soon as the transfer has the whole file, before it is verified, and when a request without a checksum is for another version than the record's.
+`UpdatePlanItem.nameHolder` is another assignment's different ISO under the new name. `updatePlan` works it out, `UpdateConfirmationSheet` warns about it, and `resumeAnswer` takes it from the plan, so the resume check and the sheet cannot disagree. A tracked holder leads to *confirm*. One set to "Keep as is" leads to *unavailable*, because `Replacement` refuses it whatever is confirmed.
+
+The resume data and the record are dropped as soon as the transfer has the whole file, before it is verified, and when a request without a checksum is for another version than the record's, or the record has none.
 
 `UpdateOperationState.failedDownload` marks an operation whose download failed. `finishOperation` then reads the offers from `DownloadManager` again, which leaves out keys in flight. `listedInterruptedDownloads` hides an offer whose operation is listed, so one download has one row.
 

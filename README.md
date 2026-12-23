@@ -130,7 +130,7 @@ After every check for new releases (at launch, on the timer and when you ask), I
 
 Every assignment has an update policy. **Track latest** is the default: it counts toward staleness and gets update prompts. **Keep as is** pins the assignment, which is never counted as stale, never updated, and whose file is never touched.
 
-Because of this, one Ventoy drive can hold several versions of the same OS: one tracking the latest release, plus any number pinned. When you confirm an update, each item offers *"Keep current version on the drive as a pinned copy"*. Instead of deleting the outgoing ISO, it becomes its own pinned assignment. That's the intended way to accumulate versions deliberately. A resumed download remembers that choice and replaces only the ISO you confirmed. If an earlier version of Isotope started the download, or something changed meanwhile, you confirm the update again.
+Because of this, one Ventoy drive can hold several versions of the same OS: one tracking the latest release, plus any number pinned. When you confirm an update, each item offers *"Keep current version on the drive as a pinned copy"*. Instead of deleting the outgoing ISO, it becomes its own pinned assignment. That's the intended way to accumulate versions deliberately. A resumed download remembers that choice and replaces only the ISO you confirmed. If an earlier version of Isotope started the download, or something changed meanwhile, you confirm the update again. The confirmation warns you when the new ISO has the same file name as one that belongs to another system on the drive, and names both.
 
 ---
 
@@ -249,7 +249,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 473 unit tests in `IsotopeCore`, 585 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 473 unit tests in `IsotopeCore`, 590 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

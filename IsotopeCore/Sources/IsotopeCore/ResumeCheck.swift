@@ -43,22 +43,28 @@ public enum ResumeCheck {
         public var isReadOnly: Bool
         public var needsManualDownload: Bool
         /// Another assignment holds a different ISO under the new one's name.
-        public var newNameIsTaken: Bool
+        public var newNameHolder: NameHolder?
         /// What confirming now would agree to, except the keep-as-pinned
         /// choice. Nil when no release is known.
         public var update: ConfirmedUpdate?
 
         public init(isFlashed: Bool = false, isPinned: Bool = false, isConnected: Bool = true,
                     isReadOnly: Bool = false, needsManualDownload: Bool = false,
-                    newNameIsTaken: Bool = false, update: ConfirmedUpdate?) {
+                    newNameHolder: NameHolder? = nil, update: ConfirmedUpdate?) {
             self.isFlashed = isFlashed
             self.isPinned = isPinned
             self.isConnected = isConnected
             self.isReadOnly = isReadOnly
             self.needsManualDownload = needsManualDownload
-            self.newNameIsTaken = newNameIsTaken
+            self.newNameHolder = newNameHolder
             self.update = update
         }
+    }
+
+    public enum NameHolder: Sendable {
+        case tracked
+        /// Never replaced, whatever is confirmed (PRD F33).
+        case keptAsIs
     }
 
     public enum Outcome: Equatable, Sendable {
@@ -74,7 +80,7 @@ public enum ResumeCheck {
     }
 
     public enum Obstacle: CaseIterable, Sendable {
-        case notRegistered, flashedDrive, pinned, noRelease, manualDownload, disconnected, readOnly
+        case notRegistered, flashedDrive, pinned, noRelease, manualDownload, disconnected, readOnly, newNameKeptAsIs
     }
 
     /// `current` is nil when the drive or the assignment is gone.
@@ -86,6 +92,7 @@ public enum ResumeCheck {
         guard let update = current.update else { return .unavailable(.noRelease) }
         guard current.isConnected else { return .unavailable(.disconnected) }
         guard !current.isReadOnly else { return .unavailable(.readOnly) }
+        if current.newNameHolder == .keptAsIs { return .unavailable(.newNameKeptAsIs) }
 
         guard let confirmed else { return .confirm(.notRecorded) }
         guard confirmed.cacheKey == update.cacheKey,
@@ -96,6 +103,6 @@ public enum ResumeCheck {
         }
         guard confirmed.keepsOldVersions == update.keepsOldVersions,
               confirmed.isoFolder == update.isoFolder else { return .confirm(.driveSettings) }
-        return current.newNameIsTaken ? .confirm(.newNameTaken) : .goAhead
+        return current.newNameHolder == nil ? .goAhead : .confirm(.newNameTaken)
     }
 }

@@ -47,7 +47,7 @@ final class ResumeCheckTests: XCTestCase {
 
     func testAFileThatWasNotConfirmedHasToBe() {
         XCTAssertEqual(ResumeCheck.outcome(confirmed: confirmed,
-                                           current: .init(newNameIsTaken: true, update: confirmed)),
+                                           current: .init(newNameHolder: .tracked, update: confirmed)),
                        .confirm(.newNameTaken))
     }
 
@@ -64,5 +64,6 @@ final class ResumeCheckTests: XCTestCase {
         XCTAssertEqual(outcome { $0.update = nil }, .unavailable(.noRelease))
         XCTAssertEqual(outcome { $0.isConnected = false }, .unavailable(.disconnected))
         XCTAssertEqual(outcome { $0.isReadOnly = true }, .unavailable(.readOnly))
+        XCTAssertEqual(outcome { $0.newNameHolder = .keptAsIs }, .unavailable(.newNameKeptAsIs))
     }
 }

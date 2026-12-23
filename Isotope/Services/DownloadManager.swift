@@ -501,13 +501,14 @@ actor DownloadManager: ISOProviding {
     /// the partial file gets one fresh start, from the ranked sources.
     private func download(_ request: ISORequest) async throws -> (file: URL, source: URL?) {
         let key = request.cacheKey
-        // Without a checksum the key is only the address, and another release
-        // there must not be added to this one's bytes.
-        if request.sha256?.isEmpty != false, let version = request.context?.version,
-           let kept = interrupted[key]?.confirmedVersion, kept != version {
-            discardResumable(key: key)
-        }
         var resumeData = loadResumeData(key: key)
+        // Without a checksum the key is only the address, so bytes not known to
+        // be of this release must not be continued.
+        if resumeData != nil, request.sha256?.isEmpty != false, let version = request.context?.version,
+           interrupted[key]?.confirmedVersion != version {
+            discardResumable(key: key)
+            resumeData = nil
+        }
         // After a relaunch the in-memory source is gone; the manifest kept it.
         // The URL may no longer be among the entry's candidates — it is only
         // used to name the host, never to fetch, so that does not matter.

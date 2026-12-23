@@ -249,7 +249,7 @@ final class DownloadReconnectTests: XCTestCase {
 
     // MARK: - Another release at the same address
 
-    private func request(_ name: String, version: String, sha256: String? = nil) -> ISORequest {
+    private func request(_ name: String, version: String?, sha256: String? = nil) -> ISORequest {
         var iso = request(name)
         iso.sha256 = sha256
         iso.context = DownloadContext(driveID: UUID(), driveName: "VENTOY", entryID: "a", channelID: "main",
@@ -278,6 +278,25 @@ final class DownloadReconnectTests: XCTestCase {
         XCTAssertEqual(transport.starts("newer.iso").last, "origin.test")
         XCTAssertEqual(transport.starts("same.iso").last, "resume \(40 * mb)")
         XCTAssertEqual(transport.starts("proven.iso").last, "resume \(40 * mb)", "the checksum is the file")
+    }
+
+    /// Earlier builds did not record the version.
+    func testBytesOfAnUnknownReleaseAreNotCarriedOver() async throws {
+        let stopped = ScriptedTransport.Step.lose(at: 40 * mb, code: NSURLErrorCannotWriteToFile)
+        let sha = "e0e4548df88a35d5854d052281c5deedad16f286f82cb2c23f2f9dea494834ac"
+        transport.script("a.iso", [stopped, .deliver])
+        transport.script("proven.iso", [stopped, .deliver])
+        let manager = makeManager()
+        _ = await failure(manager, request("a.iso", version: nil))
+        _ = await failure(manager, request("proven.iso", version: nil, sha256: sha))
+
+        for iso in [request("a.iso", version: "1"), request("proven.iso", version: "1", sha256: sha)] {
+            let local = try await manager.ensureLocalISO(iso) { _, _ in }
+            await manager.endUse(cacheKey: local.cacheKey)
+        }
+
+        XCTAssertEqual(transport.starts("a.iso"), ["origin.test", "origin.test"])
+        XCTAssertEqual(transport.starts("proven.iso").last, "resume \(40 * mb)")
     }
 
     // MARK: - During the wait

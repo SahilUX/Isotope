@@ -248,13 +248,55 @@ final class ResumeInSessionTests: XCTestCase {
         func sizeOnDrive() -> Int64 { TestFiles.size(volume.appendingPathComponent(newName)) }
         try TestFiles.write(volume.appendingPathComponent(newName), size: 2048)
 
-        guard case .confirm? = store.resumeAnswer(for: failed) else { return XCTFail("nobody was asked") }
+        guard case .confirm(let plan, let reason)? = store.resumeAnswer(for: failed) else {
+            return XCTFail("nobody was asked")
+        }
+        XCTAssertEqual(plan.nameHolders, [.init(fileName: newName.uppercased(), title: "Ubuntu · HWE",
+                                                isKeptAsIs: false)])
+        XCTAssertTrue(reason.contains("Ubuntu · HWE"), reason)
         XCTAssertFalse(store.resumeFailedOperation(failed))
         XCTAssertEqual(sizeOnDrive(), 2048)
 
         confirm(fixture)
         await waitUntil { store.operations.first?.phase == .completed }
         XCTAssertEqual(sizeOnDrive(), 3, "what the transport delivers")
+    }
+
+    /// Confirming would not help: the engine never replaces a kept file.
+    func testAFileOfTheNewNameThatIsKeptAsItIsMakesResumeUnavailable() async throws {
+        let fixture = try await makeFixture()
+        let store = fixture.store
+        let failed = try await failedDownload(in: fixture)
+        let second = try addSecondChannel(to: fixture, holding: InstalledISO(
+            fileName: newName, version: fixture.release.version, placedByApp: true))
+        XCTAssertTrue(store.setUpdatePolicy(.keepAsIs, forAssignment: second, on: fixture.driveID))
+
+        guard case .unavailable(let reason)? = store.resumeAnswer(for: failed) else {
+            return XCTFail("the engine would refuse this")
+        }
+        XCTAssertTrue(reason.contains("Ubuntu · HWE") && reason.contains("Keep as is"), reason)
+        XCTAssertFalse(store.resumeFailedOperation(failed))
+    }
+
+    func testAPlanNamesTheOtherISOItWouldReplace() async throws {
+        let fixture = try await makeFixture(withPipeline: false)
+        let store = fixture.store
+        func holders() -> [UpdatePlanItem.NameHolder] {
+            store.updatePlan(driveID: fixture.driveID, assignmentIDs: [fixture.assignmentID]).nameHolders
+        }
+        XCTAssertEqual(holders(), [])
+
+        let second = try addSecondChannel(to: fixture, holding: InstalledISO(
+            fileName: newName, version: fixture.release.version, placedByApp: false))
+        XCTAssertEqual(holders(), [.init(fileName: newName, title: "Ubuntu · HWE", isKeptAsIs: false)])
+
+        var drive = try XCTUnwrap(store.drive(id: fixture.driveID))
+        drive.assignments[1].installed?.placedByApp = true
+        store.updateDrive(drive)
+        XCTAssertEqual(holders(), [], "the same ISO, from a second channel")
+
+        XCTAssertTrue(store.setUpdatePolicy(.keepAsIs, forAssignment: second, on: fixture.driveID))
+        XCTAssertEqual(holders().map(\.isKeptAsIs), [true])
     }
 
     // MARK: - Asking again

@@ -23,6 +23,11 @@ struct UpdateConfirmationSheet: View {
                 }
             }
             .padding(.top, Space.s)
+            ForEach(plan.nameHolders, id: \.self) { holder in
+                Callout(kind: .warning,
+                        title: holder.isKeptAsIs ? "File name already taken" : "Replaces another ISO",
+                        message: holder.message)
+            }
             if plan.hasUnverified { unverifiedWarning }
             if !plan.manualItems.isEmpty { manualNotice }
         } footer: {
