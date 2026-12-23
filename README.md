@@ -224,7 +224,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 352 unit tests in `IsotopeCore`, 366 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 352 unit tests in `IsotopeCore`, 368 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

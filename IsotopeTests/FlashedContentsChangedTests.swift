@@ -640,12 +640,31 @@ final class FlashedContentsChangedTests: XCTestCase {
         XCTAssertEqual(store.flashOfferHold(for: drive), .contentsChanged(label: "Photos", expected: "Clonezilla Live"))
         XCTAssertFalse(offersFlash(drive, in: store))
 
-        // A scan that could not read everything takes nothing back; a full one does.
-        attach(device(labels: [], layout: [], readable: false), to: drive, in: store)
+        // Neither a scan that could not read everything nor a mounted volume on a
+        // stick with no partitions takes the warning back; a full scan does.
+        attach(device(labels: [], layout: imageShape, readable: false), to: drive, in: store)
+        XCTAssertNotNil(store.flashOfferHold(for: drive))
+        attach(device(labels: ["Photos"], layout: [], scanned: true), to: drive, in: store)
         XCTAssertNotNil(store.flashOfferHold(for: drive))
         attach(device(labels: [], layout: imageShape), to: drive, in: store)
         XCTAssertNil(store.driveIssues[drive.id])
         XCTAssertTrue(offersFlash(drive, in: store))
+    }
+
+    func testAnIncompleteScanDoesNotRaiseTheDataStickWarning() async throws {
+        let store = await makeStore(labelPattern: nil)
+        let drive = try flashedWithoutAPattern(in: store)
+        attach(device(labels: [], layout: dataShape, readable: false), to: drive, in: store)
+        XCTAssertNil(store.driveIssues[drive.id])
+    }
+
+    func testABlankStickTakesTheDataStickWarningBack() async throws {
+        let store = await makeStore(labelPattern: nil)
+        let drive = try flashedWithoutAPattern(in: store)
+        attach(device(labels: ["Photos"], layout: dataShape), to: drive, in: store)
+        XCTAssertNotNil(store.flashOfferHold(for: drive))
+        attach(device(labels: [], layout: [], scanned: true), to: drive, in: store)
+        XCTAssertNil(store.driveIssues[drive.id])
     }
 
     func testAnsweringTheDataStickWarningLetsTheUserFlashIt() async throws {
