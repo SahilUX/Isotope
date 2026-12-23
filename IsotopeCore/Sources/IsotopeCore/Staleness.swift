@@ -65,12 +65,29 @@ public extension Staleness {
         // reporting that gap as a state of the row means reporting it forever,
         // beside a button that re-downloads the identical file.
         //
-        // The build is only worth raising where the revision cannot answer:
-        // media that is not named the way Microsoft names it, so there is no
-        // revision to compare and a newer build is the only hint that newer
-        // media might exist.
+        // The build is only worth raising where the revision cannot answer on
+        // the installed side: media that is not named the way Microsoft names
+        // it, so there is no revision to compare and a newer build is the only
+        // hint that newer media might exist. (It needs a served revision to
+        // compare against; see below.)
         if let installedRevision, let latestRevision = latest?.mediaRevision,
            installedRevision >= latestRevision {
+            return base
+        }
+        // PRD F70, when no revision is served. That is not only a failed call:
+        // a product edition whose display name carries no feature release
+        // (Windows 11 26H2's `Windows 11 Client - Build …`) never yields one.
+        // Without a served revision nothing says the media was reissued, and
+        // the build inside any ISO trails the serviced build exactly as above,
+        // so a freshly downloaded image would read "Newer build shipped" beside
+        // a button that fetches it again. The build stays on the version line.
+        //
+        // The trade-off, taken on purpose: while an edition's SKU names only a
+        // build, a media reissue (a "v2") cannot be detected and the row says
+        // up to date; and a transient connector failure for an edition that
+        // does serve revisions (Windows 10) also drops a "Newer build shipped"
+        // row to up to date until the next successful check.
+        if let latest, case .windowsRelease = latest.version, latest.mediaRevision == nil {
             return base
         }
         // PRD F43 addendum: only once the releases are level does the build

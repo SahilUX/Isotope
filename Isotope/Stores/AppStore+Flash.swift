@@ -36,6 +36,45 @@ enum FlashedContentsOutcome: Equatable {
     case contentsChanged
 }
 
+// MARK: - Withheld flash offer (PRD F74)
+
+/// Why a registered flashed drive is not offered a flash even though a newer
+/// release exists: what is on the device no longer fits what it is recorded as
+/// holding, so "Flash Update" would erase something Isotope has not seen.
+enum FlashOfferHold: Equatable, Sendable {
+    /// The device carries a Ventoy layout. Never cleared by the user; the stick
+    /// has to stop being a Ventoy drive first.
+    case ventoyLayout(deviceName: String)
+    /// A label that fits neither the recorded entry nor Ventoy. Cleared by the
+    /// user choosing what the device should hold (`setFlashedAssignment`), or
+    /// by the label fitting again.
+    case contentsChanged(label: String, expected: String)
+
+    var reason: String {
+        switch self {
+        case .ventoyLayout(let name):
+            return "“\(name)” is set up as a Ventoy drive now. Isotope will not offer to flash it, because that would erase Ventoy and everything on it."
+        case .contentsChanged(let label, let expected):
+            return "This device reports “\(label)”, which does not look like \(expected) any more, so Isotope offers no update until you confirm what it should hold."
+        }
+    }
+
+    var isVentoyLayout: Bool {
+        if case .ventoyLayout = self { return true }
+        return false
+    }
+
+    /// What the user can do about it.
+    var guidance: String {
+        switch self {
+        case .ventoyLayout:
+            return "Register it as a Ventoy drive instead (unregister this entry first), or erase it in Disk Utility if you want to reuse it for a flashed image."
+        case .contentsChanged:
+            return "Choose an image with Change Image (choosing the same one again is fine) to confirm what this device should hold, or unregister it. Nothing on it has been touched."
+        }
+    }
+}
+
 // MARK: - Confirmation plan (PRD F29/F30)
 
 /// What the flash confirmation dialog spells out before a single byte is
@@ -61,9 +100,12 @@ struct FlashPlan: Identifiable, Sendable {
     /// reason and offers no Flash button.
     var gateFailure: FlashGateFailure?
     var localFile: URL? = nil
+    /// PRD F74: set when the device's contents no longer fit its registration.
+    /// Like `gateFailure`, it leaves the dialog with no Flash button.
+    var hold: FlashOfferHold? = nil
 
     var deviceSizeBytes: Int64 { device.sizeBytes }
-    var canFlash: Bool { gateFailure == nil }
+    var canFlash: Bool { gateFailure == nil && hold == nil }
 }
 
 // MARK: - Store surface
@@ -130,12 +172,61 @@ extension AppStore {
     /// not evidence that the contents changed.
     @discardableResult
     func reconcileFlashedContents(driveID: UUID, labels: [String],
+                                  partitionLabels: [String] = [],
+                                  partitions: [PartitionInfo] = [],
+                                  deviceSizeBytes: Int64 = 0,
+                                  scanComplete: Bool = true,
+                                  scanned: Bool = false,
                                   probedVersion: VersionToken? = nil,
                                   now: Date = Date()) -> FlashedContentsOutcome {
         guard let drive = self.drive(id: driveID), drive.isFlashed,
               let assignment = drive.singleAssignment,
               let entry = entry(id: assignment.entryID)
         else { return .noEvidence }
+
+        // While Isotope itself is writing, verifying or finishing a flash, the
+        // device is mid-change: the mount its own `remount` provokes would look
+        // like a stick re-imaged elsewhere and write a history line that says
+        // Isotope did not write it, moments before the real one. The download
+        // phase is not skipped: the engine's second gate check relies on it.
+        if flashContentsAreBeingWritten(driveID: driveID) { return .noEvidence }
+
+        // PRD F74: a Ventoy layout is positive evidence on its own, whatever
+        // the entry's label pattern says (or whether it has one), and nothing a
+        // probe could read off such a stick would make a flash safe.
+        //
+        // `partitionLabels` are the names DiskArbitration gives every partition
+        // whether or not macOS mounted it: a Ventoy stick's EFI partition
+        // ("VTOYEFI") is normally never mounted, so mounted `labels` alone
+        // would miss it.
+        //
+        // DiskArbitration names no EFI-type partition, so "VTOYEFI" is not seen
+        // on a real stick; `partitions` carries the layout (a 32 MiB EFI
+        // partition at the end of the device, behind a larger partition 1) for
+        // that case, judged against `deviceSizeBytes`.
+        let everyLabel = labels + partitionLabels.filter { !labels.contains($0) }
+        let namedVentoy = VentoyLayout.looksLikeVentoy(volumeLabels: everyLabel)
+        if namedVentoy || VentoyLayout.looksLikeVentoy(partitions: partitions,
+                                                       deviceSizeBytes: deviceSizeBytes) {
+            let shown = namedVentoy ? everyLabel : everyLabel + [VentoyLayout.structuralDescription]
+            setIssue(.ventoyLayout(label: shown.joined(separator: ", "), expected: entry.name),
+                     for: driveID)
+            return .contentsChanged
+        }
+        // A Ventoy warning is retained until *positive* evidence rules Ventoy out:
+        // a scan that read every partition (`scanComplete`) and found something
+        // else, named or not, or a scan that read the whole device and found it
+        // blank (`scanned` with no partitions). A sweep that sees nothing, only
+        // part of the device, or a device that was never scanned leaves it standing.
+        if driveIssues[driveID]?.isVentoyLayout == true {
+            if scanComplete, !everyLabel.isEmpty || !partitions.isEmpty || scanned {
+                setIssue(nil, for: driveID)
+            } else {
+                // Still standing: this sweep cannot say, and nothing else it saw
+                // (a label that fits no record, a probe) may replace or lift it.
+                return .contentsChanged
+            }
+        }
 
         let hasLabelEvidence = entry.volumeLabelPattern(forChannel: assignment.channelID) != nil
             && !labels.isEmpty
@@ -145,6 +236,15 @@ extension AppStore {
         if hasLabelEvidence {
             guard let found = VolumeLabelMatcher.match(labels: labels, entry: entry,
                                                        channelID: assignment.channelID) else {
+                // Nothing is recorded as installed, so there is nothing for the
+                // label to contradict: no warning, and none left over from an
+                // earlier record the user has since dropped.
+                guard assignment.installed != nil else {
+                    if driveIssues[driveID] != nil, driveIssues[driveID]?.isVentoyLayout == false {
+                        setIssue(nil, for: driveID)
+                    }
+                    return .noEvidence
+                }
                 setIssue(.contentsChanged(label: labels.joined(separator: ", "),
                                           expected: entry.name), for: driveID)
                 return .contentsChanged
@@ -183,6 +283,63 @@ extension AppStore {
         return VolumeContentProbe.version(probes: probes, volumes: device.volumeMountPoints)
     }
 
+    /// PRD F74: whether Isotope itself is in the middle of replacing the
+    /// device's contents (writing, reading back, or finishing), as opposed to
+    /// downloading the image or waiting for the confirmation to be used.
+    func flashContentsAreBeingWritten(driveID: UUID) -> Bool {
+        operations.contains { operation in
+            guard operation.driveID == driveID else { return false }
+            switch operation.phase {
+            case .flashing, .verifyingDevice, .finishing: return true
+            default: return false
+            }
+        }
+    }
+
+    /// Re-runs the attach-time check against the device as it is attached right
+    /// now, for when the record changed rather than the stick.
+    func recheckFlashedContents(driveID: UUID) {
+        guard let drive = drive(id: driveID), let device = attachedDevice(for: drive) else { return }
+        reconcileFlashedContents(driveID: driveID, labels: device.volumeNames,
+                                 partitionLabels: device.partitionLabels,
+                                 partitions: device.partitions,
+                                 deviceSizeBytes: device.sizeBytes,
+                                 scanComplete: device.partitionsReadable,
+                                 scanned: device.partitionsScanned,
+                                 probedVersion: probedVersion(for: drive, device: device))
+    }
+
+    /// PRD F74: whether a registered flashed drive may be offered a flash right
+    /// now. Nil means "yes, as before". Derived from the attached device's
+    /// labels and the F40 issue, never stored, so nothing is persisted and a
+    /// stale answer cannot outlive the stick.
+    ///
+    /// The "contents changed" hold applies only when something is recorded as
+    /// installed — that is what a flash *update* would overwrite. A registration
+    /// that has never been flashed has no record to contradict, so its first
+    /// flash is still offered (the confirmation names the device either way).
+    ///
+    /// `ignoringFlashInFlight` is for the engine's own re-check: a contents
+    /// warning is hidden while Isotope's flash is running because that flash
+    /// replaces the contents, but a warning that appears *after* the user
+    /// confirmed is exactly what that re-check is for.
+    func flashOfferHold(for drive: ManagedDrive, ignoringFlashInFlight: Bool = false) -> FlashOfferHold? {
+        guard drive.isFlashed, let device = attachedDevice(for: drive) else { return nil }
+        // A Ventoy warning that was raised stays a Ventoy hold until positive
+        // non-Ventoy evidence clears it (`reconcileFlashedContents`), so one
+        // sweep that sees no labels cannot demote it to a hold the user can
+        // answer with Change Image, or drop it altogether.
+        if device.looksLikeVentoy || driveIssues[drive.id]?.isVentoyLayout == true {
+            return .ventoyLayout(deviceName: device.displayName)
+        }
+        // `visibleIssue`, not `driveIssues`: while Isotope's own flash is
+        // replacing those contents the warning is moot, and so is the hold.
+        let issue = ignoringFlashInFlight ? driveIssues[drive.id] : visibleIssue(for: drive)
+        guard case .contentsChanged(let label, let expected)? = issue,
+              drive.singleAssignment?.installed != nil else { return nil }
+        return .contentsChanged(label: label, expected: expected)
+    }
+
     // MARK: Registration (PRD F28)
 
     @discardableResult
@@ -200,6 +357,16 @@ extension AppStore {
         }) {
             throw FlashRegistrationError.alreadyRegistered(existing.displayName)
         }
+        let drive = flashedDriveRecord(device: device, hardwareID: hardwareID, entryID: entryID,
+                                       channelID: channelID, detected: detected)
+        addDrive(drive)
+        return drive
+    }
+
+    /// The record registration would store for `device`, without storing it, so
+    /// a caller can ask the identity questions before anything is registered.
+    func flashedDriveRecord(device: FlashDevice, hardwareID: HardwareID, entryID: String,
+                            channelID: String, detected: VolumeLabelMatch? = nil) -> ManagedDrive {
         // PRD F40: when the stick's label already identifies this image, record
         // it as installed rather than starting the drive at "never flashed".
         // `placedByApp: false` — Isotope did not write it, it only recognised it.
@@ -207,29 +374,46 @@ extension AppStore {
             guard match.entryID == entryID else { return nil }
             return InstalledISO(fileName: match.label, version: match.version, placedByApp: false)
         }
-        let drive = ManagedDrive(volumeUUID: device.volumeUUIDs.first ?? "",
-                                 displayName: device.displayName,
-                                 bookmark: Data(),           // PRD F28: no folder, no bookmark
-                                 assignments: [Assignment(entryID: entryID, channelID: channelID,
-                                                          installed: installed)],
-                                 lastSeenAt: Date(),
-                                 capacityBytes: device.sizeBytes,
-                                 kind: .flashed,
-                                 hardwareID: hardwareID,
-                                 lastBSDName: device.bsdName)
-        addDrive(drive)
-        return drive
+        return ManagedDrive(volumeUUID: device.volumeUUIDs.first ?? "",
+                            displayName: device.displayName,
+                            bookmark: Data(),           // PRD F28: no folder, no bookmark
+                            assignments: [Assignment(entryID: entryID, channelID: channelID,
+                                                     installed: installed)],
+                            lastSeenAt: Date(),
+                            capacityBytes: device.sizeBytes,
+                            kind: .flashed,
+                            hardwareID: hardwareID,
+                            lastBSDName: device.bsdName)
     }
 
     /// PRD F26: a flashed drive holds one image, so changing it replaces the
     /// assignment rather than adding a second one.
+    ///
+    /// PRD F74: this is also how the user answers a "contents changed" warning.
+    /// Choosing the image the drive is already recorded as holding, while its
+    /// flash offer is held back for changed contents, drops the stale record
+    /// ("Never flashed") instead of being a no-op; choosing a different image
+    /// replaces the record as always, and the device is re-checked against it.
+    /// A Ventoy layout is not something the user can answer away.
     func setFlashedAssignment(entryID: String, channelID: String, on driveID: UUID) {
         guard var drive = drive(id: driveID), drive.isFlashed else { return }
-        guard drive.assignments.first?.entryID != entryID
-                || drive.assignments.first?.channelID != channelID else { return }
+        let same = drive.assignments.first?.entryID == entryID
+            && drive.assignments.first?.channelID == channelID
+        if same {
+            guard case .contentsChanged? = flashOfferHold(for: drive),
+                  !drive.assignments.isEmpty else { return }
+            drive.assignments[0].installed = nil
+            updateDrive(drive)
+            // The warning was about the record just dropped; it must not come
+            // back on the next sweep (it cannot: nothing is recorded now).
+            setIssue(nil, for: driveID)
+            return
+        }
         drive.assignments = [Assignment(entryID: entryID, channelID: channelID)]
         drive.enforceAssignmentInvariant()
         updateDrive(drive)
+        if driveIssues[driveID]?.isVentoyLayout == false { setIssue(nil, for: driveID) }
+        recheckFlashedContents(driveID: driveID)
     }
 
     /// Entries a flashed drive may be assigned (PRD F32).
@@ -263,20 +447,74 @@ extension AppStore {
                          isoSizeBytes: sizeBytes,
                          isVerifiable: release.isVerifiable,
                          gateFailure: FlashSafetyGate.evaluate(device: device.gateDescription(),
-                                                               isoSizeBytes: sizeBytes))
+                                                               isoSizeBytes: sizeBytes),
+                         hold: flashOfferHold(for: drive))
     }
 
     /// PRD F30: this is only ever called from the confirmation dialog's own
     /// button. There is no code path that flashes without it.
-    func startFlash(_ plan: FlashPlan, verify: Bool) {
-        guard plan.canFlash, let engine = flashEngine else { return }
+    ///
+    /// Returns why nothing was started when the plan, or the state it was built
+    /// from, no longer allows it, so the caller can say so instead of leaving a
+    /// dismissed dialog and no explanation. Nil means the flash was queued (or
+    /// there is no engine to queue it on).
+    @discardableResult
+    func startFlash(_ plan: FlashPlan, verify: Bool) -> String? {
+        if let reason = flashStartRefusal(plan) { return reason }
+        guard let engine = flashEngine else { return nil }
+        // Without a USB identity there is nothing to hold the stick to.
+        guard let hardwareID = plan.device.hardwareID else {
+            return "“\(plan.device.displayName)” does not report a USB identity, so Isotope cannot tell it from another device at the same address. Nothing was written."
+        }
         let request = FlashRequest(driveID: plan.driveID, driveName: plan.driveName,
                                    assignmentID: plan.assignmentID, entryID: plan.entryID,
                                    channelID: plan.channelID, title: plan.title,
                                    release: plan.release, bsdName: plan.device.bsdName,
                                    deviceName: plan.device.displayName,
-                                   verifyAfterWrite: verify, localFile: plan.localFile)
+                                   verifyAfterWrite: verify, localFile: plan.localFile,
+                                   expectedHardwareID: hardwareID,
+                                   expectedSizeBytes: plan.device.sizeBytes)
         Task { await engine.enqueue(request) }
+        return nil
+    }
+
+    /// Why a confirmed plan may no longer start, from the plan and the store's
+    /// current state; nil when it may. Has no side effects.
+    func flashStartRefusal(_ plan: FlashPlan) -> String? {
+        if let failure = plan.gateFailure { return failure.reason }
+        if let hold = plan.hold { return hold.reason }
+        // PRD F74: the plan is a display object that may be minutes old, and the
+        // stick may have been swapped or re-labelled since it was built. A
+        // local-file flash is the user naming both the file and the device, so
+        // only the engine's own gates (which include the Ventoy layout) apply.
+        if plan.localFile == nil, let drive = drive(id: plan.driveID),
+           let hold = flashOfferHold(for: drive) { return hold.reason }
+        // The same stick that was confirmed must still be the one behind that
+        // BSD name: a BSD name is reassigned freely, and a swap during the
+        // confirmation would otherwise erase the other stick (the engine checks
+        // again with a fresh enumeration, and a third time after the prompt).
+        if let drive = drive(id: plan.driveID) {
+            return flashIdentityRefusal(plan, for: drive)
+        }
+        return nil
+    }
+
+    /// Whether `drive`, as the store sees it attached right now, is the device
+    /// at the plan's BSD name with the plan's identity.
+    func flashIdentityRefusal(_ plan: FlashPlan, for drive: ManagedDrive) -> String? {
+        guard let current = attachedDevice(for: drive), current.bsdName == plan.device.bsdName,
+              current.hardwareID == plan.device.hardwareID else {
+            return "“\(plan.device.displayName)” is not the device you confirmed any more. Nothing was written. Check the device and confirm again."
+        }
+        return nil
+    }
+
+    /// PRD F74: why a flash that was confirmed some time ago should no longer
+    /// go ahead, from the store's current state; nil when nothing has changed.
+    /// The engine asks at its second gate check, after the download.
+    func flashOfferWithdrawnReason(driveID: UUID) -> String? {
+        guard let drive = drive(id: driveID) else { return nil }
+        return flashOfferHold(for: drive, ignoringFlashInFlight: true)?.reason
     }
 
     // MARK: Engine callbacks

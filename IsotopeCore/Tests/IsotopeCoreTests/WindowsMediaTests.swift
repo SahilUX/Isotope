@@ -171,11 +171,33 @@ final class WindowsMediaTests: XCTestCase {
         XCTAssertEqual(staleness, .buildBehind)
     }
 
-    func testAnUnknownServedRevisionLeavesTheBuildAsTheOnlySignal() {
+    func testNoServedRevisionRaisesNoBuildAdvisory() {
+        // PRD F70: with no revision served there is nothing to say the media
+        // was reissued, and the build inside an ISO trails the serviced build
+        // by design. The build stays on the version line, not in the state.
         let staleness = Staleness.evaluate(
             assignment: assignment(fileName: "Win11_25H2_English_x64v2.iso", build: "26200.6584"),
             latest: release(revision: nil, build: "26200.9168"))
-        XCTAssertEqual(staleness, .buildBehind)
+        XCTAssertEqual(staleness, .upToDate)
+        XCTAssertFalse(staleness.needsUpdate)
+    }
+
+    func testAFreshWindows11_26H2DownloadIsUpToDateWhenNoRevisionIsServed() {
+        // Edition 3813 names a build, not a release, so there is no revision.
+        // The image carries 26300.9457; release health says 26300.10075.
+        let staleness = Staleness.evaluate(
+            assignment: assignment(fileName: "Win11_26H2_English_x64.iso", release: "26H2",
+                                   build: "26300.9457"),
+            latest: release("26H2", revision: nil, build: "26300.10075"))
+        XCTAssertEqual(staleness, .upToDate)
+        XCTAssertEqual(release("26H2", revision: nil, build: "26300.10075").displayVersion,
+                       "26H2 (build 26300.10075)")
+    }
+
+    func testAnOlderReleaseIsStillStaleWhenNoRevisionIsServed() {
+        XCTAssertEqual(Staleness.evaluate(
+            assignment: assignment(fileName: "Win11_25H2_English_x64.iso", build: "26200.9168"),
+            latest: release("26H2", revision: nil, build: "26300.10075")), .stale)
     }
 
     func testMediaAheadOfTheServedRevisionIsUpToDate() {

@@ -80,6 +80,8 @@ final class AppStore {
     var localFiles: [LocalFile] = []
 
     var selection: SidebarSelection? = .drives
+    /// The About sheet, opened from Settings or the app menu. UI state only, never saved.
+    var presentingAbout = false
 
     /// PRD F12: default 6 h while the app runs; configurable in Settings.
     var refreshInterval: TimeInterval = 6 * 60 * 60

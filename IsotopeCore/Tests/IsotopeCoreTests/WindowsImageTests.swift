@@ -113,14 +113,19 @@ final class WindowsImageTests: XCTestCase {
     private func windowsAssignment(installedBuild: String?, release: String = "25H2",
                                    policy: UpdatePolicy = .trackLatest) -> Assignment {
         Assignment(entryID: "windows-11", channelID: "default",
-                   installed: InstalledISO(fileName: "Win11_\(release)_English_x64.iso",
+                   installed: InstalledISO(fileName: "my-windows-copy.iso",
                                            version: VersionToken.parse(release),
                                            placedByApp: false, build: installedBuild),
                    updatePolicy: policy)
     }
 
+    /// Served with its media revision, as Windows 10 and any edition whose
+    /// display name carries a release are (PRD F48). Without one the build is
+    /// never raised (PRD F70, see `WindowsMediaTests`). The installed file is
+    /// not Microsoft-named, so the revision cannot answer on its side and the
+    /// build is the comparison under test.
     private func windowsRelease(_ release: String = "25H2", build: String?) -> Release {
-        Release(version: VersionToken.parse(release)!, fileName: "", build: build)
+        Release(version: VersionToken.parse(release)!, fileName: "", build: build, mediaRevision: 1)
     }
 
     func testOlderBuildOfTheCurrentReleaseIsSurfacedButNotAnUpdate() {

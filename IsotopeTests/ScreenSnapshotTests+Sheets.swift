@@ -1,0 +1,60 @@
+import AppKit
+import SwiftUI
+import IsotopeCore
+import XCTest
+@testable import Isotope
+
+/// Sheet states added by the 2026 redesign (40–59). Fixture data only: no
+/// network, no device, and every confirm closure fails the test if it fires.
+extension ScreenSnapshotTests {
+    func testScreensSheets() async throws {
+        _ = try outputDirectory() // Skip before constructing any fixture or window.
+        let f = try await fixture()
+
+        // A second, unregistered stick with no serial number, so the flashed
+        // half of registration lists a device, its detected image and the
+        // weak-identity note. Fixture only: nothing enumerates real devices
+        // under test.
+        f.store.attachedDevices.append(FlashDevice(bsdName: "disk9", displayName: "Spare stick",
+            sizeBytes: 16 << 30, isWholeDisk: true, isExternal: true,
+            isRemovableOrEjectable: true, isUSB: true, isBootDisk: false,
+            hardwareID: HardwareID(vendorID: 0x1234, productID: 0x9999, serialNumber: nil),
+            volumeNames: ["Ubuntu 24.04.3 LTS amd64"], volumeUUIDs: ["FIXTURE-SPARE"]))
+        try capture("40-register-flashed", fixture: f, size: NSSize(width: 520, height: 520)) {
+            RegisterDriveSheet(initialKind: .flashed)
+        }
+
+        let custom = CatalogEntry(id: "custom-fixture", name: "SystemRescue", kind: .custom,
+            homepage: URL(string: "https://example.invalid/systemrescue"),
+            channels: [Channel(id: "default", name: "Default",
+                               provider: .gitHubReleases(repo: "example/systemrescue", assetPattern: #"\.iso$"#))],
+            isBuiltIn: false)
+        try capture("41-custom-source-edit", fixture: f, size: NSSize(width: 560, height: 620)) {
+            CustomSourceSheet(existing: custom)
+        }
+
+        // A mixed plan: one unverified download (no published checksum), one
+        // verified, and the Windows entry that is excluded as a manual download.
+        let unverified = f.field.assignments[0]
+        f.store.setRelease(Release(version: try XCTUnwrap(VersionToken.parse("24.04.4")),
+            isoURL: URL(string: "https://example.invalid/ubuntu.iso"),
+            fileName: "ubuntu-desktop-24.04.4.iso", sha256: nil, sizeBytes: 4 << 30,
+            checkedAt: date), for: unverified.releaseKey)
+        let mixed = f.store.updatePlan(driveID: f.field.id, assignmentIDs: [
+            f.field.assignments[0].id, f.field.assignments[1].id, f.field.assignments[3].id])
+        XCTAssertEqual(mixed.items.count, 3)
+        XCTAssertTrue(mixed.hasUnverified)
+        XCTAssertFalse(mixed.manualItems.isEmpty)
+        try capture("42-update-confirm-mixed", fixture: f, size: NSSize(width: 460, height: 600)) {
+            UpdateConfirmationSheet(plan: mixed) { _ in XCTFail("Snapshot must not update") }
+        }
+
+        // A local image: unverified, with the raw-flash bootability warning.
+        var local = try XCTUnwrap(f.store.flashPlan(driveID: f.rescue.id))
+        local.isVerifiable = false
+        local.localFile = URL(fileURLWithPath: "/nonexistent/fixture/rescue.img")
+        try capture("43-flash-local", fixture: f, size: NSSize(width: 520, height: 600)) {
+            FlashConfirmationSheet(plan: local, verifyByDefault: false) { _ in XCTFail("Snapshot must not flash") }
+        }
+    }
+}

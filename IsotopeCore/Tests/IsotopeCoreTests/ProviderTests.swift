@@ -493,6 +493,80 @@ final class WindowsInfoProviderTests: XCTestCase {
         XCTAssertNil(release.displayDetail)
     }
 
+    // MARK: - Media identity vs the page's release (PRD F48)
+
+    /// The SKU request carries a fresh session id every time, so a stub keyed
+    /// on the full URL can never match it. This answers it by path instead and
+    /// leaves every other request to the plain mock.
+    private final class SKUStubbingClient: HTTPClient, @unchecked Sendable {
+        let inner: MockHTTPClient
+        let skuBody: String
+        init(inner: MockHTTPClient, displayName: String) {
+            self.inner = inner
+            self.skuBody = #"{"Skus":[{"Language":"English","ProductDisplayName":"\#(displayName)"}]}"#
+        }
+        func data(from url: URL, headers: [String: String]) async throws -> HTTPResponse {
+            if url.path.hasSuffix("/getskuinformationbyproductedition") {
+                return HTTPResponse(url: url, statusCode: 200, body: Data(skuBody.utf8))
+            }
+            return try await inner.data(from: url, headers: headers)
+        }
+        func head(for url: URL, headers: [String: String]) async throws -> HTTPResponse {
+            try await inner.head(for: url, headers: headers)
+        }
+    }
+
+    private let mediaCatalog = WindowsMediaCatalog(
+        url: URL(string: "https://connector.example/api")!, productEditionID: "3813")
+
+    private func resolve(pageVersion: String, serving displayName: String) async throws -> Release {
+        let mock = MockHTTPClient()
+        mock.stub(infoURL.absoluteString, text: "Current release: Version \(pageVersion)")
+        mock.stub(buildURL.absoluteString, text: """
+        <tr><td>26H2</td><td>2026-10-13</td><td>26300.9457</td></tr>
+        <tr><td>25H2</td><td>2025-09-30</td><td>26200.9168</td></tr>
+        """)
+        let http = SKUStubbingClient(inner: mock, displayName: displayName)
+        return try await WindowsInfoProvider(http: http).fetchLatest(config: .windowsManual(
+            infoURL: infoURL, downloadPage: downloadPage,
+            buildInfoURL: buildURL, buildPattern: #">{version}<[\s\S]{0,3000}?\b(\d{5}\.\d{1,5})\b"#,
+            mediaCatalog: mediaCatalog))
+    }
+
+    /// A renumbered product edition id: the old one still answers, with the
+    /// previous release. It must not pin the app to that release.
+    func testMediaIdentityOlderThanThePageIsIgnored() async throws {
+        let release = try await resolve(pageVersion: "26H2", serving: "Windows 11 25H2__V2")
+        XCTAssertEqual(release.version.raw, "26H2")
+        XCTAssertNil(release.mediaRevision, "the stale id's revision belongs to the old release")
+        XCTAssertEqual(release.displayDetail, "build 26300.9457", "the build follows the page's release")
+    }
+
+    func testMediaIdentityOfTheSameReleaseAddsItsRevision() async throws {
+        let release = try await resolve(pageVersion: "25H2", serving: "Windows 11 25H2__V2")
+        XCTAssertEqual(release.version.raw, "25H2")
+        XCTAssertEqual(release.mediaRevision, 2)
+        XCTAssertEqual(release.displayRelease, "25H2 v2")
+    }
+
+    /// Today's behaviour: Microsoft serving something newer than the page's
+    /// prose says wins, with its revision.
+    func testMediaIdentityNewerThanThePageStillWins() async throws {
+        let release = try await resolve(pageVersion: "25H2", serving: "Windows 11 26H2__V2")
+        XCTAssertEqual(release.version.raw, "26H2")
+        XCTAssertEqual(release.mediaRevision, 2)
+        XCTAssertEqual(release.displayDetail, "build 26300.9457")
+    }
+
+    /// Edition 3813 names a build, not a feature release. That says nothing, so
+    /// the page's release stands with no revision.
+    func testADisplayNameWithNoReleaseLeavesThePageRelease() async throws {
+        let release = try await resolve(pageVersion: "26H2", serving: "Windows 11 Client - Build 26300.9457")
+        XCTAssertEqual(release.version.raw, "26H2")
+        XCTAssertNil(release.mediaRevision)
+        XCTAssertEqual(release.displayDetail, "build 26300.9457")
+    }
+
     func testUnrecognisedPageFails() async {
         let http = MockHTTPClient()
         http.stub(infoURL.absoluteString, text: "<html>no builds here</html>")
