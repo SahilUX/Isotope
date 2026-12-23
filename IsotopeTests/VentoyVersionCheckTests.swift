@@ -172,8 +172,12 @@ final class VentoyVersionCheckTests: XCTestCase {
         store.attachedDevices = [mine, other]
         store.drivesWithOperationsInFlight.insert(flashed.id)
         XCTAssertNil(store.ventoyCheckBlocker(for: drive))
-        // The same physical stick registered both ways: blocked.
-        let twin = try store.registerFlashedDrive(device: mine, entryID: "x", channelID: "y")
+        // The same physical stick registered both ways: blocked. Registration refuses
+        // a Ventoy layout, so it was registered before the stick became a Ventoy drive.
+        var before = mine
+        before.volumeNames = []
+        before.volumeUUIDs = []
+        let twin = try store.registerFlashedDrive(device: before, entryID: "x", channelID: "y")
         store.drivesWithOperationsInFlight = [twin.id]
         XCTAssertNotNil(store.ventoyCheckBlocker(for: drive))
     }
