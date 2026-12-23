@@ -373,7 +373,10 @@ public enum VentoyEFIImage {
                 searchedFrom = at   // the line is still arriving
                 return false
             }
-            result = VentoyVersion.parse(grubConfig: String(decoding: text[..<newline], as: UTF8.self))
+            // Only its own line: parsing from the start each time would take
+            // seconds on a file that names the marker thousands of times.
+            let lineStart = text[..<at].lastIndex(where: { $0 == 0x0A || $0 == 0x0D }).map { $0 + 1 } ?? 0
+            result = VentoyVersion.parse(grubConfig: String(decoding: text[lineStart..<newline], as: UTF8.self))
             if result != nil { return true }
             // This occurrence was a comment or not an assignment; look past it.
             searchedFrom = newline

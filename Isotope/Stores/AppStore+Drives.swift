@@ -582,11 +582,15 @@ enum ISODeletionError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .blocked(let reason):
-            // Lower-case the first word (reasons read "Wait for…"), but not a name
-            // ("Isotope is…"), and end with exactly one full stop.
-            var text = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
-            if !text.hasPrefix("Isotope"), let first = text.first { text = first.lowercased() + text.dropFirst() }
-            return "The ISO was not deleted: \(text)."
+            return "The ISO was not deleted: \(Self.midSentence(reason))."
         }
+    }
+
+    /// A blocker's reason as the end of a sentence, without its full stop: the
+    /// first word in lower case ("wait for…") unless it is a name ("Isotope is…").
+    static func midSentence(_ reason: String) -> String {
+        let text = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
+        guard !text.hasPrefix("Isotope"), let first = text.first else { return text }
+        return first.lowercased() + text.dropFirst()
     }
 }

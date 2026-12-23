@@ -467,7 +467,7 @@ struct AssignmentFacts {
             return "Nothing is installed for this assignment, so only the tracking is removed."
         }
         if let blocker = deleteBlocker {
-            return "“\(fileName)” stays on the drive: \(blocker.lowercased())."
+            return "“\(fileName)” stays on the drive: \(ISODeletionError.midSentence(blocker))."
         }
         let size = isoSizeText(store.isoSize(fileName: fileName, on: driveID))
         let freed = size.isEmpty ? "" : ", freeing\(size.dropFirst(2))"

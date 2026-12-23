@@ -203,7 +203,9 @@ final class DeviceEnumerator {
 
     /// The device a registered flashed drive is currently attached at, matched
     /// by hardware identity (PRD F27) — BSD names are reassigned freely, so the
-    /// stored `lastBSDName` is never trusted as identity.
+    /// stored `lastBSDName` is never trusted as identity. When identical sticks
+    /// match, this returns the first; `AppStore.attachedDevice(for:)` prefers the
+    /// one last seen at that name.
     nonisolated func device(matching drive: ManagedDrive, in devices: [FlashDevice]) -> FlashDevice? {
         Self.device(matching: drive, in: devices)
     }

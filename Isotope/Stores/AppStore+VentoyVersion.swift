@@ -273,8 +273,9 @@ extension AppStore {
     /// A flash is in flight on this stick. Judged by the disks the in-flight
     /// flashes are actually writing to (`flashTargetDisks`), not only by where a
     /// registration thinks its device is, so a read can never start on a disk with
-    /// a flash in flight. A registration marked busy with no recorded target, or a
-    /// disk that cannot be named, blocks conservatively.
+    /// a flash in flight. `beginFlashOperation` records the target
+    /// together with the busy mark. A Ventoy drive whose own disk cannot be named
+    /// is blocked by any flash.
     ///
     /// `foundDisk` is the disk the reader found. The device list can lag behind
     /// it, so a flash on either that disk or the listed one blocks.
@@ -291,7 +292,7 @@ extension AppStore {
 
     /// Starts a check. The disk is reserved here, on the main actor, before the
     /// reader or `authopen` runs, and released when the reader returns (the
-    /// descriptor closed), or at once if the drive is unplugged or unregistered.
+    /// descriptor closed), also when the drive is unplugged meanwhile.
     /// The returned task finishes when the result has been recorded (tests
     /// await it); nil when the check is not allowed.
     @discardableResult
