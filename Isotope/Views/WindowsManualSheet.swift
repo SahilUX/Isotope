@@ -15,6 +15,7 @@ struct WindowsManualSheet: View {
     @State private var hash: String?
     @State private var isHashing = false
     @State private var hashError: String?
+    @State private var placeRefusal: String?
     /// PRD F49: where the opt-in "ask Microsoft directly" attempt has got to.
     @State private var flow = WindowsAutoDownloadFlow()
 
@@ -325,6 +326,7 @@ struct WindowsManualSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HelpText("Compare this with the checksum Microsoft publishes for the build you downloaded. Isotope cannot verify it for you.")
             }
+            if let placeRefusal { Callout(kind: .warning, title: placeRefusal) }
             if let hashError {
                 Callout(kind: .warning, title: hashError)
                     .padding(.top, Space.xs)
@@ -388,7 +390,10 @@ struct WindowsManualSheet: View {
 
     private func place() {
         guard let selected else { return }
-        store.placeManualISO(selected, for: item)
+        guard store.placeManualISO(selected, for: item) else {
+            placeRefusal = AppStore.ventoyReadHoldReason + "."
+            return
+        }
         dismiss()
     }
 

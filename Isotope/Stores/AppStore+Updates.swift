@@ -240,17 +240,20 @@ extension AppStore {
     }
 
     /// PRD §5.4: the user fetched a Windows ISO by hand; place it with the
-    /// normal pre-flight/copy/rename pipeline.
-    func placeManualISO(_ found: FoundISO, for item: UpdatePlanItem) {
+    /// normal pre-flight/copy/rename pipeline. False when the start was refused
+    /// because a Ventoy read has the drive (PRD F76).
+    @discardableResult
+    func placeManualISO(_ found: FoundISO, for item: UpdatePlanItem) -> Bool {
         let request = UpdateRequest(driveID: item.driveID, driveName: item.driveName,
                                     assignmentID: item.id, entryID: item.entryID,
                                     channelID: item.channelID, title: item.title,
                                     release: item.release)
-        guard admitUpdate(request) else { return }
+        guard admitUpdate(request) else { return false }
         let engine = updateEngine
         launchAdmitted([request.id], work: engine.map { engine in
             { await engine.enqueueManual(request, sourceFile: found.url, fileName: found.fileName) }
         })
+        return true
     }
 
     /// The vendor page a manual entry sends the user to.
