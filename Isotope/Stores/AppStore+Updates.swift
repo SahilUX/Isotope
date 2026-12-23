@@ -200,7 +200,7 @@ struct UpdatePlanItem: Identifiable, Sendable {
 
         var message: String {
             isKeptAsIs
-                ? "“\(fileName)” is already on the drive and belongs to \(title), which is set to “Keep as is”, so it is not replaced. Move or rename that file first."
+                ? "“\(fileName)” is already on the drive and belongs to \(title), which is set to “Keep as is”, so it is not replaced. Move or rename that file, then rescan the drive."
                 : "“\(fileName)” is already on the drive and belongs to \(title). The new ISO has the same name and replaces it."
         }
     }
