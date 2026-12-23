@@ -1,7 +1,7 @@
 import XCTest
 @testable import IsotopeCore
 
-/// The volume names here were read from each image's ISO 9660 primary volume
+/// The names in `current` were read from each image's ISO 9660 primary volume
 /// descriptor on 2026-12-23. A flashed stick whose name fits no pattern of its
 /// entry reads as "Contents changed", and its update is held (PRD F40, F74).
 final class CatalogVolumeLabelTests: XCTestCase {
@@ -23,13 +23,13 @@ final class CatalogVolumeLabelTests: XCTestCase {
         ("COS_202611", "cachyos", "desktop", nil),
         ("COS_202606", "cachyos", "handheld", nil),
         ("Fedora-KDE-Live-45", "fedora-kde", "default", "45"),
-        ("15_2_RELEASE_AMD64_DVD", "freebsd", "dvd1", nil),
-        ("15_2_RELEASE_AMD64_CD", "freebsd", "disc1", nil),
+        ("15_2_RELEASE_AMD64_DVD", "freebsd", "dvd1", "15.2"),
+        ("15_2_RELEASE_AMD64_CD", "freebsd", "disc1", "15.2"),
         ("Gentoo-amd64-20261220", "gentoo", "minimal", nil),
         ("gentoo-amd64-livegui", "gentoo", "livegui", nil),
         ("GHOSTBSD", "ghostbsd", "default", nil),
         ("Linux Mint 27 MATE 64-bit", "linux-mint-mate", "default", "27"),
-        ("QUBES-R4-3-2-X86-64", "qubes-os", "default", nil),
+        ("QUBES-R4-3-2-X86-64", "qubes-os", "default", "4.3.2"),
         ("Ubuntu-Cinnamon 26.04.1 LTS x64", "ubuntu-cinnamon", "lts", "26.04.1"),
         ("MT86PLUS_64", "memtest86plus", "default", nil),
         ("Fedora-Xfce-Live-45", "fedora-spins", "xfce", "45"),
@@ -58,7 +58,8 @@ final class CatalogVolumeLabelTests: XCTestCase {
         }
     }
 
-    func testNamesFromEarlierImagesStillMatch() throws {
+    /// Names the patterns accepted before 2026-12-23, not names read from images.
+    func testNamesAcceptedBeforeStillMatch() throws {
         let catalog = try bundledCatalog()
         let earlier = [("alpine-standard-3.22.1 x86_64", "alpine"), ("CACHY_202608", "cachyos"),
                        ("Fedora-KDE-Desktop-Live-44", "fedora-kde"), ("FreeBSD_Install", "freebsd"),
@@ -77,9 +78,15 @@ final class CatalogVolumeLabelTests: XCTestCase {
         let catalog = try bundledCatalog()
         for label in ["COS", "COS_2026", "COS_202611_BACKUP", "MyCOS_202611", "15_2_RELEASE_AMD64",
                       "15_2_RELEASE_AMD64_DVD2", "gentoo", "ghostbsd", "MT86", "QUBES",
+                      "GHOSTBSD_BK", "gentoo-amd64-backup", "MT86PLUS_64_OLD",
                       "Fedora-KDEM-Live-45", "Fedora-SoaS-Live-45", "UNTITLED", "NO NAME", "BACKUP"] {
             XCTAssertEqual(VolumeLabelMatcher.matches(label: label, in: catalog).map(\.entryID), [], label)
         }
+    }
+
+    func testOneSpinIsNotAnother() throws {
+        let spins = try XCTUnwrap(bundledCatalog().first { $0.id == "fedora-spins" })
+        XCTAssertNil(VolumeLabelMatcher.match(labels: ["Fedora-Cinn-Live-45"], entry: spins, channelID: "xfce"))
     }
 
     /// The compose date is only in the file name. A version read from the
