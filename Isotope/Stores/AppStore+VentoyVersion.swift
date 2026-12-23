@@ -162,8 +162,7 @@ extension AppStore {
         guard let id = download.driveID, let drive = drive(id: id) else { return nil }
         if isVentoyReadHolding(drive) { return Self.ventoyReadHoldReason }
         let updating = operations.contains { $0.isActive && $0.assignmentID == download.assignmentID }
-        return updating || isAdmissionPending(driveID: id, wholeDisk: nil)
-            ? "This ISO is already being updated" : nil
+        return updating ? "This ISO is already being updated" : nil
     }
 
     // MARK: Admission (from the start check until the engine marks it in flight)

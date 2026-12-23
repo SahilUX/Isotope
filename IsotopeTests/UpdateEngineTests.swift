@@ -478,18 +478,47 @@ final class UpdateEngineTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(fixture.store.resumeNeedsConfirmation(download)).contains("can't tell"))
     }
 
-    func testAnOfferWaitsForAndEndsWithTheSameUpdateConfirmedAgain() async throws {
+    func testAnOfferWaitsWhileTheSameISOIsBeingUpdated() async throws {
         let fixture = try await makeFixture(installed: oldISO)
         let download = try interrupted(fixture)
-        fixture.store.interruptedDownloads = [download]
-        fixture.store.startUpdates(fixture.store.updatePlan(driveID: fixture.driveID,
-                                                            assignmentIDs: [fixture.assignmentID]))
+        fixture.store.operations = [UpdateOperationState(
+            id: UUID(), driveID: fixture.driveID, driveName: "VENTOY", assignmentID: fixture.assignmentID,
+            entryID: "ubuntu", channelID: "lts", title: "Ubuntu", fileName: "a.iso", version: "1",
+            phase: .downloading)]
         XCTAssertNotNil(fixture.store.resumeBlocker(download))
         XCTAssertFalse(fixture.store.resumeInterruptedDownload(download))
-        await waitUntil { fixture.store.operations.first?.isActive == false }
+    }
 
-        XCTAssertEqual(fixture.store.operations.count, 1)
+    func testAnOfferEndsWhenTheSameUpdateIsConfirmedAgain() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        fixture.store.interruptedDownloads = [try interrupted(fixture)]
+        await run(fixture)
+        XCTAssertEqual(fixture.store.operations.first?.phase, .completed)
         XCTAssertTrue(fixture.store.interruptedDownloads.isEmpty)
+    }
+
+    func testTwoOffersForOneDriveCanBothResumeAtOnce() async throws {
+        let fixture = try await makeFixture(installed: oldISO)
+        let first = try interrupted(fixture)
+        fixture.store.addCustomEntry(CatalogEntry(
+            id: "debian", name: "Debian", kind: .linux, channels: [
+                Channel(id: "stable", name: "Stable",
+                        provider: .checksumFile(url: URL(string: "https://example.test/debian/SHA256SUMS")!,
+                                                filePattern: #"debian-(\d+)\.iso"#))
+            ], isBuiltIn: false))
+        let assignment = try XCTUnwrap(fixture.store.addAssignment(entryID: "debian", channelID: "stable",
+                                                                   to: fixture.driveID))
+        let release = Release(version: .parse("13")!, isoURL: URL(string: "https://example.test/debian-13.iso"),
+                              fileName: "debian-13.iso", sha256: "feed", sizeBytes: 1)
+        fixture.store.setRelease(release, for: ReleaseKey(entryID: "debian", channelID: "stable"))
+        var second = first
+        second.id = try XCTUnwrap(UpdateEngine.cacheKey(for: release))
+        second.sha256 = release.sha256
+        second.assignmentID = assignment.id
+
+        XCTAssertTrue(fixture.store.resumeInterruptedDownload(first))
+        XCTAssertTrue(fixture.store.resumeInterruptedDownload(second))
+        await waitUntil { fixture.store.operations.filter { $0.phase == .completed }.count == 2 }
     }
 
     func testAnInstalledNameThatDiffersOnlyInCaseIsNotDeletedAfterTheCopy() async throws {
