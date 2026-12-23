@@ -448,7 +448,7 @@
     "organization": "Ubuntu",
     "homepage": "https://ubuntucinnamon.org/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^Ubuntu-Cinnamon (\\d+\\.\\d+(?:\\.\\d+)?)(?: LTS)? amd64",
+    "volumeLabelPattern": "^Ubuntu-Cinnamon (\\d+\\.\\d+(?:\\.\\d+)?)(?: LTS)? (?:amd64|x64)",
     "contentProbes": [
       {
         "path": ".disk/info",
@@ -707,7 +707,7 @@
     "organization": "Linux Mint",
     "homepage": "https://linuxmint.com/download.php",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^Linux Mint (\\d+(?:\\.\\d+)?) Mate",
+    "volumeLabelPattern": "^Linux Mint (\\d+(?:\\.\\d+)?) (?:Mate|MATE)",
     "contentProbes": [
       {
         "path": ".disk/info",
@@ -1212,7 +1212,7 @@
     "organization": "Fedora",
     "homepage": "https://fedoraproject.org/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^Fedora-KDE-Desktop-Live-(\\d+)",
+    "volumeLabelPattern": "^Fedora-KDE-(?:Desktop-)?Live-(\\d+)",
     "channels": [
       {
         "id": "default",
@@ -1391,6 +1391,7 @@
       {
         "id": "xfce",
         "name": "Xfce",
+        "volumeLabelPattern": "^Fedora-Xfce-Live-(\\d+)",
         "provider": {
           "mechanism": "jsonFeed",
           "url": "https://fedoraproject.org/releases.json",
@@ -1411,6 +1412,7 @@
       {
         "id": "cinnamon",
         "name": "Cinnamon",
+        "volumeLabelPattern": "^Fedora-Cinn-Live-(\\d+)",
         "provider": {
           "mechanism": "jsonFeed",
           "url": "https://fedoraproject.org/releases.json",
@@ -1431,6 +1433,7 @@
       {
         "id": "mate",
         "name": "MATE-Compiz",
+        "volumeLabelPattern": "^Fedora-MATE-Live-(\\d+)",
         "provider": {
           "mechanism": "jsonFeed",
           "url": "https://fedoraproject.org/releases.json",
@@ -1451,6 +1454,7 @@
       {
         "id": "lxqt",
         "name": "LXQt",
+        "volumeLabelPattern": "^Fedora-LXQt-Live-(\\d+)",
         "provider": {
           "mechanism": "jsonFeed",
           "url": "https://fedoraproject.org/releases.json",
@@ -1471,6 +1475,7 @@
       {
         "id": "lxde",
         "name": "LXDE",
+        "volumeLabelPattern": "^Fedora-LXDE-Live-(\\d+)",
         "provider": {
           "mechanism": "jsonFeed",
           "url": "https://fedoraproject.org/releases.json",
@@ -1491,6 +1496,7 @@
       {
         "id": "sway",
         "name": "Sway",
+        "volumeLabelPattern": "^Fedora-Sway-Live-(\\d+)",
         "provider": {
           "mechanism": "jsonFeed",
           "url": "https://fedoraproject.org/releases.json",
@@ -1511,6 +1517,7 @@
       {
         "id": "budgie",
         "name": "Budgie",
+        "volumeLabelPattern": "^Fedora-Budgie-Live-(\\d+)",
         "provider": {
           "mechanism": "jsonFeed",
           "url": "https://fedoraproject.org/releases.json",
@@ -1531,6 +1538,7 @@
       {
         "id": "i3",
         "name": "i3",
+        "volumeLabelPattern": "^Fedora-i3-Live-(\\d+)",
         "provider": {
           "mechanism": "jsonFeed",
           "url": "https://fedoraproject.org/releases.json",
@@ -1551,6 +1559,7 @@
       {
         "id": "cosmic",
         "name": "COSMIC",
+        "volumeLabelPattern": "^Fedora-CSMC-Live-(\\d+)",
         "provider": {
           "mechanism": "jsonFeed",
           "url": "https://fedoraproject.org/releases.json",
@@ -1683,7 +1692,7 @@
     "organization": "Enterprise Linux",
     "homepage": "https://www.centos.org/download/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^CentOS-Stream-(\\d+)-BaseOS-x86_64",
+    "volumeLabelPattern": "^CentOS-Stream-\\d+-BaseOS-x86_64",
     "channels": [
       {
         "id": "dvd",
@@ -1832,7 +1841,7 @@
     "organization": "Arch",
     "homepage": "https://cachyos.org/download/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^CACHY_",
+    "volumeLabelPattern": "^(?:CACHY_|COS_\\d{6}$)",
     "channels": [
       {
         "id": "desktop",
@@ -1905,7 +1914,7 @@
     "organization": "Alpine",
     "homepage": "https://alpinelinux.org/downloads/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^alpine-(?:standard|extended|virt)-(\\d+\\.\\d+\\.\\d+)",
+    "volumeLabelPattern": "^alpine-(?:(?:standard|extended|virt)-|(?:std|ext|virt) )(\\d+\\.\\d+\\.\\d+)",
     "channels": [
       {
         "id": "standard",
@@ -1984,7 +1993,7 @@
     "organization": "Gentoo",
     "homepage": "https://www.gentoo.org/downloads/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^Gentoo ",
+    "volumeLabelPattern": "^(?:Gentoo |[Gg]entoo-amd64-)",
     "channels": [
       {
         "id": "minimal",
@@ -2015,7 +2024,7 @@
     "organization": "Qubes",
     "homepage": "https://www.qubes-os.org/downloads/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^Qubes-R(\\d+\\.\\d+(?:\\.\\d+)?)-x86_64",
+    "volumeLabelPattern": "^(?:Qubes-R(\\d+\\.\\d+(?:\\.\\d+)?)-x86_64|QUBES-R\\d+(?:-\\d+)+-X86-64$)",
     "channels": [
       {
         "id": "default",
@@ -2095,13 +2104,12 @@
     "organization": "BSD",
     "homepage": "https://www.freebsd.org/where/",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^FreeBSD_Install$",
+    "volumeLabelPattern": "^(?:FreeBSD_Install|\\d+_\\d+_RELEASE_AMD64_(?:CD|DVD))$",
     "mirrors": [
       {
         "from": "https://download.freebsd.org/",
         "to": [
           "https://ftp.halifax.rwth-aachen.de/freebsd/",
-          "https://mirrors.mit.edu/FreeBSD/",
           "https://mirror.aarnet.edu.au/pub/FreeBSD/",
           "https://ftp.jaist.ac.jp/pub/FreeBSD/",
           "https://ftp.kaist.ac.kr/FreeBSD/"
@@ -2146,7 +2154,7 @@
     "organization": "BSD",
     "homepage": "https://www.ghostbsd.org/download",
     "isBuiltIn": true,
-    "volumeLabelPattern": "^GhostBSD",
+    "volumeLabelPattern": "^(?:GhostBSD|GHOSTBSD)",
     "channels": [
       {
         "id": "default",
@@ -2250,6 +2258,7 @@
     "organization": "Tools & rescue",
     "homepage": "https://www.memtest.org/",
     "isBuiltIn": true,
+    "volumeLabelPattern": "^MT86PLUS_64",
     "channels": [
       {
         "id": "default",
