@@ -218,7 +218,9 @@ final class AppStore {
     /// Every channel that could not be checked failed because the Mac has no
     /// connection. One failure of another kind makes it a source problem.
     var catalogCheckWasOffline: Bool {
-        let failures = checkStatus.values.compactMap(\.errorMessage)
+        let failures = allEntries.flatMap { entry in
+            entry.channels.compactMap { status(for: ReleaseKey(entryID: entry.id, channelID: $0.id)).errorMessage }
+        }
         return !failures.isEmpty && failures.allSatisfy { $0 == CatalogService.offlineMessage }
     }
 

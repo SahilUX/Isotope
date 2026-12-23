@@ -4,15 +4,13 @@ import Foundation
 /// exFAT, NTFS, HFS+ or APFS partition that reaches the end of the device.
 ///
 /// A written image covers only its own size, so its partitions end long before
-/// the end of a stick, and what an image grows on first boot is a Linux
-/// partition. An image as large as the stick it is on is the exception; there a
-/// match only withholds a flash offer.
+/// the end of a stick. Two images match anyway: one that ends within
+/// `endTolerance` of the end of its stick, and one that grew a data partition
+/// on first boot. A match only withholds a flash offer.
 public enum DataStickLayout {
     /// How far short of the end of the device the partition may stop. macOS
     /// leaves 128 MiB free after a volume on a GPT device.
-    static func endTolerance(deviceSizeBytes: Int64) -> Int64 {
-        max(256 * 1024 * 1024, deviceSizeBytes / 100)
-    }
+    static let endTolerance: Int64 = 144 * 1024 * 1024
 
     /// Partition types as DiskArbitration reports them: a name or hex byte on an
     /// MBR device, a name or GUID on a GPT one.
@@ -30,12 +28,11 @@ public enum DataStickLayout {
     public static func dataPartition(in partitions: [PartitionInfo],
                                      deviceSizeBytes: Int64) -> PartitionInfo? {
         guard deviceSizeBytes > 0 else { return nil }
-        let tolerance = endTolerance(deviceSizeBytes: deviceSizeBytes)
         return partitions.first { partition in
             guard let type = partition.contentType?.trimmingCharacters(in: .whitespaces).uppercased(),
                   dataTypes.contains(type), let end = partition.endBytes else { return false }
             return partition.sizeBytes > deviceSizeBytes / 2
-                && end <= deviceSizeBytes && deviceSizeBytes - end <= tolerance
+                && end <= deviceSizeBytes && deviceSizeBytes - end <= endTolerance
         }
     }
 }

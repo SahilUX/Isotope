@@ -239,7 +239,8 @@ extension AppStore {
                 return .contentsChanged
             }
             // Only a scan that read every partition can take the warning back.
-            if scanComplete, !partitions.isEmpty || scanned || assignment.installed == nil,
+            // A mounted volume on a stick with no partitions is still files.
+            if scanComplete, !partitions.isEmpty || (scanned && labels.isEmpty) || assignment.installed == nil,
                case .contentsChanged = driveIssues[driveID] {
                 setIssue(nil, for: driveID)
             }

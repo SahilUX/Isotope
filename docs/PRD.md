@@ -351,7 +351,7 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 
 ## 31. Failure addendum: offline checks and failed updates (2026-12-23)
 
-- **F14 (amended)** When every failed channel failed because the Mac has no connection, the Catalog says the Mac is offline instead of counting broken channels. Last known releases are kept, as before.
+- **F14 (amended)** When every failed channel failed because the Mac has no connection, the Catalog says the Mac was offline at the last check instead of counting broken channels. Last known releases are kept, as before.
 - **F24 (amended)** A failed update's sheet in Activity has **Show Drive**, which opens the drive it was for while that drive is still registered. The update is started and confirmed there as usual; nothing retries a write by itself.
 - **N8** `NSRemovableVolumesUsageDescription` tells the user why Isotope reads USB drives if macOS asks for access to removable volumes.
 - **F74 (amended)** A flashed drive whose source has no volume-label pattern and no content probe (custom sources; every flashable catalog channel has one or the other) is held as "contents changed" when its layout is that of a data stick: a FAT, exFAT, NTFS, HFS+ or APFS partition larger than half the device that reaches its end. A written image ends at its own size, so it does not match. An unpartitioned stick is not recognised this way.

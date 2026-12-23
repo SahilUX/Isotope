@@ -275,7 +275,7 @@ private struct OperationSheet: View {
                         dismiss()
                     }
                     .buttonStyle(.plainAction)
-                    .help("Open “\(drive.displayName)” to try again")
+                    .help("Open the page of “\(drive.displayName)”")
                 }
                 Spacer()
                 Button("Done") { dismiss() }

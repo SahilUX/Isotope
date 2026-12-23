@@ -175,6 +175,20 @@ final class AppStoreCatalogTests: XCTestCase {
         XCTAssertFalse(store.catalogCheckWasOffline)
     }
 
+    func testADeletedSourceDoesNotKeepTheOfflineMessage() async throws {
+        let service = CatalogService(resolver: StubProvider(behaviours: [
+            .staticURL: .offline,
+            .checksumFile: .release(Release(version: VersionToken.parse("41")!, fileName: "ok.iso"))
+        ]))
+        let store = try makeStore(service: service, catalog: [makeEntry(id: "good", mechanism: .checksumFile)])
+        await store.loadAtLaunch()
+        store.addCustomEntry(makeEntry(id: "mine", mechanism: .staticURL))
+        await store.refreshCatalog()
+        XCTAssertTrue(store.catalogCheckWasOffline)
+        store.removeCustomEntry(id: "mine")
+        XCTAssertFalse(store.catalogCheckWasOffline)
+    }
+
     func testOnlyAFailedOperationOnARegisteredDriveLeadsBackToIt() async throws {
         let store = try makeStore(service: CatalogService(resolver: StubProvider(behaviours: [:])), catalog: [])
         await store.loadAtLaunch()

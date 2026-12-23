@@ -20,7 +20,7 @@ struct CatalogView: View {
                     Callout(kind: .failure, title: "Catalog could not be loaded", message: error)
                 }
                 if store.catalogCheckWasOffline {
-                    Callout(kind: .failure, title: "This Mac is offline",
+                    Callout(kind: .failure, title: "This Mac was offline at the last check",
                             message: "Last known releases are kept. Connect to the internet, then press Check for Updates.")
                 } else if failedCount > 0 {
                     Callout(kind: .failure, title: "\(failedCount) channels could not be checked",

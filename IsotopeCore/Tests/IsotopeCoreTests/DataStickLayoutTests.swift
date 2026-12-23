@@ -36,6 +36,17 @@ final class DataStickLayoutTests: XCTestCase {
         ]), "an image whose Linux partition grew on first boot")
     }
 
+    /// Ubuntu types its ISO partition as Microsoft Basic Data, so on a stick
+    /// little larger than the image only the free space after it tells them apart.
+    func testABasicDataISOThatNearlyFillsItsStickIsNotADataStick() {
+        for (image, stick) in [(Int64(6_480_000_000), Int64(8_000_000_000)), (7_750_000_000, 8_000_000_000),
+                               (780_000_000, 1_000_000_000)] {
+            let iso = PartitionInfo(index: 1, sizeBytes: image - 64 * 512,
+                                    contentType: "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", startBytes: 64 * 512)
+            XCTAssertNil(DataStickLayout.dataPartition(in: [iso], deviceSizeBytes: stick), "\(image)")
+        }
+    }
+
     func testAPartitionThatCannotBePlacedProvesNothing() {
         XCTAssertNil(found([PartitionInfo(index: 1, sizeBytes: device - mib, contentType: "Windows_FAT_32")]))
         XCTAssertNil(found([PartitionInfo(index: 1, sizeBytes: device - mib, startBytes: mib)]))
