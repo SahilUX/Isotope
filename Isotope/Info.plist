@@ -28,5 +28,7 @@
 	<string>14.0</string>
 	<key>NSHumanReadableCopyright</key>
 	<string></string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Isotope reads and updates the ISO files on the USB drives you add.</string>
 </dict>
 </plist>

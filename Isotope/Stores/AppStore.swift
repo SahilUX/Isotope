@@ -215,6 +215,22 @@ final class AppStore {
 
     func status(for key: ReleaseKey) -> CheckStatus { checkStatus[key.description] ?? .never }
 
+    /// Every channel that could not be checked failed because the Mac has no
+    /// connection. One failure of another kind makes it a source problem.
+    var catalogCheckWasOffline: Bool {
+        let failures = allEntries.flatMap { entry in
+            entry.channels.compactMap { status(for: ReleaseKey(entryID: entry.id, channelID: $0.id)).errorMessage }
+        }
+        return !failures.isEmpty && failures.allSatisfy { $0 == CatalogService.offlineMessage }
+    }
+
+    /// The drive a failed operation was for, while it is still registered.
+    /// Trying again happens on its page, where the write is confirmed again.
+    func driveToRetry(for operation: UpdateOperationState) -> ManagedDrive? {
+        guard case .failed = operation.phase else { return nil }
+        return drive(id: operation.driveID)
+    }
+
     func release(for key: ReleaseKey) -> Release? { releases[key.description] }
 
     /// Drives that reference `entryID`, so deleting a custom source can warn
