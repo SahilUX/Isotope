@@ -54,7 +54,7 @@ extension ScreenSnapshotTests {
         local.isVerifiable = false
         local.localFile = URL(fileURLWithPath: "/nonexistent/fixture/rescue.img")
         try capture("43-flash-local", fixture: f, size: NSSize(width: 520, height: 600)) {
-            FlashConfirmationSheet(plan: local, verifyByDefault: false) { _ in XCTFail("Snapshot must not flash") }
+            FlashConfirmationSheet(plan: local, verifyByDefault: false) { _ in XCTFail("Snapshot must not flash"); return nil }
         }
     }
 }

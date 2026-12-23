@@ -176,12 +176,12 @@ final class ScreenSnapshotTests: XCTestCase {
         let flash = try XCTUnwrap(f.store.flashPlan(driveID: f.rescue.id))
         XCTAssertTrue(flash.canFlash)
         try capture("08-flash-confirm", fixture: f, size: NSSize(width: 520, height: 490)) {
-            FlashConfirmationSheet(plan: flash, verifyByDefault: true) { _ in XCTFail("Snapshot must not flash") }
+            FlashConfirmationSheet(plan: flash, verifyByDefault: true) { _ in XCTFail("Snapshot must not flash"); return nil }
         }
         var blocked = flash
         blocked.gateFailure = .notAttached(deviceName: "Rescue stick")
         try capture("09-flash-blocked", fixture: f, size: NSSize(width: 520, height: 540)) {
-            FlashConfirmationSheet(plan: blocked, verifyByDefault: true) { _ in XCTFail("Snapshot must not flash") }
+            FlashConfirmationSheet(plan: blocked, verifyByDefault: true) { _ in XCTFail("Snapshot must not flash"); return nil }
         }
         seedActivity(f)
         try capture("10-activity", fixture: f) { ActivityView() }
