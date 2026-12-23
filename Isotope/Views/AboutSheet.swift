@@ -12,6 +12,7 @@ struct AboutSheet: View {
     static let feedbackURL = URL(string: "mailto:support@sahilsaleem.com?subject=Isotope%20feedback")!
     static let licenceURL = URL(string: "https://github.com/SahilUX/Isotope/blob/main/LICENSE")!
     static let sourceURL = URL(string: "https://github.com/SahilUX/Isotope")!
+    static let supportURL = URL(string: "https://pay.ziina.com/sahil")!
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -35,6 +36,7 @@ struct AboutSheet: View {
                     link("Send feedback", url: Self.feedbackURL, external: false)
                     link("Open-source licences", url: Self.licenceURL)
                     link("Source on GitHub", url: Self.sourceURL)
+                    link("Support my work", url: Self.supportURL)
                 }
                 .padding(.top, Space.xs)
             }

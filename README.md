@@ -103,6 +103,12 @@ If a registered stick later holds something else (it was re-imaged elsewhere, or
 
 ---
 
+## Adding and updating
+
+An ISO you have assigned but that is not on the drive yet is something to **add**, not an update. Its button says **Add**, the counts read "1 to add", "2 updates available" or both, and the button for a whole drive reads **Add All**, **Update All** or **Add and Update All**. History and the finished notice say "added to" or "updated on" to match, and the notice about a plugged-in drive lists only ISOs that were already on it. While an ISO is downloading, its own sheet and its row's right-click menu have the same **Pause**, **Resume** and **Cancel** as Activity.
+
+---
+
 ## Pinning: choosing what updates
 
 Every assignment has an update policy. **Track latest** is the default: it counts toward staleness and gets update prompts. **Keep as is** pins the assignment, which is never counted as stale, never updated, and whose file is never touched.
@@ -226,7 +232,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 430 unit tests in `IsotopeCore`, 469 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 434 unit tests in `IsotopeCore`, 475 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 
@@ -237,6 +243,8 @@ What that means in practice:
 - **Windows build detection has been exercised against synthetic images and real media on one machine.** Unusual media, custom or repacked ISOs, may simply report no build.
 
 The most useful bug report names the drive type, the entry, and what the row said versus what was actually on the stick.
+
+If Isotope is useful to you, the About sheet has **Support my work** ([pay.ziina.com/sahil](https://pay.ziina.com/sahil)). It unlocks nothing: everything works the same whether or not you use it.
 
 ---
 

@@ -374,3 +374,14 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 - **F24 (amended)** A failed update's sheet in Activity has **Show Drive**, which opens the drive it was for while that drive is still registered. The update is started and confirmed there as usual; nothing retries a write by itself.
 - **N8** `NSRemovableVolumesUsageDescription` tells the user why Isotope reads USB drives if macOS asks for access to removable volumes.
 - **F74 (amended)** A flashed drive whose source has no volume-label pattern and no content probe (custom sources; every flashable catalog channel has one or the other) is held as "contents changed" when its layout is that of a data stick: a FAT, exFAT, NTFS, HFS+ or APFS partition larger than half the device that reaches its end. A written image ends at its own size, so it does not match unless it ends within 144 MiB of the end of its stick or grew a data partition on first boot; Change Image answers the warning then. An unpartitioned stick is not recognised this way.
+
+## 33. Add, not update (2026-12-23)
+
+- **F78** **An ISO that is not on the drive is something to add, not an update.** An assignment with nothing installed was counted, labelled and announced as an update ("Not installed → 24.04.4", "Update All").
+  - **Wording.** The assignment's sheet, its row's context menu and the confirmation say **Add**; the row reads **To add** and its version line shows the release that would be added. An installed, outdated ISO still says **Update**, and Windows manual entries keep **Get ISO…**.
+  - **Counts** (drive page, sidebar, All Drives): "1 to add", "2 updates available" or both ("1 update available · 1 to add"). The drive's button is **Update All**, **Add All** or **Add and Update All**, and the confirmation words itself the same way.
+  - **History and notices** say "added to" for a first placement and "updated on" for a replacement ("flashed to" for a flashed drive's first image). `history.json` is unchanged: the wording is in the message text.
+  - **Flashed drives** keep their Flash wording. One that records no image counts as "1 to flash", never as an update.
+- **F16 (amended)** A connect notice never lists an ISO that was never on the drive.
+- **F79** **A running download is controlled where the ISO is.** The assignment's sheet and its row's context menu offer the same **Pause** / **Resume** and **Cancel** as Activity, for the same states.
+- **F75 (amended)** About has **Support my work**, opening `https://pay.ziina.com/sahil` in the browser when clicked. It unlocks nothing.

@@ -165,7 +165,9 @@ struct FlashedDriveDetailView: View {
                 } else if let hold {
                     StatusLabel(.warning, hold.isVentoyLayout ? "Ventoy drive" : "Contents changed")
                 } else {
-                    statusLabel(staleness)
+                    // A failed first flash reads as stale, but nothing is on the
+                    // device to update.
+                    statusLabel(assignment.installed == nil && staleness == .stale ? .notInstalled : staleness)
                 }
                 if let hold, activeOperation(assignment) == nil {
                     VStack(alignment: .leading, spacing: Space.xs) {

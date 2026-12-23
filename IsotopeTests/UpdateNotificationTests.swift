@@ -44,9 +44,18 @@ final class UpdateNotificationTests: XCTestCase {
         return (store, recorder, drive)
     }
 
+    /// An assignment holding an older ISO: an update, not an addition.
+    private func addOutdatedAssignment(to store: AppStore, drive: ManagedDrive) {
+        store.addAssignment(entryID: "ubuntu", channelID: "lts", to: drive.id)
+        var updated = store.drive(id: drive.id)!
+        updated.assignments[0].installed = InstalledISO(fileName: "ubuntu-22.04.1.iso",
+                                                        version: .parse("22.04.1"), placedByApp: true)
+        store.updateDrive(updated)
+    }
+
     func testConnectingADriveWithStaleAssignmentsPostsOneSummaryNotification() async throws {
         let (store, recorder, drive) = try await makeStore()
-        store.addAssignment(entryID: "ubuntu", channelID: "lts", to: drive.id)
+        addOutdatedAssignment(to: store, drive: drive)
         store.setRelease(Release(version: .parse("24.04.4")!, fileName: "ubuntu-24.04.4.iso"),
                          for: ReleaseKey(entryID: "ubuntu", channelID: "lts"))
 
@@ -60,7 +69,7 @@ final class UpdateNotificationTests: XCTestCase {
 
     func testReconnectingTheSameDriveDoesNotRepeatTheNotification() async throws {
         let (store, recorder, drive) = try await makeStore()
-        store.addAssignment(entryID: "ubuntu", channelID: "lts", to: drive.id)
+        addOutdatedAssignment(to: store, drive: drive)
         store.setRelease(Release(version: .parse("24.04.4")!, fileName: "ubuntu-24.04.4.iso"),
                          for: ReleaseKey(entryID: "ubuntu", channelID: "lts"))
 
@@ -120,7 +129,7 @@ final class UpdateNotificationTests: XCTestCase {
         try await Task.sleep(nanoseconds: 50_000_000)
 
         XCTAssertEqual(recorder.driveNotices.count, 1)
-        XCTAssertEqual(store.status(of: store.drive(id: drive.id)!), .updates(1))
+        XCTAssertEqual(store.status(of: store.drive(id: drive.id)!), .pending(PendingWork(updates: 1)))
     }
 
     /// PRD F23: Eject stays disabled while a copy is in flight.

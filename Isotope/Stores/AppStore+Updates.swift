@@ -73,6 +73,9 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
     var finishedAt: Date?
     /// Set once the download is identified, so pause/cancel can reach it.
     var cacheKey: String?
+    /// PRD F78: the drive had nothing for this assignment when the work began,
+    /// so finishing it is an addition ("added to", not "updated on").
+    var isAddition = false
 
     var fractionCompleted: Double? {
         if phase == .completed { return 1 }
@@ -134,6 +137,9 @@ struct UpdatePlanItem: Identifiable, Sendable {
     /// hand back the same media, because newer builds ship through Windows
     /// Update rather than in the ISO.
     var isBuildOnlyDifference = false
+    /// PRD F78: nothing is installed for this assignment, so this adds an ISO
+    /// rather than replacing one.
+    var isAddition: Bool { installedFileName == nil }
 
     /// PRD F35: the checkbox is offered only when an old file would actually be
     /// deleted — something is installed, it is not the file we are about to
@@ -157,6 +163,13 @@ struct UpdatePlan: Sendable, Identifiable {
     }
 
     var automatableItems: [UpdatePlanItem] { items.filter { !$0.needsManualDownload } }
+
+    /// PRD F78: the items counted by what would happen to them, which words the
+    /// confirmation's title and button.
+    static func work(of items: [UpdatePlanItem]) -> PendingWork {
+        let additions = items.filter(\.isAddition).count
+        return PendingWork(updates: items.count - additions, additions: additions)
+    }
     var manualItems: [UpdatePlanItem] { items.filter(\.needsManualDownload) }
     var hasUnverified: Bool { automatableItems.contains { !$0.isVerifiable } }
     var isEmpty: Bool { items.isEmpty }
@@ -441,13 +454,16 @@ extension AppStore {
     }
 
     func beginOperation(for request: UpdateRequest) {
-        let state = UpdateOperationState(
+        var state = UpdateOperationState(
             id: request.id, driveID: request.driveID, driveName: request.driveName,
             assignmentID: request.assignmentID, entryID: request.entryID,
             channelID: request.channelID, title: request.title,
             fileName: DownloadArtifact.placedFileName(for: request.release) ?? request.release.fileName,
             version: request.release.version.raw,
             totalBytes: request.release.sizeBytes)
+        if let assignment = drive(id: request.driveID)?.assignments.first(where: { $0.id == request.assignmentID }) {
+            state.isAddition = assignment.installed == nil
+        }
         operations.removeAll { $0.id == request.id }
         operations.append(state)
         // PRD F23: Eject and Unregister stay disabled while this runs.
@@ -495,6 +511,8 @@ extension AppStore {
     /// in-flight flag, notify (DESIGN §4.5 step 6).
     func finishOperation(request: UpdateRequest, result: UpdateOutcome) {
         var event: HistoryEvent
+        // Read before the placement is recorded, which fills `installed`.
+        let isAddition = operations.first { $0.id == request.id }?.isAddition ?? false
         switch result {
         case .success(let placed):
             mutateOperation(id: request.id) { operation in
@@ -522,7 +540,7 @@ extension AppStore {
                                  entryID: request.entryID, channelID: request.channelID,
                                  fileName: placed.fileName, version: placed.version,
                                  outcome: .succeeded,
-                                 message: "\(request.title) \(placed.version.raw)\(replaced)\(mirror)\(reclaimed)\(trashed)")
+                                 message: "\(request.title) \(placed.version.raw) \(isAddition ? "added to" : "updated on") “\(request.driveName)”\(replaced)\(mirror)\(reclaimed)\(trashed)")
         case .failure(let error):
             let cancelled = error == .cancelled
             mutateOperation(id: request.id) { operation in
@@ -540,7 +558,7 @@ extension AppStore {
         }
         appendHistory(event)
         releaseInFlight(driveID: request.driveID)
-        notifyCompletion(request: request, result: result)
+        notifyCompletion(request: request, result: result, placement: isAddition ? .added : .updated)
     }
 
     private func applyPlacement(_ placed: PlacedISO, request: UpdateRequest) {
@@ -580,7 +598,8 @@ extension AppStore {
         if !stillBusy { drivesWithOperationsInFlight.remove(driveID) }
     }
 
-    private func notifyCompletion(request: UpdateRequest, result: UpdateOutcome) {
+    private func notifyCompletion(request: UpdateRequest, result: UpdateOutcome,
+                                  placement: PlacementKind) {
         // Only when the user is not looking at the app (DESIGN §4.6), and only
         // when notifications are switched on in Settings.
         guard settings.notificationsEnabled, !NSApplication.shared.isActive else { return }
@@ -589,12 +608,13 @@ extension AppStore {
         case .success:
             Task { await service.postOperationFinished(title: request.title,
                                                        driveName: request.driveName,
-                                                       succeeded: true, message: nil) }
+                                                       succeeded: true, placement: placement,
+                                                       message: nil) }
         case .failure(let error):
             guard error != .cancelled else { return }
             Task { await service.postOperationFinished(title: request.title,
                                                        driveName: request.driveName,
-                                                       succeeded: false,
+                                                       succeeded: false, placement: placement,
                                                        message: error.errorDescription) }
         }
     }
@@ -611,7 +631,9 @@ extension AppStore {
     func announceUpdates(for driveID: UUID) {
         guard let drive = drive(id: driveID) else { return }
         // PRD F74: an update that is not offered is not announced either.
-        let stale = flashOfferHold(for: drive) == nil ? staleAssignments(on: drive) : []
+        // PRD F78: an ISO that was never on the drive is not an update to announce.
+        let stale = flashOfferHold(for: drive) == nil
+            ? staleAssignments(on: drive).filter { $0.installed != nil } : []
         guard !stale.isEmpty else {
             lastAnnouncedUpdates[driveID] = nil
             return

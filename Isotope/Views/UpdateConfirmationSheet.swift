@@ -31,9 +31,13 @@ struct UpdateConfirmationSheet: View {
     }
 
     private var title: String {
-        plan.items.count == 1
-            ? "Update \(plan.items[0].title)?"
-            : "Update \(plan.items.count) ISOs on “\(plan.driveName)”?"
+        let work = UpdatePlan.work(of: plan.items)
+        guard plan.items.count > 1 else {
+            let name = plan.items.first?.title ?? ""
+            return work.additions > 0 ? "Add \(name) to “\(plan.driveName)”?" : "Update \(name)?"
+        }
+        let verb = work.additions > 0 && work.updates > 0 ? "Add and update" : work.verb
+        return "\(verb) \(plan.items.count) ISOs on “\(plan.driveName)”?"
     }
 
     private var subtitle: String {
@@ -53,16 +57,23 @@ struct UpdateConfirmationSheet: View {
     private var manualNotice: some View {
         Callout(kind: .info,
                 title: "Skipped: manual download",
-                message: "\(plan.manualItems.map(\.title).joined(separator: ", ")) must be downloaded from the vendor by hand, so \(plan.manualItems.count == 1 ? "it is" : "they are") skipped here. \(automatableSummary) will be updated now. Use “Get ISO…” on the row afterwards.")
+                message: "\(plan.manualItems.map(\.title).joined(separator: ", ")) must be downloaded from the vendor by hand, so \(plan.manualItems.count == 1 ? "it is" : "they are") skipped here. \(automatableSummary) will be \(pastParticiple) now. Use “Get ISO…” on the row afterwards.")
     }
 
     private var confirmButtonTitle: String {
         let count = plan.automatableItems.count
+        let verb = UpdatePlan.work(of: plan.automatableItems.isEmpty ? plan.items : plan.automatableItems).verb
         guard !plan.manualItems.isEmpty, count > 0 else {
-            return count > 1 ? "Update All" : "Update"
+            return count > 1 ? "\(verb) All" : verb
         }
         // Mixed batch: name the number that will actually run.
-        return count > 1 ? "Update \(count)" : "Update 1"
+        return "\(verb) \(count)"
+    }
+
+    private var pastParticiple: String {
+        let work = UpdatePlan.work(of: plan.automatableItems)
+        if work.additions > 0 { return work.updates > 0 ? "added or updated" : "added" }
+        return "updated"
     }
 
     private var automatableSummary: String {
@@ -149,7 +160,7 @@ private struct PlanRow: View {
     }
 
     private var versionArrow: String {
-        guard let from = item.fromVersion else { return "→ \(item.toVersion)" }
+        guard let from = item.fromVersion else { return item.toVersion }
         return "\(from) → \(item.toVersion)"
     }
 

@@ -236,7 +236,7 @@ final class FlashedDriveStoreTests: XCTestCase {
                                                           placedByApp: true)
         store.updateDrive(installed)
         let assignmentID = installed.assignments[0].id
-        XCTAssertEqual(store.status(of: try XCTUnwrap(store.drive(id: drive.id))), .updates(1))
+        XCTAssertEqual(store.status(of: try XCTUnwrap(store.drive(id: drive.id))), .pending(PendingWork(updates: 1)))
 
         XCTAssertTrue(store.setUpdatePolicy(.keepAsIs, forAssignment: assignmentID, on: drive.id))
         store.announceUpdates(for: drive.id)

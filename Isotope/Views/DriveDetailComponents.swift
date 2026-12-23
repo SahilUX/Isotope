@@ -52,7 +52,8 @@ struct OperationProgressView: View {
     var barWidth: CGFloat? = 90
 
     var body: some View {
-        let phase = operation.isPaused ? "Paused" : operation.phase.label
+        let phase = operation.isCancelling ? "Cancelling…"
+            : operation.isPaused ? "Paused" : operation.phase.label
         HStack(spacing: Space.s) {
             BrandProgressBar(fraction: operation.isPaused ? (operation.fractionCompleted ?? 0) : operation.fractionCompleted,
                              height: 5)
