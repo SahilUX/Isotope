@@ -333,6 +333,7 @@ extension AppStore {
             return nil
         }
         if case .unreadable = driveIssues[driveID] { setIssue(nil, for: driveID) }
+        refreshVolumeInfo(driveID: driveID)
         let result = DriveReconciler.reconcile(fileNames: fileNames,
                                                assignments: reconcileInputs(for: drive),
                                                now: now)
@@ -344,6 +345,18 @@ extension AppStore {
         // which 25H2 it is. Runs on its own, after the scan has settled.
         refreshWindowsBuilds(driveID: driveID)
         return result
+    }
+
+    /// Re-reads a connected volume's metadata, so the free space shown follows
+    /// what is on the drive. Kept as it was when the volume can't be read or a
+    /// different one now sits at that path.
+    func refreshVolumeInfo(driveID: UUID) {
+        guard let drive = drive(id: driveID), !drive.isFlashed,
+              var url = connectedVolumes[drive.volumeUUID]?.url else { return }
+        // A URL keeps the resource values it has already read.
+        url.removeAllCachedResourceValues()
+        guard let info = try? driveProbe.info(url), info.volumeUUID == drive.volumeUUID else { return }
+        connectedVolumes[drive.volumeUUID] = info
     }
 
     /// Writes a reconcile result back onto the drive's assignments.
