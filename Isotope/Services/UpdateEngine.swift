@@ -457,7 +457,9 @@ actor UpdateEngine {
     private func refuseReplacing(_ finalName: String, request: UpdateRequest,
                                  snapshot: DriveUpdateSnapshot, volume: URL) throws {
         let folder = DriveAccess.isoFolderURL(volume: volume, isoFolder: snapshot.isoFolder)
-        guard request.deletesNothing || snapshot.isHeldByAnother(finalName), FileManager.default.fileExists(
+        // A one-off copy has its own, stricter refusal in `place`.
+        guard !request.isLocalFile,
+              request.deletesNothing || snapshot.isHeldByAnother(finalName), FileManager.default.fileExists(
             atPath: folder.appendingPathComponent(finalName).path) else { return }
         throw UpdateError.wouldReplace(fileName: finalName, driveName: snapshot.driveName)
     }
