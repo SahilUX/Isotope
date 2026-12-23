@@ -286,6 +286,7 @@ struct WindowsManualSheet: View {
             selected = candidate
             hash = nil
             hashError = nil
+            placeRefusal = nil
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: Space.m) {
                 SheetChoiceMark(isSelected: isSelected)
@@ -365,12 +366,14 @@ struct WindowsManualSheet: View {
                             modifiedAt: values?.contentModificationDate ?? Date())
         hash = nil
         hashError = nil
+        placeRefusal = nil
     }
 
     private func computeHash() {
         guard let selected else { return }
         isHashing = true
         hashError = nil
+        placeRefusal = nil
         let hashing = store.hashing
         let url = selected.url
         Task {

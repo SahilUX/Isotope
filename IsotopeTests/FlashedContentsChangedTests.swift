@@ -764,6 +764,81 @@ final class FlashedContentsChangedTests: XCTestCase {
         XCTAssertTrue(store.drives.isEmpty, "nothing is registered by a flash that did not start")
     }
 
+    // MARK: - Two identical sticks without serials, through the sweep (PRD F74)
+
+    /// A drive last seen at disk9 (stick B), and its twin A, which is listed first.
+    private func twinA(_ labels: [String], partitions: [String] = []) -> FlashDevice {
+        var stick = device(labels: labels, partitions: partitions, bsdName: "disk7", serial: nil)
+        stick.volumeUUIDs = ["VOL-A"]
+        return stick
+    }
+
+    private func stickB(_ labels: [String] = ["3.3.3-37-amd64"]) -> FlashDevice {
+        device(labels: labels, bsdName: "disk9", serial: nil)
+    }
+
+    private func makeTwinStore() async throws -> (AppStore, DriveMonitor, UUID) {
+        let store = await makeStore()
+        enableEngine(store)
+        let detected = try XCTUnwrap(store.detectedContents(for: stickB()))
+        let drive = try store.registerFlashedDrive(device: stickB(), entryID: "clonezilla-live",
+                                                   channelID: "default", detected: detected)
+        let monitor = DriveMonitor(store: store)
+        monitor.applyDevices([stickB()])
+        XCTAssertNil(store.driveIssues[drive.id])
+        return (store, monitor, drive.id)
+    }
+
+    func testAWarningAboutATwinOutlastsTheLastSeenStick() async throws {
+        let (store, monitor, id) = try await makeTwinStore()
+        monitor.applyDevices([twinA(["PHOTOS"]), stickB()])
+        XCTAssertEqual(store.driveIssues[id], .contentsChanged(label: "PHOTOS", expected: "Clonezilla Live"))
+        let seen = try XCTUnwrap(store.drive(id: id))
+        XCTAssertEqual(seen.lastBSDName, "disk9", "the check does not move the drive to the twin")
+        XCTAssertEqual(seen.volumeUUID, "VOL-1")
+
+        // A is unmounted but stays attached: B's matching label must not lift it.
+        monitor.applyDevices([twinA([]), stickB()])
+        XCTAssertNotNil(store.driveIssues[id])
+        monitor.applyDevices([twinA([])])                      // B is unplugged
+        XCTAssertNotNil(store.driveIssues[id])
+
+        let plan = try XCTUnwrap(store.flashPlan(driveID: id))
+        XCTAssertFalse(plan.canFlash)
+        XCTAssertNotNil(store.startFlash(plan, verify: false))
+        XCTAssertTrue(store.admittedOperations.isEmpty)
+    }
+
+    func testUnpluggingTheTwinLetsTheMatchingStickClearTheWarning() async throws {
+        let (store, monitor, id) = try await makeTwinStore()
+        monitor.applyDevices([twinA(["PHOTOS"]), stickB()])
+        XCTAssertNotNil(store.driveIssues[id])
+        monitor.applyDevices([stickB()])
+        XCTAssertNil(store.driveIssues[id])
+        XCTAssertTrue(offersFlash(try XCTUnwrap(store.drive(id: id)), in: store))
+    }
+
+    func testTwinsWithDifferentVersionsDoNotFlipFlop() async throws {
+        let (store, monitor, id) = try await makeTwinStore()
+        let history = store.history.count
+        for _ in 0..<2 {
+            monitor.applyDevices([twinA(["3.3.4-1-amd64"]), stickB()])
+            XCTAssertEqual(store.drive(id: id)?.assignments.first?.installed?.version, VersionToken.parse("3.3.3-37"))
+            XCTAssertEqual(store.history.count, history)
+            XCTAssertNil(store.driveIssues[id])
+        }
+    }
+
+    func testAVentoyWarningAboutATwinIsNotReplacedByAWeakerOne() async throws {
+        let (store, monitor, id) = try await makeTwinStore()
+        monitor.applyDevices([twinA(ventoyLabels), stickB()])
+        XCTAssertEqual(store.driveIssues[id]?.isVentoyLayout, true)
+        monitor.applyDevices([twinA(ventoyLabels), stickB(["PHOTOS"])])
+        XCTAssertEqual(store.driveIssues[id]?.isVentoyLayout, true)
+        monitor.applyDevices([twinA(["PHOTOS"]), stickB()])
+        XCTAssertEqual(store.driveIssues[id]?.isVentoyLayout, true)
+    }
+
     func testAStartWhoseConfirmedSerialHasGoneIsRefused() async throws {
         let store = await makeStore()
         enableEngine(store)

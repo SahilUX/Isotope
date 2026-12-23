@@ -202,6 +202,9 @@ extension AppStore {
     /// Three honest outcomes, and one non-answer: a stick whose image macOS does
     /// not mount reports no labels and no readable files at all, and silence is
     /// not evidence that the contents changed.
+    ///
+    /// `recordsVersion: false` only looks: a different version is not recorded
+    /// and writes no history.
     @discardableResult
     func reconcileFlashedContents(driveID: UUID, labels: [String],
                                   partitionLabels: [String] = [],
@@ -210,6 +213,7 @@ extension AppStore {
                                   scanComplete: Bool = true,
                                   scanned: Bool = false,
                                   probedVersion: VersionToken? = nil,
+                                  recordsVersion: Bool = true,
                                   now: Date = Date()) -> FlashedContentsOutcome {
         guard let drive = self.drive(id: driveID), drive.isFlashed,
               let assignment = drive.singleAssignment,
@@ -286,7 +290,7 @@ extension AppStore {
             if case .contentsChanged = driveIssues[driveID] { setIssue(nil, for: driveID) }
         }
 
-        guard let version = probedVersion ?? match?.version,
+        guard recordsVersion, let version = probedVersion ?? match?.version,
               version != assignment.installed?.version else { return .unchanged }
         var updated = drive
         guard let index = updated.assignments.firstIndex(where: { $0.id == assignment.id })
@@ -328,17 +332,40 @@ extension AppStore {
         }
     }
 
-    /// Re-runs the attach-time check against the device as it is attached right
-    /// now, for when the record changed rather than the stick.
+    /// The attach-time check against the device as it is attached right now: on
+    /// every sweep, and when the record changed rather than the stick.
+    ///
+    /// While an identical stick could be the drive just as well, that one is
+    /// checked too, and either may raise a warning but neither may lift one: the
+    /// other stick may be the one it is about, and may be the one left attached
+    /// when the first is unplugged.
     func recheckFlashedContents(driveID: UUID) {
         guard let drive = drive(id: driveID), let device = attachedDevice(for: drive) else { return }
+        let standing = driveIssues[driveID]
+        reconcile(driveID, with: device, probedVersion: probedVersion(for: drive, device: device))
+        guard !flashTargetIsUnambiguous(for: drive),
+              let twin = DeviceEnumerator.device(matching: drive, in: attachedDevices) else { return }
+        keepIssue(standing, for: driveID)
+        let raised = driveIssues[driveID]
+        reconcile(driveID, with: twin, recordsVersion: false)
+        keepIssue(raised, for: driveID)
+    }
+
+    private func reconcile(_ driveID: UUID, with device: FlashDevice, probedVersion: VersionToken? = nil,
+                           recordsVersion: Bool = true) {
         reconcileFlashedContents(driveID: driveID, labels: device.volumeNames,
                                  partitionLabels: device.partitionLabels,
                                  partitions: device.partitions,
                                  deviceSizeBytes: device.sizeBytes,
                                  scanComplete: device.partitionsReadable,
                                  scanned: device.partitionsScanned,
-                                 probedVersion: probedVersion(for: drive, device: device))
+                                 probedVersion: probedVersion, recordsVersion: recordsVersion)
+    }
+
+    /// Puts `issue` back if it was lifted, or if it was a Ventoy warning, which
+    /// Change Image cannot answer, and a weaker one replaced it.
+    private func keepIssue(_ issue: DriveIssue?, for driveID: UUID) {
+        if let issue, driveIssues[driveID] == nil || issue.isVentoyLayout { setIssue(issue, for: driveID) }
     }
 
     /// PRD F74: whether a registered flashed drive may be offered a flash right

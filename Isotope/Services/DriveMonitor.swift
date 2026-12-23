@@ -359,13 +359,7 @@ final class DriveMonitor {
         // read-only from whatever it has mounted. Together they tell "same
         // image, newer version" from "this is something else now", and they
         // answer for images whose label carries no version at all.
-        store.reconcileFlashedContents(driveID: drive.id, labels: device.volumeNames,
-                                       partitionLabels: device.partitionLabels,
-                                       partitions: device.partitions,
-                                       deviceSizeBytes: device.sizeBytes,
-                                       scanComplete: device.partitionsReadable,
-                                       scanned: device.partitionsScanned,
-                                       probedVersion: store.probedVersion(for: drive, device: device))
+        store.recheckFlashedContents(driveID: drive.id)
     }
 
     private func announceFlashedDrive(driveID: UUID) {
