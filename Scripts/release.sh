@@ -122,5 +122,12 @@ if pgrep -x Isotope >/dev/null; then
   while pgrep -x Isotope >/dev/null; do sleep 0.5; done
 fi
 ditto "$APP" /Applications/Isotope.app
+
+# macOS also registers the build copy, under the same bundle ID, and the Dock
+# can then show that copy's icon. Leave only the installed app registered.
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LSREGISTER" -u "$APP" || echo "warning: could not unregister $APP from LaunchServices" >&2
+rm -r "$APP" || echo "warning: could not delete $APP" >&2
+
 open /Applications/Isotope.app
 /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" /Applications/Isotope.app/Contents/Info.plist
