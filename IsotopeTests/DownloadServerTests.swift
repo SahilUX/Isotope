@@ -1,3 +1,4 @@
+import IsotopeCore
 import XCTest
 @testable import Isotope
 
@@ -19,5 +20,28 @@ final class DownloadServerTests: XCTestCase {
         operation.isCancelling = false
         operation.phase = .verifying
         XCTAssertNil(operation.downloadServer)
+    }
+
+    @MainActor
+    func testPausingForgetsTheServerUntilBytesArriveAgain() {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("IsotopeServer-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = AppStore(locations: StoreLocations(root: root), catalogResourceURL: nil)
+        let id = UUID()
+        var operation = UpdateOperationState(id: id, driveID: UUID(), driveName: "Stick",
+                                             assignmentID: UUID(), entryID: "a", channelID: "b",
+                                             title: "A", fileName: "a.iso", version: "1")
+        operation.phase = .downloading
+        store.operations = [operation]
+        let arriving = TransferProgress(completedBytes: 1, serverHost: "old.test")
+        store.updateOperationProgress(id: id, stage: .downloading, progress: arriving)
+        XCTAssertEqual(store.operations.first?.downloadServer, "old.test")
+
+        store.markOperationPaused(id: id, paused: true)
+        store.updateOperationProgress(id: id, stage: .downloading, progress: arriving)
+        store.markOperationPaused(id: id, paused: false)
+
+        XCTAssertNil(store.operations.first?.downloadServer)
     }
 }

@@ -496,7 +496,8 @@ extension AppStore {
             if let total = progress.totalBytes, total > 0 { operation.totalBytes = total }
             operation.bytesPerSecond = progress.bytesPerSecond
             operation.eta = progress.eta
-            operation.serverHost = progress.serverHost
+            // A report still queued when Pause was pressed must not outlive it.
+            operation.serverHost = operation.isPaused ? nil : progress.serverHost
         }
     }
 
@@ -512,7 +513,10 @@ extension AppStore {
     }
 
     func markOperationPaused(id: UUID, paused: Bool) {
-        mutateOperation(id: id) { $0.isPaused = paused }
+        mutateOperation(id: id) {
+            $0.isPaused = paused
+            $0.serverHost = nil
+        }
     }
 
     /// Terminal step: write the assignment back, log history, release the

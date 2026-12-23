@@ -409,4 +409,4 @@ The hold is **not** released by an unplug, unmount or unregister. Those forget t
 
 ## 28. The download server (implements PRD F82)
 
-`TransferProgress.serverHost` is filled from the transfer task's current request, so it follows redirects and is known for a transfer resumed after a relaunch. `UpdateOperationState.downloadServer` hides it outside an unpaused download. The sheet shows it on its own line; rows do not, to keep their width. The history line still names the mirror the transfer started from.
+`TransferProgress.serverHost` is filled from the transfer task's current request, so it follows redirects and is known for a transfer resumed after a relaunch. `UpdateOperationState.downloadServer` hides it outside an unpaused download, and pausing or resuming forgets it until bytes arrive. The sheet shows it on its own line; rows do not, to keep their width. The history line still names the mirror the transfer started from.
