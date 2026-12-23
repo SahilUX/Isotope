@@ -405,3 +405,13 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - **Can't tell** (device not listed, or its partition data incomplete): the sheet says Isotope couldn't check, with the same two buttons.
   - Existing registrations are not re-checked.
 
+
+## 36. A download that turns slow (2026-12-23)
+
+- **F82** **The server is named while downloading.** Activity's detail and the ISO's sheet show the host that is sending the file, after any redirect. Nothing is shown while probing, verifying, copying or paused, or if the host is unknown.
+- **F83** **A download leaves a server that turns slow.** The server was chosen from a probe of one MiB, which says nothing about the next hour.
+  - **When to look.** The average speed over the last 60 seconds is under a quarter of the speed that server showed in the probe, and more than two minutes remain at that speed. The other servers are probed again, at most once every five minutes.
+  - **When to move.** Only if fetching the whole file from zero on the other server would take less than half the time left on this one. At most two moves per download, and never back to a server already left.
+  - **A move starts the file afresh.** Bytes from two servers are never joined. The old transfer runs until the new one is receiving the file, and its partial file is then deleted. A new server that refuses or stays silent changes nothing. Once it has taken over, a failure is handled like any other failure of a transfer (resume data kept, error shown). The checksum check and the distrust of a server whose file failed it are unchanged.
+  - **Where it applies.** Only downloads F73 may take from a mirror, with that setting on. A download resumed after a relaunch is not moved, because no probed speed is known for it. A server that does not support resuming is not moved away from, because its partial file could not be found and deleted.
+- **F73 (amended)** A resumed download still never probes before it starts. Within one run of the app it may probe later under F83.

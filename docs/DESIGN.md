@@ -406,3 +406,11 @@ The hold is **not** released by an unplug, unmount or unregister. Those forget t
 
 `VentoyLayout.presence(in:)` (IsotopeCore) is the three-way decision over `VentoyEvidence`; nil evidence means the device is not listed. A positive signal wins even on a partial scan; "not found" requires a complete partition list with offsets. `AppStore.ventoyPresence(forVolumeAt:)` shares `registerDrive`'s refusals, so nobody is warned about a volume that could not be registered anyway, and registers nothing. `RegisterDriveSheet` refreshes the device list, asks, and either registers or shows the warning; Register Anyway has no default key.
 
+
+## 28. Leaving a slow server (implements PRD F82, F83)
+
+`MirrorSwitchPolicy` and `RecentSpeed` (IsotopeCore) hold the rule and its numbers. `DownloadManager` feeds them from the progress reports, with an injected monotonic clock that stops during sleep, so a nap is not read as slowness. A server that sends nothing at all produces no reports; the 60 s request timeout covers that.
+
+The caller of a transfer waits on a `Transfer` record, not on a task, so the task can change under it. A switch starts a second task for the whole file while the first keeps running. It takes over on its first bytes of a 2xx response with the same total size; until then, pause, cancel, quit, or the old task finishing drop it. On takeover the old task is abandoned, any stored resume data (which names the old server) is removed, and the new URL becomes the recorded source, so pause, quit and a relaunch refer to it. Replies from a replaced task are ignored by task identifier.
+
+`URLSession` leaves a cancelled download task's partial file in the temporary folder. `PartialDownload.abandon` cancels asking for resume data, reads the file name out of it and deletes the file. That name is an undocumented part of the archive: if it changes, the file stays until the system clears the temporary folder. Resume data exists only for servers that send `Accept-Ranges: bytes` and an `ETag` or `Last-Modified`, so no other server is switched away from.

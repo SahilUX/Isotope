@@ -131,6 +131,13 @@ actor DownloadManager: ISOProviding {
     /// The URL each transfer started from, so a pause-and-resume in the same
     /// run still knows where its bytes came from (resume data does not say).
     private var sourcesInUse: [String: URL] = [:]
+    /// PRD F83: what a running download needs to leave a slow server.
+    private var switching: [String: SwitchState] = [:]
+    private let switchPolicy: MirrorSwitchPolicy
+    /// Seconds on a monotonic clock that stops while the Mac sleeps.
+    private let clock: @Sendable () -> TimeInterval
+    /// The transfer each key's caller is waiting on; a switch changes the task, not this.
+    private var transfers: [String: Transfer] = [:]
 
     /// PRD F19: max 2 concurrent downloads, configurable.
     private var maxConcurrent: Int
@@ -164,7 +171,9 @@ actor DownloadManager: ISOProviding {
          maxConcurrent: Int = 2,
          sessionConfiguration: URLSessionConfiguration = .default,
          prober: MirrorProbing = URLSessionMirrorProber(),
-         probesMirrors: Bool = true) {
+         probesMirrors: Bool = true,
+         switchPolicy: MirrorSwitchPolicy = .standard,
+         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.cache = cache
         self.locations = locations
         self.hashing = hashing
@@ -172,6 +181,8 @@ actor DownloadManager: ISOProviding {
         self.maxConcurrent = max(1, maxConcurrent)
         self.prober = prober
         self.probesMirrors = probesMirrors
+        self.switchPolicy = switchPolicy
+        self.clock = clock
         try? locations.ensureDirectoriesExist()
         let delegate = DownloadSessionDelegate(staging: locations.resume)
         self.sessionDelegate = delegate
@@ -226,6 +237,7 @@ actor DownloadManager: ISOProviding {
         guard !keys.isEmpty else { return [] }
         var collected: [(key: String, data: Data?)] = []
         for key in keys {
+            dropSwitchAttempt(key: key)
             guard let task = activeTasks[key] else { continue }
             pausedKeys.insert(key)
             pauseRequested.insert(key)
@@ -307,6 +319,7 @@ actor DownloadManager: ISOProviding {
             return
         }
         guard let task = activeTasks[cacheKey] else { return }
+        dropSwitchAttempt(key: cacheKey)
         pausedKeys.insert(cacheKey)
         pauseRequested.insert(cacheKey)
         task.cancel(byProducingResumeData: { [weak self] data in
@@ -325,6 +338,7 @@ actor DownloadManager: ISOProviding {
         cancelledKeys.insert(cacheKey)
         pausedKeys.remove(cacheKey)
         pauseRequested.remove(cacheKey)
+        dropSwitchAttempt(key: cacheKey)
         activeTasks[cacheKey]?.cancel()
         probeTasks[cacheKey]?.cancel()
         verifyFlags[cacheKey]?.set()
@@ -358,6 +372,7 @@ actor DownloadManager: ISOProviding {
             observers[key] = nil
             activeTasks[key] = nil
             sourcesInUse[key] = nil
+            switching[key] = nil
         }
         // The concurrency slot is held by `download` around each transfer only:
         // a paused download must not keep a slot (PRD F19 — two paused
@@ -492,6 +507,12 @@ actor DownloadManager: ISOProviding {
         probeTasks[key] = probe
         let results = await probe.value
         probeTasks[key] = nil
+        var state = switching[key] ?? SwitchState(window: switchPolicy.window)
+        state.candidates = candidates
+        state.speeds = Dictionary(results.compactMap { result in
+            result.bytesPerSecond.map { (result.url, $0) }
+        }, uniquingKeysWith: max)
+        switching[key] = state
         return MirrorRanking.rank(primary: request.sourceURL, results: results,
                                   expectedSize: request.expectedSizeBytes)
     }
@@ -510,13 +531,19 @@ actor DownloadManager: ISOProviding {
             return (try await transfer(request, resumeData: resumeData, from: request.sourceURL,
                                        canFailOver: false), sourcesInUse[key])
         }
-        let sources = sources.isEmpty ? [request.sourceURL] : sources
+        var sources = sources.isEmpty ? [request.sourceURL] : sources
+        // Starting over after a switch (a pause that kept no resume data) must
+        // not go back to the server it left.
+        if let switched = switching[key]?.switchedTo, !distrustedMirrors.contains(switched) {
+            sources = [switched] + sources.filter { $0 != switched }
+        }
         for (index, url) in sources.enumerated() {
             sourcesInUse[key] = url
             do {
                 let file = try await transfer(request, resumeData: nil, from: url,
                                               canFailOver: index < sources.count - 1)
-                return (file, url)
+                // Not `url`: a switch (F83) may have finished it elsewhere.
+                return (file, sourcesInUse[key])
             } catch is FailOver {
                 if cancelledKeys.contains(key) { throw DownloadError.cancelled }
             }
@@ -527,55 +554,192 @@ actor DownloadManager: ISOProviding {
     private func transfer(_ request: ISORequest, resumeData: Data?, from url: URL,
                           canFailOver: Bool) async throws -> URL {
         let key = request.cacheKey
-        let expected = request.expectedSizeBytes
-        let progressBox = ProgressBox()
-        let throttle = ProgressThrottle()
-
         return try await withCheckedThrowingContinuation { continuation in
-            let task: URLSessionDownloadTask = resumeData.map { session.downloadTask(withResumeData: $0) }
-                ?? session.downloadTask(with: url)
-            sessionDelegate.register(task, handlers: DownloadSessionDelegate.Handlers(
-                progress: { [weak self] written, total in
-                    let snapshot = progressBox.record(written: written, total: total > 0 ? total : expected)
-                    // URLSession reports every few kilobytes — hundreds of times
-                    // a second on a fast line. Forwarding each one queued work on
-                    // this actor ahead of Cancel and Pause, and rebuilt the
-                    // Activity row so often its buttons dropped clicks (PRD F62
-                    // already throttles the copy for the same reason).
-                    guard throttle.shouldEmit(force: snapshot.total.map { written >= $0 } ?? false)
-                    else { return }
-                    Task { await self?.reportProgress(key: key, snapshot: snapshot) }
-                },
-                finish: { [weak self] result in
-                    Task { await self?.finishTransfer(key: key, result: result,
-                                                      request: request,
-                                                      bytes: progressBox.written,
-                                                      canFailOver: canFailOver,
-                                                      continuation: continuation) }
-                }))
+            transfers[key] = Transfer(request: request, canFailOver: canFailOver,
+                                      continuation: continuation)
+            let task = makeTask(request, resumeData: resumeData, from: url)
+            switching[key]?.recent = RecentSpeed(window: switchPolicy.window)
             activeTasks[key] = task
             activeRequests[key] = request
             task.resume()
         }
     }
 
-    private func reportProgress(key: String, snapshot: (written: Int64, total: Int64?)) {
-        lastKnownBytes[key] = snapshot.written
+    private func makeTask(_ request: ISORequest, resumeData: Data?,
+                          from url: URL) -> URLSessionDownloadTask {
+        let key = request.cacheKey
+        let expected = request.expectedSizeBytes
+        let progressBox = ProgressBox()
+        let throttle = ProgressThrottle()
+        let task: URLSessionDownloadTask = resumeData.map { session.downloadTask(withResumeData: $0) }
+            ?? session.downloadTask(with: url)
+        let id = task.taskIdentifier
+        sessionDelegate.register(task, handlers: DownloadSessionDelegate.Handlers(
+            progress: { [weak self, weak task] written, total in
+                let snapshot = progressBox.record(written: written, total: total > 0 ? total : expected)
+                // URLSession reports every few kilobytes — hundreds of times
+                // a second on a fast line. Forwarding each one queued work on
+                // this actor ahead of Cancel and Pause, and rebuilt the
+                // Activity row so often its buttons dropped clicks (PRD F62
+                // already throttles the copy for the same reason).
+                guard throttle.shouldEmit(force: snapshot.total.map { written >= $0 } ?? false)
+                else { return }
+                let status = (task?.response as? HTTPURLResponse)?.statusCode
+                let update = TaskProgress(
+                    written: snapshot.written, total: snapshot.total,
+                    host: task?.currentRequest?.url?.host,
+                    isFileData: status.map { (200..<300).contains($0) } ?? false)
+                Task { await self?.reportProgress(key: key, taskID: id, update: update) }
+            },
+            finish: { [weak self] result in
+                Task { await self?.taskFinished(key: key, taskID: id, result: result,
+                                                bytes: progressBox.written) }
+            }))
+        return task
+    }
+
+    private func reportProgress(key: String, taskID: Int, update: TaskProgress) {
+        if switching[key]?.challenger?.task.taskIdentifier == taskID {
+            // An error page is not the new transfer starting.
+            guard update.isFileData, update.written > 0 else { return }
+            if let total = update.total, total != switching[key]?.totalBytes {
+                dropSwitchAttempt(key: key)
+                return
+            }
+            guard commitSwitch(key: key) else { return }
+        }
+        // A replaced task can still have reports queued.
+        guard activeTasks[key]?.taskIdentifier == taskID else { return }
+        lastKnownBytes[key] = update.written
         var estimator = rateEstimators[key] ?? TransferRateEstimator()
-        estimator.record(totalBytes: snapshot.written, at: Date())
+        estimator.record(totalBytes: update.written, at: Date())
         rateEstimators[key] = estimator
-        let remaining = (snapshot.total ?? 0) - snapshot.written
-        emit(key, .downloading, TransferProgress(completedBytes: snapshot.written,
-                                                 totalBytes: snapshot.total,
+        let remaining = (update.total ?? 0) - update.written
+        emit(key, .downloading, TransferProgress(completedBytes: update.written,
+                                                 totalBytes: update.total,
                                                  bytesPerSecond: estimator.bytesPerSecond,
-                                                 eta: estimator.eta(remainingBytes: remaining)))
+                                                 eta: estimator.eta(remainingBytes: remaining),
+                                                 serverHost: update.host))
+        judgeSpeed(key: key, written: update.written, total: update.total)
     }
 
     private var rateEstimators: [String: TransferRateEstimator] = [:]
 
-    private func finishTransfer(key: String, result: Result<URL, Error>, request: ISORequest,
-                                bytes: Int64, canFailOver: Bool,
-                                continuation: CheckedContinuation<URL, Error>) {
+    private func taskFinished(key: String, taskID: Int, result: Result<URL, Error>, bytes: Int64) {
+        if switching[key]?.challenger?.task.taskIdentifier == taskID {
+            // A new server that failed before taking over changes nothing:
+            // the old transfer is still running.
+            guard case .success(let file) = result else {
+                switching[key]?.challenger = nil
+                return
+            }
+            guard commitSwitch(key: key) else {
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
+        }
+        guard activeTasks[key]?.taskIdentifier == taskID else {
+            if case .success(let file) = result { try? FileManager.default.removeItem(at: file) }
+            return
+        }
+        finishTransfer(key: key, result: result, bytes: bytes)
+    }
+
+    // MARK: - Leaving a slow server (PRD F83)
+
+    private func judgeSpeed(key: String, written: Int64, total: Int64?) {
+        guard probesMirrors, var state = switching[key], let current = sourcesInUse[key],
+              let total, !pausedKeys.contains(key), !cancelledKeys.contains(key) else { return }
+        let now = clock()
+        state.recent.record(bytes: written, at: now)
+        state.totalBytes = total
+        state.writtenBytes = written
+        if state.probe == nil, state.challenger == nil,
+           switchPolicy.shouldProbeAgain(recentSpeed: state.recent.bytesPerSecond,
+                                         probedSpeed: state.speeds[current],
+                                         remainingBytes: total - written,
+                                         sinceLastProbe: state.lastProbe.map { now - $0 },
+                                         switches: state.switches) {
+            let candidates = state.candidates.filter {
+                !distrustedMirrors.contains($0) && !state.left.contains($0)
+            }
+            if candidates.contains(where: { $0 != current }) {
+                state.lastProbe = now
+                let prober = self.prober
+                state.probe = Task { [weak self] in
+                    let results = await prober.probe(candidates)
+                    guard !Task.isCancelled else { return }
+                    await self?.considerSwitch(key: key, from: current, results: results)
+                }
+            }
+        }
+        switching[key] = state
+    }
+
+    private func considerSwitch(key: String, from current: URL, results: [MirrorProbeResult]) {
+        guard var state = switching[key] else { return }
+        state.probe = nil
+        defer { switching[key] = state }
+        // The download may have been paused, finished or cancelled meanwhile.
+        guard probesMirrors, !pausedKeys.contains(key), !cancelledKeys.contains(key),
+              sourcesInUse[key] == current, let old = activeTasks[key], old.state == .running,
+              // Otherwise its partial file could not be found to delete.
+              PartialDownload.canBeFound(old.response),
+              let request = activeRequests[key], let recent = state.recent.bytesPerSecond,
+              let target = switchPolicy.target(
+                // A server already left is not taken back: a short probe can
+                // be quick on one that slows down afterwards.
+                in: results.filter {
+                    !distrustedMirrors.contains($0.url) && !state.left.contains($0.url)
+                }, current: current,
+                totalBytes: state.totalBytes,
+                remainingBytes: state.totalBytes - state.writtenBytes, recentSpeed: recent)
+        else { return }
+        // From byte zero: resume data is never carried to another server.
+        let task = makeTask(request, resumeData: nil, from: target.url)
+        state.challenger = Challenger(task: task, url: target.url, speed: target.speed)
+        task.resume()
+    }
+
+    /// The new server is sending the file: only now is the old partial let go.
+    private func commitSwitch(key: String) -> Bool {
+        guard var state = switching[key], let challenger = state.challenger else { return false }
+        guard probesMirrors, !pauseRequested.contains(key), !cancelledKeys.contains(key),
+              let old = activeTasks[key], old.state == .running else {
+            dropSwitchAttempt(key: key)
+            return false
+        }
+        if let previous = sourcesInUse[key] { state.left.insert(previous) }
+        activeTasks[key] = challenger.task
+        sourcesInUse[key] = challenger.url
+        transfers[key]?.canFailOver = false
+        state.challenger = nil
+        state.switches += 1
+        state.switchedTo = challenger.url
+        state.speeds[challenger.url] = challenger.speed
+        state.recent = RecentSpeed(window: switchPolicy.window)
+        switching[key] = state
+        rateEstimators[key] = nil
+        lastKnownBytes[key] = 0
+        PartialDownload.abandon(old)
+        // Resume data left from an earlier pause names the old server.
+        discardResumable(key: key)
+        return true
+    }
+
+    /// Forgets a probe or a second transfer that has not taken over.
+    private func dropSwitchAttempt(key: String) {
+        switching[key]?.probe?.cancel()
+        switching[key]?.probe = nil
+        if let task = switching[key]?.challenger?.task { PartialDownload.abandon(task) }
+        switching[key]?.challenger = nil
+    }
+
+    private func finishTransfer(key: String, result: Result<URL, Error>, bytes: Int64) {
+        guard let transfer = transfers.removeValue(forKey: key) else { return }
+        let (request, canFailOver, continuation) =
+            (transfer.request, transfer.canFailOver, transfer.continuation)
+        dropSwitchAttempt(key: key)
         activeTasks[key] = nil
         activeRequests[key] = nil
         rateEstimators[key] = nil
@@ -743,6 +907,43 @@ actor DownloadManager: ISOProviding {
     }
 }
 
+private struct Transfer {
+    var request: ISORequest
+    var canFailOver: Bool
+    var continuation: CheckedContinuation<URL, Error>
+}
+
+private struct SwitchState {
+    var candidates: [URL] = []
+    /// What each server showed when last probed for this download.
+    var speeds: [URL: Double] = [:]
+    var recent: RecentSpeed
+    var totalBytes: Int64 = 0
+    var writtenBytes: Int64 = 0
+    var lastProbe: TimeInterval?
+    var switches = 0
+    var switchedTo: URL?
+    var left: Set<URL> = []
+    var probe: Task<Void, Never>?
+    var challenger: Challenger?
+
+    init(window: TimeInterval) { recent = RecentSpeed(window: window) }
+}
+
+/// A second transfer that takes over once it is receiving the file.
+private struct Challenger {
+    var task: URLSessionDownloadTask
+    var url: URL
+    var speed: Double
+}
+
+private struct TaskProgress: Sendable {
+    var written: Int64
+    var total: Int64?
+    var host: String?
+    var isFileData: Bool
+}
+
 /// Thrown internally when a transfer stops because the user paused it.
 private struct DownloadPause: Error {
     var resumeData: Data?
@@ -766,6 +967,41 @@ private final class ProgressBox: @unchecked Sendable {
             if let total, total > 0 { _total = total }
             return (_written, _total)
         }
+    }
+}
+
+// MARK: - Partial files
+
+/// `URLSession` keeps a cancelled download's partial file in the temporary
+/// folder, so abandoning one for another server has to delete it. Its name is
+/// only available from resume data.
+enum PartialDownload {
+    private static let prefix = "CFNetworkDownload_"
+
+    /// Whether this response will yield resume data.
+    static func canBeFound(_ response: URLResponse?) -> Bool {
+        guard let http = response as? HTTPURLResponse,
+              http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "bytes"
+        else { return false }
+        return http.value(forHTTPHeaderField: "ETag") != nil
+            || http.value(forHTTPHeaderField: "Last-Modified") != nil
+    }
+
+    /// The partial file named in resume data (a keyed archive), if any.
+    static func fileName(inResumeData data: Data) -> String? {
+        let plist = try? PropertyListSerialization.propertyList(from: data, format: nil)
+        let objects = (plist as? [String: Any])?["$objects"] as? [Any] ?? []
+        return objects.lazy
+            .compactMap { ($0 as? String).map { ($0 as NSString).lastPathComponent } }
+            .first { $0.hasPrefix(prefix) && $0.hasSuffix(".tmp") }
+    }
+
+    static func abandon(_ task: URLSessionDownloadTask) {
+        task.cancel(byProducingResumeData: { data in
+            guard let name = data.flatMap(fileName(inResumeData:)) else { return }
+            try? FileManager.default.removeItem(
+                at: FileManager.default.temporaryDirectory.appendingPathComponent(name))
+        })
     }
 }
 

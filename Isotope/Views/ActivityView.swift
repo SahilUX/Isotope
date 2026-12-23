@@ -119,6 +119,7 @@ private struct OperationRow: View {
                                                          eta: operation.eta) {
             parts.append(detail)
         }
+        if let host = operation.downloadServer { parts.append("from \(host)") }
         return parts.joined(separator: " · ")
     }
 
