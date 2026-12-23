@@ -18,9 +18,6 @@ struct FlashedDriveDetailView: View {
     /// settings sheet has closed.
     @State private var unregisterConfirmed: UUID?
     @State private var actionError: String?
-    /// macOS shows one sheet at a time: a refusal returned while the flash
-    /// confirmation is closing is held here and shown once it has gone.
-    @State private var pendingError: String?
 
     var body: some View {
         Group {
@@ -39,10 +36,10 @@ struct FlashedDriveDetailView: View {
         }
         // PRD F29/F30/F31: nothing is written until this dialog is confirmed,
         // and macOS's own administrator prompt follows it.
-        .sheet(item: $pendingPlan, onDismiss: showPendingError) { plan in
+        .sheet(item: $pendingPlan) { plan in
             FlashConfirmationSheet(plan: plan,
                                    verifyByDefault: store.settings.flashVerification) { verify in
-                if let reason = store.startFlash(plan, verify: verify) { pendingError = reason }
+                store.startFlash(plan, verify: verify)
             }
         }
         // PRD F5: Unregister runs only after the settings sheet (and the
@@ -63,12 +60,6 @@ struct FlashedDriveDetailView: View {
             ?? "The drive could not be unregistered."
     }
 
-    private func showPendingError() {
-        guard let message = pendingError else { return }
-        pendingError = nil
-        actionError = message
-    }
-
     private var showingError: Binding<Bool> {
         Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })
     }
@@ -85,6 +76,7 @@ struct FlashedDriveDetailView: View {
             Button("Eject") { store.ejectFlashedDrive(driveID: drive.id) }
                 .buttonStyle(.plainAction)
                 .disabled(device == nil || store.hasOperationsInFlight(drive))
+                .help(store.hasOperationsInFlight(drive) ? store.busyReason(for: drive) : "")
             Button("Rescan") {
                 monitor.refreshDevices()
             }
@@ -238,6 +230,7 @@ struct FlashedDriveDetailView: View {
         if !store.isConnected(drive) { return "Attach the device to flash it" }
         if store.release(for: assignment) == nil { return "No release resolved yet. Check the catalog" }
         if let hold = store.flashOfferHold(for: drive) { return hold.reason }
+        if store.hasOperationsInFlight(drive) { return store.busyReason(for: drive) }
         return "Erase the device and write this image to it"
     }
 

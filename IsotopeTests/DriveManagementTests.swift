@@ -99,6 +99,24 @@ final class DriveManagementTests: XCTestCase {
         }
     }
 
+    /// PRD F77: a folder macOS refuses says where to allow it, and a good scan clears it.
+    func testAFolderMacOSRefusesSaysWhereToAllowIt() async throws {
+        let (url, info) = volume("/Volumes/VENTOY", uuid: "UUID-A", name: "VENTOY")
+        let store = makeStore(volumes: [url: info])
+        await store.loadAtLaunch()
+        let drive = try store.registerDrive(at: url)
+        let readable = store.driveProbe.listISOs
+        store.driveProbe.listISOs = { _, _ in throw CocoaError(.fileReadNoPermission) }
+        XCTAssertNil(store.scanAndReconcile(driveID: drive.id))
+        let message = try XCTUnwrap(store.driveIssues[drive.id]?.message)
+        XCTAssertTrue(message.hasPrefix("The ISO folder could not be read: "), message)
+        XCTAssertTrue(message.contains("Files and Folders → Isotope → Removable Volumes"), message)
+
+        store.driveProbe.listISOs = readable
+        XCTAssertNotNil(store.scanAndReconcile(driveID: drive.id))
+        XCTAssertNil(store.driveIssues[drive.id])
+    }
+
     /// PRD F5: unregistering forgets tracking only, and clears transient state.
     func testUnregisterDropsTrackingAndSelection() async throws {
         let (url, info) = volume("/Volumes/VENTOY", uuid: "UUID-A", name: "VENTOY")

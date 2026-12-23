@@ -2333,7 +2333,11 @@
             "url": "https://www.microsoft.com/software-download-connector/api",
             "productEditionID": "3813",
             "language": "English",
-            "profile": "606624d44113"
+            "profile": "606624d44113",
+            "downloadHosts": [
+              "software.download.prss.microsoft.com",
+              "software-download.microsoft.com"
+            ]
           }
         }
       }
@@ -2362,7 +2366,11 @@
             "url": "https://www.microsoft.com/software-download-connector/api",
             "productEditionID": "2618",
             "language": "English",
-            "profile": "606624d44113"
+            "profile": "606624d44113",
+            "downloadHosts": [
+              "software.download.prss.microsoft.com",
+              "software-download.microsoft.com"
+            ]
           }
         }
       }

@@ -107,7 +107,7 @@ extension AppStore {
     /// flash ends and the stick is re-checked.
     func visibleIssue(for drive: ManagedDrive) -> DriveIssue? {
         guard let issue = driveIssues[drive.id] else { return nil }
-        if case .contentsChanged = issue, hasOperationsInFlight(drive) { return nil }
+        if case .contentsChanged = issue, isBusyWithOperations(drive) { return nil }
         return issue
     }
 
@@ -130,8 +130,23 @@ extension AppStore {
     }
 
     /// PRD F23 / F5: destructive-ish actions wait for the pipeline to settle.
+    ///
+    /// Also true while a Ventoy version read holds this drive's disk open
+    /// (PRD F76), so eject, delete, copy and flash refuse to start on it, through
+    /// whichever registration of the physical disk they come from.
     func hasOperationsInFlight(_ drive: ManagedDrive) -> Bool {
+        isBusyWithOperations(drive) || isVentoyReadHolding(drive)
+    }
+
+    /// An update, copy or flash is running on this drive; nothing else counts.
+    func isBusyWithOperations(_ drive: ManagedDrive) -> Bool {
         drivesWithOperationsInFlight.contains(drive.id)
+    }
+
+    /// Why a drive cannot be touched right now, for help text.
+    func busyReason(for drive: ManagedDrive) -> String {
+        isVentoyReadHolding(drive) && !isBusyWithOperations(drive)
+            ? Self.ventoyReadHoldReason : "Wait for the drive's updates to finish"
     }
 
     /// Entry + channel pairs a drive is assigned, for targeted catalog checks.
@@ -191,7 +206,10 @@ extension AppStore {
     /// when it can. The settings sheet and the sidebar menu both show this
     /// next to the disabled Unregister, so it is never greyed out silently.
     func unregisterBlocker(for drive: ManagedDrive) -> String? {
-        guard hasOperationsInFlight(drive) else { return nil }
+        guard isBusyWithOperations(drive) else {
+            if isVentoyReadHolding(drive) { return Self.ventoyReadHoldReason + "." }
+            return isStarting(drive) ? Self.admissionPendingReason + "." : nil
+        }
         let active = operations.filter { $0.driveID == drive.id && $0.isActive }
         if active.contains(where: \.isPaused) {
             return "A paused download for this drive is still queued. Resume or cancel it in Activity, then unregister."
@@ -203,12 +221,21 @@ extension AppStore {
     }
 
     /// PRD F5: stops tracking. Files on the drive are never touched. Refused
-    /// (returns false) while an operation for the drive is in flight (PRD F23),
-    /// the same rule the buttons follow, so a confirmation that was left open
-    /// while a new update started cannot pull the drive out from under it.
+    /// (returns false) while an operation for the drive is in flight or about to
+    /// start (PRD F23), or a Ventoy read holds its disk (PRD F76): the same rule
+    /// the buttons follow, so a confirmation that was left open while a new
+    /// update started cannot pull the drive out from under it.
     @discardableResult
     func unregisterDrive(id: UUID) -> Bool {
-        if let drive = drive(id: id), hasOperationsInFlight(drive) { return false }
+        if let drive = drive(id: id), unregisterBlocker(for: drive) != nil { return false }
+        forgetDrive(id: id)
+        return true
+    }
+
+    /// Drops the registration and everything kept in memory about it, without
+    /// asking whether it may. For `unregisterDrive`, and for a local flash that
+    /// was refused in the same step that registered its device.
+    func forgetDrive(id: UUID) {
         forgetWindowsBuildAttempts(on: id)
         removeDrive(id: id)
         driveIssues[id] = nil
@@ -217,9 +244,9 @@ extension AppStore {
         isoSizes[id] = nil
         lastScanAt[id] = nil
         isScanning.remove(id)
+        pruneVentoyVersions()
         flashEjectOffers.remove(id)
         if selection == .drive(id) { selection = .drives }
-        return true
     }
 
     // MARK: Connection state (PRD F2/F3)
@@ -280,7 +307,7 @@ extension AppStore {
         do {
             fileNames = try driveProbe.listISOs(drive.bookmark, drive.isoFolder)
         } catch {
-            setIssue(.unreadable("The ISO folder could not be read: \(error.localizedDescription)"), for: driveID)
+            setIssue(.unreadable(FolderReadFailure.message(for: error)), for: driveID)
             return nil
         }
         if case .unreadable = driveIssues[driveID] { setIssue(nil, for: driveID) }
@@ -481,7 +508,7 @@ extension AppStore {
         guard let fileName else { return "Nothing is installed for this assignment" }
         guard let info = volumeInfo(for: drive) else { return "Connect the drive to delete its files" }
         if info.isReadOnly { return "The drive is mounted read-only" }
-        if hasOperationsInFlight(drive) { return "Wait for the drive's updates to finish" }
+        if hasOperationsInFlight(drive) { return busyReason(for: drive) }
         // A pinned copy and a tracker can hold one file between them (an
         // adopted ISO that was then assigned again); removing one row must not
         // pull the file out from under the other.
@@ -554,7 +581,16 @@ enum ISODeletionError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .blocked(let reason): return "The ISO was not deleted: \(reason.lowercased())."
+        case .blocked(let reason):
+            return "The ISO was not deleted: \(Self.midSentence(reason))."
         }
+    }
+
+    /// A blocker's reason as the end of a sentence, without its full stop: the
+    /// first word in lower case ("wait for…") unless it is a name ("Isotope is…").
+    static func midSentence(_ reason: String) -> String {
+        let text = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
+        guard !text.hasPrefix("Isotope"), let first = text.first else { return text }
+        return first.lowercased() + text.dropFirst()
     }
 }

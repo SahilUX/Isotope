@@ -130,12 +130,14 @@ private struct Sidebar: View {
     }
 
     /// PRD F72 / F5: Eject for a connected drive, and Unregister for every
-    /// drive, connected or not. A disabled Unregister says why underneath.
+    /// drive, connected or not. The line underneath says why either is disabled:
+    /// whatever holds back Eject holds back Unregister too.
     @ViewBuilder
     private func contextMenu(for drive: ManagedDrive) -> some View {
         if store.isConnected(drive) {
             Button("Eject “\(drive.displayName)”") { ejectFromSidebar(drive) }
                 .disabled(!store.canEject(drive))
+                .help(store.canEject(drive) ? "" : store.busyReason(for: drive))
             Divider()
         }
         let blocker = store.unregisterBlocker(for: drive)

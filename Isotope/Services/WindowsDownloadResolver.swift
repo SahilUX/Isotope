@@ -13,14 +13,15 @@ import IsotopeCore
 /// during development.
 ///
 /// So this is written as an *attempt*, off by default, whose failure path is
-/// the normal one: the download page opens in the browser and the file the user
-/// saves is verified and placed exactly as before. It succeeds only where
-/// Microsoft chooses to answer, and it never becomes the reason an update is
-/// impossible.
+/// the normal one: the hand-off sheet shows the reason and the manual steps,
+/// the user opens Microsoft's page from there, and the file they save is placed
+/// exactly as before. It succeeds only where Microsoft chooses to answer, and it
+/// never becomes the reason an update is impossible.
 ///
-/// When it does succeed the response carries the ISO's SHA-256 alongside the
-/// link, so a resolved download is verified like any other — an automatic
-/// download that could not be checked would not be worth having.
+/// When it does succeed the response may carry the ISO's SHA-256 alongside the
+/// link. That proves the transfer, not where the file came from (it arrives in
+/// the same response), so the link must also be on Microsoft's download hosts;
+/// without one the download is labelled unverified (PRD F21).
 protocol WindowsDownloadResolving: Sendable {
     func attempt(catalog: WindowsMediaCatalog, referer: URL) async -> WindowsDownloadAttempt
 }
@@ -37,6 +38,10 @@ enum WindowsDownloadAttempt: Sendable, Equatable {
     /// Microsoft answered, and said no. Carries their own words where they gave
     /// any — "Sentinel marked this request as rejected."
     case refused(String)
+    /// Microsoft answered with a link, and Isotope did not use it: not `https`,
+    /// or not on one of the catalog's Microsoft download hosts. Carries the
+    /// reason, naming the host.
+    case declined(String)
     /// Never got a usable answer: no network, a changed response shape, a
     /// non-2xx status.
     case failed(String)
@@ -107,8 +112,30 @@ struct WindowsDownloadResolver: WindowsDownloadResolving {
         guard let root = try? JSONSerialization.jsonObject(with: response.body) else {
             return .failed("Microsoft answered the download-link request with something that is not JSON.")
         }
-        if let download = Self.download(in: root) { return .resolved(download) }
-        return .refused(Self.refusal(in: root))
+        return Self.resolution(in: root, catalog: catalog)
+    }
+
+    /// What a parsed link response amounts to. A link is used only if it is
+    /// `https` on one of the catalog's Microsoft download hosts: Windows media
+    /// ships without a published checksum (PRD F21), so the host is the one
+    /// thing that says the file came from Microsoft.
+    ///
+    /// Every ISO link in the response is considered, in a fixed order, and the
+    /// first allowed one wins, so a stray `http` or off-host link next to a good
+    /// one never sinks the attempt. Only when none is allowed is it
+    /// `.declined`, naming the first refused link's host; the sheet shows that
+    /// reason and the manual steps stand as after any other failure.
+    static func resolution(in json: Any, catalog: WindowsMediaCatalog) -> WindowsDownloadAttempt {
+        let candidates = downloads(in: json)
+        guard let first = candidates.first else { return .refused(refusal(in: json)) }
+        if let allowed = candidates.first(where: { catalog.allowsDownloadLink($0.url) }) {
+            return .resolved(allowed)
+        }
+        let host = first.url.host ?? "no host"
+        if first.url.scheme?.lowercased() != "https" {
+            return .declined("Microsoft returned a download link that is not HTTPS (\(host)), so Isotope did not use it.")
+        }
+        return .declined("Microsoft returned a download link on an unexpected host (\(host)), so Isotope did not use it.")
     }
 
     /// Microsoft's own words for the refusal, so the UI quotes rather than
@@ -152,32 +179,46 @@ struct WindowsDownloadResolver: WindowsDownloadResolving {
         return components?.url
     }
 
-    /// The ISO link and its checksum, found by *shape* rather than by key name.
+    /// The first ISO link and its checksum, found by *shape* rather than by key
+    /// name. `downloads(in:)` lists them all.
     ///
     /// The response is a JSON tree whose field names Microsoft has changed more
-    /// than once. What does not change is what the values look like: an `https`
-    /// URL ending in `.iso`, and a 64-character hex digest sitting in the same
-    /// object. Walking for those survives a rename; hard-coding `Uri`/`Sha256`
+    /// than once. What does not change is what the values look like: an
+    /// `http(s)` URL ending in `.iso`, and a 64-character hex digest sitting in
+    /// the same object. Only an `https` link on an allowed host is then used
+    /// (`resolution(in:catalog:)`). Walking for those survives a rename; hard-coding `Uri`/`Sha256`
     /// would not, and would fail silently the day it changed.
     ///
     /// A rejection payload (`{"Errors":[{"Key":"ErrorSettings.SentinelReject"…}]}`)
     /// contains neither, so it falls out as nil without special-casing.
+    ///
+    /// Plain `http` links are found too, so `resolution(in:catalog:)` can say
+    /// why it refused one instead of reporting that no link came back. These
+    /// are candidates; they are not vetted for host here.
     static func download(in json: Any) -> WindowsResolvedDownload? {
-        var found: WindowsResolvedDownload?
+        downloads(in: json).first
+    }
+
+    /// Every ISO link in the response, each paired with the SHA-256 sitting in
+    /// its own object. Objects are visited depth-first with their keys sorted,
+    /// and arrays in order, so the result does not depend on dictionary order.
+    static func downloads(in json: Any) -> [WindowsResolvedDownload] {
+        var found: [WindowsResolvedDownload] = []
         walk(json) { object in
-            guard found == nil else { return }
-            let strings = object.values.compactMap { $0 as? String }
-            guard let link = strings.first(where: Self.isISOLink),
-                  let url = URL(string: link) else { return }
+            let strings = object.keys.sorted().compactMap { object[$0] as? String }
             let digest = strings.first { ChecksumParsing.isSHA256($0.lowercased()) }
-            found = WindowsResolvedDownload(url: url, fileName: url.lastPathComponent,
-                                            sha256: digest?.lowercased())
+            for link in strings where Self.isISOLink(link) {
+                guard let url = URL(string: link) else { continue }
+                found.append(WindowsResolvedDownload(url: url, fileName: url.lastPathComponent,
+                                                     sha256: digest?.lowercased()))
+            }
         }
         return found
     }
 
     private static func isISOLink(_ candidate: String) -> Bool {
-        guard candidate.lowercased().hasPrefix("https://"),
+        let lowered = candidate.lowercased()
+        guard lowered.hasPrefix("https://") || lowered.hasPrefix("http://"),
               let url = URL(string: candidate) else { return false }
         return url.lastPathComponent.lowercased().hasSuffix(".iso")
     }
@@ -186,7 +227,9 @@ struct WindowsDownloadResolver: WindowsDownloadResolving {
         switch node {
         case let object as [String: Any]:
             visit(object)
-            for value in object.values { walk(value, visit: visit) }
+            for key in object.keys.sorted() {
+                if let value = object[key] { walk(value, visit: visit) }
+            }
         case let array as [Any]:
             for value in array { walk(value, visit: visit) }
         default:

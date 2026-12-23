@@ -477,13 +477,11 @@ extension AppStore {
     /// button. There is no code path that flashes without it.
     ///
     /// Returns why nothing was started when the plan, or the state it was built
-    /// from, no longer allows it, so the caller can say so instead of leaving a
-    /// dismissed dialog and no explanation. Nil means the flash was queued (or
-    /// there is no engine to queue it on).
+    /// from, no longer allows it, or a Ventoy read has the disk, so the sheet can
+    /// say so. Nil means the flash was handed on (or there is no engine to hand it to).
     @discardableResult
     func startFlash(_ plan: FlashPlan, verify: Bool) -> String? {
         if let reason = flashStartRefusal(plan) { return reason }
-        guard let engine = flashEngine else { return nil }
         // Without a USB identity there is nothing to hold the stick to.
         guard let hardwareID = plan.device.hardwareID else {
             return "“\(plan.device.displayName)” does not report a USB identity, so Isotope cannot tell it from another device at the same address. Nothing was written."
@@ -496,7 +494,11 @@ extension AppStore {
                                    verifyAfterWrite: verify, localFile: plan.localFile,
                                    expectedHardwareID: hardwareID,
                                    expectedSizeBytes: plan.device.sizeBytes)
-        Task { await engine.enqueue(request) }
+        // PRD F76: the check and the admission are one synchronous step.
+        if let refusal = admitFlash(request, hardwareID: hardwareID,
+                                    sizeBytes: plan.device.sizeBytes) { return refusal }
+        let engine = flashEngine
+        launchAdmitted([request.id], work: engine.map { engine in { await engine.enqueue(request) } })
         return nil
     }
 
@@ -552,12 +554,15 @@ extension AppStore {
         operations.removeAll { $0.id == request.id }
         operations.append(state)
         drivesWithOperationsInFlight.insert(request.driveID)
+        admittedOperations[request.id] = nil     // PRD F76: in flight now
+        flashTargetDisks[request.id] = request.bsdName
         flashEjectOffers.remove(request.driveID)
     }
 
     /// Terminal step of a flash: drive record, history, in-flight flag,
     /// notification, eject offer (DESIGN §9 steps 7–8).
     func finishFlashOperation(request: FlashRequest, result: FlashOutcome) {
+        flashTargetDisks[request.id] = nil
         var event: HistoryEvent
         switch result {
         case .success(let flashed):
