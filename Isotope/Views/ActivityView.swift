@@ -179,10 +179,14 @@ private struct InterruptedDownloadSheet: View {
                    subtitle: download.fileName) {
             Text(interruptedSummary(download)).font(.body).foregroundStyle(Brand.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            if !store.canResumeInterruptedDownload(download) {
+            if let reason = store.resumeNeedsConfirmation(download) {
+                HelpText(reason)
+            } else if !store.canResumeInterruptedDownload(download) {
                 HelpText("This download can't be resumed right now.")
             } else if let blocker = store.resumeBlocker(download) {
                 HelpText(blocker + ".")
+            } else if let kept = store.isoKeptByResuming(download) {
+                HelpText("“\(kept)” stays on the drive as a pinned copy, because Isotope doesn't remember whether you chose to keep it. You can remove it from the drive's page afterwards.")
             }
             Button(role: .destructive) { confirmingDiscard = true } label: {
                 Label("Discard Download…", systemImage: "trash")
@@ -193,6 +197,14 @@ private struct InterruptedDownloadSheet: View {
             Button("Close") { dismiss() }
                 .buttonStyle(.plainAction)
                 .keyboardShortcut(.cancelAction)
+            if let drive = store.driveToConfirm(download) {
+                Button("Show Drive") {
+                    store.selection = .drive(drive.id)
+                    dismiss()
+                }
+                .buttonStyle(.plainAction)
+                .help("Open the page of “\(drive.displayName)”")
+            }
             Spacer()
             Button("Resume") {
                 if store.resumeInterruptedDownload(download) { dismiss() }
@@ -219,7 +231,7 @@ private struct OperationListRow: View {
     let open: () -> Void
 
     var body: some View {
-        BrandRow(icon: operation.isActive ? "arrow.down.circle" : "checkmark.circle",
+        BrandRow(icon: operation.rowSymbol,
                  title: operation.title,
                  detail: "\(operation.version) · \(operation.driveName)",
                  status: { status },
