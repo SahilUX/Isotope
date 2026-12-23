@@ -873,4 +873,3 @@ final class DownloadHoldTests: XCTestCase {
         XCTAssertEqual(GatedServer.current.started, ["running.iso"])
     }
 }
-

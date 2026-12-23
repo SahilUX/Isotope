@@ -12,6 +12,8 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
         /// PRD F73: timing mirrors before the download starts.
         case findingMirror
         case downloading
+        /// PRD F85: the connection was lost and the next attempt is due.
+        case reconnecting
         case verifying
         case extracting
         /// PRD F83: the ISO is ready and another one is being written to the drive.
@@ -37,7 +39,7 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
         /// their own tasks, so one can arrive after the operation has moved on.
         var isFetching: Bool {
             switch self {
-            case .queued, .findingMirror, .downloading, .verifying, .extracting: return true
+            case .queued, .findingMirror, .downloading, .reconnecting, .verifying, .extracting: return true
             default: return false
             }
         }
@@ -45,7 +47,7 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
         /// The steps a pause can apply to; checking and unpacking always run on.
         var isPausable: Bool {
             switch self {
-            case .queued, .findingMirror, .downloading: return true
+            case .queued, .findingMirror, .downloading, .reconnecting: return true
             default: return false
             }
         }
@@ -55,6 +57,7 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
             case .queued: return "Queued"
             case .findingMirror: return "Finding the fastest mirror"
             case .downloading: return "Downloading"
+            case .reconnecting: return "Reconnecting"
             case .verifying: return "Verifying"
             case .extracting: return "Unpacking"
             case .waitingForDrive: return "Waiting for the drive"
@@ -118,13 +121,13 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
         case .completed: return "checkmark.circle"
         case .failed: return "xmark.octagon"
         case .cancelled: return "minus.circle"
-        case .queued, .findingMirror, .downloading, .verifying, .extracting, .waitingForDrive, .copying,
-             .flashing, .verifyingDevice, .finishing: return "arrow.down.circle"
+        case .queued, .findingMirror, .downloading, .reconnecting, .verifying, .extracting,
+             .waitingForDrive, .copying, .flashing, .verifyingDevice, .finishing: return "arrow.down.circle"
         }
     }
 
     /// Only a download can be paused; a copy is short and local.
-    var canPause: Bool { (phase == .downloading || phase == .findingMirror) && cacheKey != nil }
+    var canPause: Bool { phase != .queued && phase.isPausable && cacheKey != nil }
 
     var errorMessage: String? {
         if case .failed(let message) = phase { return message }
@@ -532,6 +535,7 @@ extension AppStore {
                 guard operation.phase.isFetching else { return }
                 switch stage {
                 case .probing: operation.phase = .findingMirror
+                case .reconnecting: operation.phase = .reconnecting
                 case .cached, .downloading: operation.phase = .downloading
                 case .verifying: operation.phase = .verifying
                 case .extracting: operation.phase = .extracting

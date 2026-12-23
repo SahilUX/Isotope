@@ -537,7 +537,7 @@ actor UpdateEngine {
         switch error {
         case .checksumMismatch(let fileName): return .checksumMismatch(fileName: fileName)
         case .cancelled: return .cancelled
-        case .transport, .sizeMismatch, .httpStatus: return .downloadFailed(error.localizedDescription)
+        case .transport, .nothingKept, .sizeMismatch, .httpStatus: return .downloadFailed(error.localizedDescription)
         }
     }
 

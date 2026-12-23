@@ -143,6 +143,12 @@ Merges bundled + custom entries; runs checks (`TaskGroup`, per-source 15 s timeo
 ### 4.4 DownloadManager (actor)
 `URLSession` download tasks; resume data persisted to disk on failure/quit (PRD F19); max-2 semaphore; progress via delegate → `AppStore`. On completion: stream-hash with `CryptoKit.SHA256` (incremental, memory-safe for 6 GB files), compare to `Release.sha256`, move into cache, update LRU index, evict beyond cap. Cache hit check by (URL, sha256) before downloading (F20).
 
+**Lost connections (F85).** `download` is one loop per file: take a slot, run a transfer, give the slot back. A lost connection stores the resume data and the manifest record, gives the slot back, waits, and goes round again. `DownloadRetry` (IsotopeCore) decides which errors count, how long to wait and when to stop; it measures progress from the byte count at the last failure. `reconnecting` marks a key from the failure until it has a slot again, so a pause, cancel or quit in between has something to act on: the first two end the wait or leave the slot queue, and a quit parks it. The files a quit needs are already written. A transfer that wrote to the partial file and then failed without resume data also makes the older resume data useless, so that is deleted.
+
+An HTTP error on a resumed transfer throws `PartialRefused`, which clears the resume data and the ranking and starts over once per run. A server may also answer 200 with the whole file. URLSession then drops the partial file and reports `didResumeAtOffset` 0, and the byte count follows that offset.
+
+`DownloadTransport` is the seam under the loop: `start` begins one transfer, from a URL or from resume data. `URLSessionTransport` is the real one. Tests script it, because a `URLProtocol` stub cannot make URLSession produce resume data.
+
 ### 4.5 UpdateEngine (actor)
 Orchestrates one `UpdateOperation` per confirmed assignment, in two stages (F83, §29). Several operations of one drive can be in the first stage at once; the second belongs to one operation per drive at a time.
 

@@ -426,3 +426,13 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 - **F18 (amended)** The free-space check and everything after it happen in the drive's turn (F83). When the old ISO has to go before the copy, the download is first checked to be there, whole and readable.
 - **F19 (amended)** The limit on concurrent downloads applies within one drive too. Only a download that is really transferring, or looking for a mirror, shows as paused. Lowering the limit takes effect as running downloads end, also while others are queued. Once the app is quitting, no further download or copy starts.
 - **F20 (amended)** The cache limit also bounds how much is downloaded ahead of the drives. A file is protected from eviction from the moment it enters the cache until its copy ends.
+
+## 38. Reconnecting after a lost connection (2026-12-23)
+
+- **F85** **A download that loses its connection tries again by itself.** One minute without data ended a download of several GB with "The request timed out", and nothing tried again.
+  - **When.** Only for a lost connection: a timeout, a dropped connection, no internet, or a server that cannot be found or reached. An HTTP error, a wrong checksum or size, a full disk and a cancel end the download as before. Another mirror that has not been tried yet comes first (F73).
+  - **How often.** Up to four times, after 5, 15, 45 and 120 seconds. Once 16 MB more have arrived than at the last failure, the count starts again. After the fourth try the download fails, and what arrived is kept.
+  - **Carrying on.** It continues from the bytes already on the Mac. If nothing had arrived, it asks again from the start. If bytes had arrived but macOS could not keep them, Isotope does not fetch the whole file again unasked: the download fails and says that trying again starts from the beginning.
+  - **Meanwhile** the operation says "Reconnecting" and shows how much has arrived. It gives its place to another queued download and takes one again to retry. Pause holds it, Resume tries at once, Cancel ends it. Quitting keeps the offer to resume.
+  - **A refused partial file.** If the server answers a request for the rest with an HTTP error, the partial file is dropped and the download starts over once, from the fastest server.
+- **F19 (amended)** A download between two attempts can be paused and cancelled too (F85). Cancelling it deletes what had arrived, as for a running download.

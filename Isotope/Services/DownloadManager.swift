@@ -84,6 +84,8 @@ struct LocalISO: Sendable, Hashable {
 enum DownloadStage: String, Sendable, Hashable {
     /// PRD F73: timing mirrors before a fresh download starts.
     case probing
+    /// PRD F85: the connection was lost and the next attempt is due shortly.
+    case reconnecting
     case cached, downloading, verifying, extracting
 }
 
@@ -91,6 +93,8 @@ enum DownloadError: LocalizedError, Equatable {
     case checksumMismatch(fileName: String)
     case cancelled
     case transport(String)
+    /// PRD F85: the connection was lost and none of the bytes could be kept.
+    case nothingKept(String)
     case sizeMismatch(expected: Int64, actual: Int64)
     case httpStatus(Int, host: String)
 
@@ -103,6 +107,8 @@ enum DownloadError: LocalizedError, Equatable {
             return "The download was cancelled."
         case .transport(let message):
             return "The download failed: \(message)"
+        case .nothingKept(let message):
+            return "The download failed: \(message) The part that had arrived could not be kept, so trying again starts from the beginning."
         case .sizeMismatch(let expected, let actual):
             let e = ByteCountFormatter.string(fromByteCount: expected, countStyle: .file)
             let a = ByteCountFormatter.string(fromByteCount: actual, countStyle: .file)
@@ -126,8 +132,7 @@ actor DownloadManager: ISOProviding {
     private let hashing: Hashing
     private let extractor: ArchiveExtracting
     private let locations: CacheLocations
-    private let session: URLSession
-    private let sessionDelegate: DownloadSessionDelegate
+    private let transport: DownloadTransport
     private let prober: MirrorProbing
     /// PRD F73: the Settings toggle. Read when a download starts.
     private var probesMirrors: Bool
@@ -157,7 +162,9 @@ actor DownloadManager: ISOProviding {
     /// How many `ensureLocalISO` calls share each run; every one is owed a hold.
     private(set) var callers: [String: Int] = [:]
     private var observers: [String: [UUID: @Sendable (DownloadStage, TransferProgress) -> Void]] = [:]
-    private var activeTasks: [String: URLSessionDownloadTask] = [:]
+    private var activeTasks: [String: ActiveTransfer] = [:]
+    /// Tells a report from the running transfer from a late one of the attempt before.
+    private var attempts: [String: UUID] = [:]
     /// What each in-flight transfer is for, so a quit can record it as
     /// interrupted without waiting for the delegate callback (PRD F19).
     private var activeRequests: [String: ISORequest] = [:]
@@ -169,6 +176,12 @@ actor DownloadManager: ISOProviding {
     /// make the pause look like a cancellation.
     private var pauseRequested: Set<String> = []
     private var cancelledKeys: Set<String> = []
+    /// PRD F85: between losing the connection and having a slot to try again.
+    private var reconnecting: Set<String> = []
+    /// The timed part of that, so pause, cancel and quit can end it.
+    private var reconnectWaits: [String: Task<Void, Never>] = [:]
+    /// Returns after the given seconds, or at once when its task is cancelled.
+    private let reconnectWait: @Sendable (TimeInterval) async -> Void
     private var pauseWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     private var interrupted: [String: InterruptedDownload] = [:]
 
@@ -178,6 +191,10 @@ actor DownloadManager: ISOProviding {
          extractor: ArchiveExtracting = DittoArchiveExtractor(),
          maxConcurrent: Int = 2,
          sessionConfiguration: URLSessionConfiguration = .default,
+         transport: DownloadTransport? = nil,
+         reconnectWait: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
+             try? await Task.sleep(for: .seconds(seconds))
+         },
          prober: MirrorProbing = URLSessionMirrorProber(),
          probesMirrors: Bool = true) {
         self.cache = cache
@@ -188,12 +205,9 @@ actor DownloadManager: ISOProviding {
         self.prober = prober
         self.probesMirrors = probesMirrors
         try? locations.ensureDirectoriesExist()
-        let delegate = DownloadSessionDelegate(staging: locations.resume)
-        self.sessionDelegate = delegate
-        // No timeoutIntervalForResource: a 6 GB ISO on a slow line is normal.
-        sessionConfiguration.timeoutIntervalForRequest = 60
-        self.session = URLSession(configuration: sessionConfiguration,
-                                  delegate: delegate, delegateQueue: nil)
+        self.reconnectWait = reconnectWait
+        self.transport = transport ?? URLSessionTransport(configuration: sessionConfiguration,
+                                                          staging: locations.resume)
         let stored = (try? JSONStore.load([InterruptedDownload].self, from: locations.resumeManifest)) ?? nil
         self.interrupted = Dictionary(uniqueKeysWithValues: (stored ?? []).map { ($0.id, $0) })
     }
@@ -243,6 +257,12 @@ actor DownloadManager: ISOProviding {
             pausedKeys.insert(key)
             probe.cancel()
         }
+        // Between attempts: the resume data and the manifest were written when
+        // the connection was lost.
+        for key in reconnecting {
+            pausedKeys.insert(key)
+            reconnectWaits[key]?.cancel()
+        }
         let keys = activeTasks.keys.sorted()
         guard !keys.isEmpty else { return [] }
         var collected: [(key: String, data: Data?)] = []
@@ -251,7 +271,7 @@ actor DownloadManager: ISOProviding {
             pausedKeys.insert(key)
             pauseRequested.insert(key)
             let data: Data? = await withCheckedContinuation { continuation in
-                task.cancel(byProducingResumeData: { continuation.resume(returning: $0) })
+                task.stopKeepingData { continuation.resume(returning: $0) }
             }
             collected.append((key, data))
         }
@@ -288,6 +308,10 @@ actor DownloadManager: ISOProviding {
         let task: Task<LocalISO, Error>
         if let existing = inFlight[key] {
             task = existing
+            if reconnecting.contains(key) {
+                progress(.reconnecting, TransferProgress(completedBytes: lastKnownBytes[key] ?? 0,
+                                                         totalBytes: request.expectedSizeBytes))
+            }
         } else {
             cancelledKeys.remove(key)
             task = Task { [weak self] in
@@ -323,15 +347,22 @@ actor DownloadManager: ISOProviding {
             probe.cancel()
             return true
         }
+        // Between attempts: end the wait, or leave the queue for a slot, and park.
+        if reconnecting.contains(cacheKey) {
+            pausedKeys.insert(cacheKey)
+            reconnectWaits[cacheKey]?.cancel()
+            leaveSlotQueue(key: cacheKey)
+            return true
+        }
         // Without a transfer the answer is whether it is already parked, which
         // is so when another drive's operation paused the download they share.
         guard let task = activeTasks[cacheKey] else { return pausedKeys.contains(cacheKey) }
         pausedKeys.insert(cacheKey)
         pauseRequested.insert(cacheKey)
-        task.cancel(byProducingResumeData: { [weak self] data in
+        task.stopKeepingData { [weak self] data in
             guard let self else { return }
             Task { await self.storeResumeData(data, key: cacheKey) }
-        })
+        }
         return true
     }
 
@@ -345,14 +376,12 @@ actor DownloadManager: ISOProviding {
         cancelledKeys.insert(cacheKey)
         pausedKeys.remove(cacheKey)
         pauseRequested.remove(cacheKey)
-        activeTasks[cacheKey]?.cancel()
+        activeTasks[cacheKey]?.stop()
         probeTasks[cacheKey]?.cancel()
+        reconnectWaits[cacheKey]?.cancel()
         verifyFlags[cacheKey]?.set()
         for waiter in pauseWaiters.removeValue(forKey: cacheKey) ?? [] { waiter.resume() }
-        // Still queued for a download slot: leave the queue without taking one.
-        let queued = slotWaiters.filter { $0.key == cacheKey }
-        slotWaiters.removeAll { $0.key == cacheKey }
-        for waiter in queued { waiter.continuation.resume(returning: false) }
+        leaveSlotQueue(key: cacheKey)
         inFlight[cacheKey]?.cancel()
     }
 
@@ -376,7 +405,10 @@ actor DownloadManager: ISOProviding {
             callers[key] = nil
             observers[key] = nil
             activeTasks[key] = nil
+            attempts[key] = nil
             sourcesInUse[key] = nil
+            reconnecting.remove(key)
+            pausedKeys.remove(key)
         }
         // The concurrency slot is held by `download` around each transfer only:
         // a paused download must not keep a slot (PRD F19 — two paused
@@ -459,6 +491,10 @@ actor DownloadManager: ISOProviding {
     /// works down the ranking. Returns the file and the URL it came from — nil
     /// when that is unknown. A transfer resumed after a relaunch takes it from
     /// the manifest (the resume data pins the server, so nothing is re-probed).
+    ///
+    /// PRD F85: a lost connection is tried again after a growing wait, from the
+    /// resume data. The slot is given back for the wait. A server that refuses
+    /// the partial file gets one fresh start, from the ranked sources.
     private func download(_ request: ISORequest) async throws -> (file: URL, source: URL?) {
         let key = request.cacheKey
         var resumeData = loadResumeData(key: key)
@@ -469,13 +505,32 @@ actor DownloadManager: ISOProviding {
             sourcesInUse[key] = interrupted[key]?.startedFromURL
         }
         var sources: [URL]?
+        var retry = DownloadRetry()
+        var startedOver = false
         while true {
-            if cancelledKeys.contains(key) { throw DownloadError.cancelled }
-            try await acquireSlot(key: key)
+            if cancelledKeys.contains(key) {
+                // As for a running transfer: a cancelled download leaves nothing.
+                if reconnecting.contains(key) { discardResumable(key: key) }
+                throw DownloadError.cancelled
+            }
+            guard await acquireSlot(key: key) else {
+                // Out of the queue without a slot: a cancel, or a pause between attempts.
+                await parkUntilResumed(key: key)
+                continue
+            }
+            let isRetry = reconnecting.remove(key) != nil
             // Cancelled while it waited for the slot it has just been given.
             if cancelledKeys.contains(key) {
                 releaseSlot()
+                if isRetry { discardResumable(key: key) }
                 throw DownloadError.cancelled
+            }
+            // Paused with the slot already on its way to this retry.
+            if isRetry, pausedKeys.contains(key) {
+                reconnecting.insert(key)
+                releaseSlot()
+                await parkUntilResumed(key: key)
+                continue
             }
             if resumeData == nil, sources == nil {
                 let ranked = await rankedSources(for: request)
@@ -503,11 +558,47 @@ actor DownloadManager: ISOProviding {
                 resumeData = error.resumeData ?? loadResumeData(key: key)
                 await parkUntilResumed(key: key)
                 if cancelledKeys.contains(key) { throw DownloadError.cancelled }
+            } catch let refusal as PartialRefused {
+                releaseSlot()
+                guard !startedOver else { throw refusal.error }
+                startedOver = true
+                resumeData = nil
+                sources = nil
+                lastKnownBytes[key] = 0
+                emit(key, .downloading, TransferProgress(completedBytes: 0,
+                                                         totalBytes: request.expectedSizeBytes))
+            } catch let lost as LostConnection {
+                releaseSlot()
+                if cancelledKeys.contains(key) { continue }
+                if lost.resumeData == nil, lost.bytes > 0 {
+                    throw DownloadError.nothingKept(lost.message)
+                }
+                resumeData = lost.resumeData
+                sources = nil
+                if let seconds = retry.nextWait(afterFailureAt: lost.bytes) {
+                    await waitToReconnect(key: key, seconds: seconds, bytes: lost.bytes,
+                                          total: request.expectedSizeBytes)
+                } else if !pausedKeys.contains(key) {
+                    throw DownloadError.transport(lost.message)
+                }
+                await parkUntilResumed(key: key)
             } catch {
                 releaseSlot()
                 throw error
             }
         }
+    }
+
+    /// Ends early for a pause, a cancel or a quit, which cancel the wait's task.
+    private func waitToReconnect(key: String, seconds: TimeInterval, bytes: Int64,
+                                 total: Int64?) async {
+        guard !pausedKeys.contains(key), !cancelledKeys.contains(key) else { return }
+        emit(key, .reconnecting, TransferProgress(completedBytes: bytes, totalBytes: total))
+        let reconnectWait = self.reconnectWait
+        let wait = Task { await reconnectWait(seconds) }
+        reconnectWaits[key] = wait
+        await wait.value
+        reconnectWaits[key] = nil
     }
 
     // MARK: - Mirrors (PRD F73)
@@ -568,14 +659,21 @@ actor DownloadManager: ISOProviding {
         // and then waits for one that never comes.
         if isQuitting { throw DownloadPause(resumeData: resumeData) }
         let expected = request.expectedSizeBytes
-        let progressBox = ProgressBox()
+        // Until the server says where it carries on, what is known to be on disk.
+        let kept = resumeData == nil ? 0
+            : lastKnownBytes[key] ?? interrupted[key]?.bytesDownloaded ?? 0
+        lastKnownBytes[key] = kept
+        let progressBox = ProgressBox(kept: kept)
         let throttle = ProgressThrottle()
+        let attempt = UUID()
+        attempts[key] = attempt
 
         return try await withCheckedThrowingContinuation { continuation in
-            let task: URLSessionDownloadTask = resumeData.map { session.downloadTask(withResumeData: $0) }
-                ?? session.downloadTask(with: url)
-            sessionDelegate.register(task, handlers: DownloadSessionDelegate.Handlers(
-                progress: { [weak self, weak task] written, total in
+            activeRequests[key] = request
+            activeTasks[key] = transport.start(resumeData.map(TransferStart.resuming) ?? .fresh(url),
+                                               handlers: TransferHandlers(
+                resumed: { offset in progressBox.carriesOn(from: offset) },
+                progress: { [weak self] written, total, host in
                     let snapshot = progressBox.record(written: written, total: total > 0 ? total : expected)
                     // URLSession reports every few kilobytes — hundreds of times
                     // a second on a fast line. Forwarding each one queued work on
@@ -584,25 +682,24 @@ actor DownloadManager: ISOProviding {
                     // already throttles the copy for the same reason).
                     guard throttle.shouldEmit(force: snapshot.total.map { written >= $0 } ?? false)
                     else { return }
-                    // PRD F82: where a redirect led, not where it started.
-                    let host = task?.currentRequest?.url?.host
-                    Task { await self?.reportProgress(key: key, snapshot: snapshot, host: host) }
+                    Task { await self?.reportProgress(key: key, attempt: attempt,
+                                                      snapshot: snapshot, host: host) }
                 },
                 finish: { [weak self] result in
                     Task { await self?.finishTransfer(key: key, result: result,
                                                       request: request,
                                                       bytes: progressBox.written,
+                                                      changedPartial: progressBox.changedPartial,
+                                                      isResumed: resumeData != nil,
                                                       canFailOver: canFailOver,
                                                       continuation: continuation) }
                 }))
-            activeTasks[key] = task
-            activeRequests[key] = request
-            task.resume()
         }
     }
 
-    private func reportProgress(key: String, snapshot: (written: Int64, total: Int64?),
-                                host: String?) {
+    private func reportProgress(key: String, attempt: UUID,
+                                snapshot: (written: Int64, total: Int64?), host: String?) {
+        guard attempts[key] == attempt else { return }
         lastKnownBytes[key] = snapshot.written
         var estimator = rateEstimators[key] ?? TransferRateEstimator()
         estimator.record(totalBytes: snapshot.written, at: Date())
@@ -618,9 +715,11 @@ actor DownloadManager: ISOProviding {
     private var rateEstimators: [String: TransferRateEstimator] = [:]
 
     private func finishTransfer(key: String, result: Result<URL, Error>, request: ISORequest,
-                                bytes: Int64, canFailOver: Bool,
+                                bytes: Int64, changedPartial: Bool, isResumed: Bool, canFailOver: Bool,
                                 continuation: CheckedContinuation<URL, Error>) {
         activeTasks[key] = nil
+        attempts[key] = nil
+        lastKnownBytes[key] = bytes
         activeRequests[key] = nil
         rateEstimators[key] = nil
         switch result {
@@ -648,6 +747,13 @@ actor DownloadManager: ISOProviding {
             // The server answered with an error page: nothing to resume.
             if let downloadError = error as? DownloadError {
                 discardResumable(key: key)
+                // PRD F85: a fresh request may well be answered. The partial
+                // file is gone either way: URLSession has put the error page in
+                // its place.
+                if isResumed, case .httpStatus = downloadError {
+                    continuation.resume(throwing: PartialRefused(error: downloadError))
+                    return
+                }
                 // PRD F73: a refusing server is skipped while another is
                 // waiting. Its error page is not part of the ISO, however
                 // many bytes of it arrived.
@@ -665,8 +771,24 @@ actor DownloadManager: ISOProviding {
                 return
             }
             // A real failure keeps its resume data so relaunch can offer it (F19).
-            if let data { storeResumeDataSync(data, key: key) }
+            if let data {
+                storeResumeDataSync(data, key: key)
+            } else if changedPartial {
+                // Resume data from before this attempt describes a partial file
+                // that the attempt has since changed.
+                try? FileManager.default.removeItem(at: resumeFileURL(key: key))
+            }
             record(request: request, bytes: bytes, paused: false)
+            if nsError.domain == NSURLErrorDomain,
+               DownloadRetry.isLostConnection(urlErrorCode: nsError.code) {
+                // Set here, not in `download`, so a pause that comes before
+                // `download` runs again still finds something to pause.
+                reconnecting.insert(key)
+                continuation.resume(throwing: LostConnection(message: error.localizedDescription,
+                                                             bytes: bytes,
+                                                             resumeData: data ?? loadResumeData(key: key)))
+                return
+            }
             continuation.resume(throwing: DownloadError.transport(error.localizedDescription))
         }
     }
@@ -722,15 +844,21 @@ actor DownloadManager: ISOProviding {
 
     // MARK: - Slots
 
-    private func acquireSlot(key: String) async throws {
+    /// False when the download left the queue without getting a slot.
+    private func acquireSlot(key: String) async -> Bool {
         if !isQuitting, runningCount < maxConcurrent {
             runningCount += 1
-            return
+            return true
         }
-        let granted = await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             slotWaiters.append((key, continuation))
         }
-        guard granted else { throw DownloadError.cancelled }
+    }
+
+    private func leaveSlotQueue(key: String) {
+        let queued = slotWaiters.filter { $0.key == key }
+        slotWaiters.removeAll { $0.key == key }
+        for waiter in queued { waiter.continuation.resume(returning: false) }
     }
 
     private func releaseSlot() {
@@ -801,20 +929,111 @@ private struct DownloadPause: Error {
 /// another is waiting to be tried (PRD F73).
 private struct FailOver: Error {}
 
+/// Thrown internally when a server answered a resumed request with an HTTP
+/// error (PRD F85).
+private struct PartialRefused: Error {
+    var error: DownloadError
+}
+
+/// Thrown internally when a transfer lost its connection (PRD F85).
+private struct LostConnection: Error {
+    var message: String
+    /// How much of the file had arrived, over all attempts.
+    var bytes: Int64
+    /// Nil when there is nothing to carry on from.
+    var resumeData: Data?
+}
+
 /// Progress counters shared with the `URLSession` delegate queue.
 private final class ProgressBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var _written: Int64 = 0
+    private var _written: Int64
     private var _total: Int64?
+    private var _changedPartial = false
+
+    /// `kept` is what a resumed transfer starts with.
+    init(kept: Int64) { _written = kept }
 
     var written: Int64 { lock.withLock { _written } }
+    /// Whether this transfer added to the partial file, or dropped it.
+    var changedPartial: Bool { lock.withLock { _changedPartial } }
+
+    /// An `offset` of 0 means the server sends the whole file again.
+    func carriesOn(from offset: Int64) {
+        lock.withLock {
+            _written = offset
+            if offset == 0 { _changedPartial = true }
+        }
+    }
 
     func record(written: Int64, total: Int64?) -> (written: Int64, total: Int64?) {
         lock.withLock {
             _written = written
+            _changedPartial = true
             if let total, total > 0 { _total = total }
             return (_written, _total)
         }
+    }
+}
+
+// MARK: - Transport
+
+enum TransferStart: Sendable {
+    case fresh(URL)
+    case resuming(Data)
+}
+
+struct TransferHandlers: Sendable {
+    /// Where a resumed transfer carries on.
+    var resumed: @Sendable (Int64) -> Void
+    /// Bytes of the file on disk, its size (0 or less when unknown), and the
+    /// host sending it after any redirect (PRD F82).
+    var progress: @Sendable (Int64, Int64, String?) -> Void
+    /// Called once. A failure carries resume data as URLSession's errors do.
+    var finish: @Sendable (Result<URL, Error>) -> Void
+}
+
+/// Starts HTTP transfers. A seam because a `URLProtocol` stub cannot make
+/// URLSession produce or accept resume data.
+protocol DownloadTransport: Sendable {
+    func start(_ start: TransferStart, handlers: TransferHandlers) -> ActiveTransfer
+}
+
+protocol ActiveTransfer: Sendable {
+    func stop()
+    func stopKeepingData(_ completion: @escaping @Sendable (Data?) -> Void)
+}
+
+final class URLSessionTransport: DownloadTransport {
+    private let session: URLSession
+    private let delegate: DownloadSessionDelegate
+
+    init(configuration: URLSessionConfiguration, staging: URL) {
+        // No timeoutIntervalForResource: a 6 GB ISO on a slow line is normal.
+        configuration.timeoutIntervalForRequest = 60
+        delegate = DownloadSessionDelegate(staging: staging)
+        session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
+
+    func start(_ start: TransferStart, handlers: TransferHandlers) -> ActiveTransfer {
+        let task: URLSessionDownloadTask
+        switch start {
+        case .fresh(let url): task = session.downloadTask(with: url)
+        case .resuming(let data): task = session.downloadTask(withResumeData: data)
+        }
+        delegate.register(task, handlers: handlers)
+        task.resume()
+        return URLSessionTransfer(task: task)
+    }
+}
+
+private struct URLSessionTransfer: ActiveTransfer {
+    let task: URLSessionDownloadTask
+
+    func stop() { task.cancel() }
+
+    func stopKeepingData(_ completion: @escaping @Sendable (Data?) -> Void) {
+        task.cancel(byProducingResumeData: completion)
     }
 }
 
@@ -824,13 +1043,8 @@ private final class ProgressBox: @unchecked Sendable {
 /// `didFinishDownloadingTo` must move the file before it returns, so that step
 /// happens here rather than being hopped onto the actor.
 final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    struct Handlers {
-        var progress: @Sendable (Int64, Int64) -> Void
-        var finish: @Sendable (Result<URL, Error>) -> Void
-    }
-
     private let lock = NSLock()
-    private var handlers: [Int: Handlers] = [:]
+    private var handlers: [Int: TransferHandlers] = [:]
     private var finished: Set<Int> = []
     private let staging: URL
 
@@ -839,7 +1053,7 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
         super.init()
     }
 
-    func register(_ task: URLSessionTask, handlers: Handlers) {
+    func register(_ task: URLSessionTask, handlers: TransferHandlers) {
         lock.withLock {
             self.handlers[task.taskIdentifier] = handlers
             self.finished.remove(task.taskIdentifier)
@@ -847,7 +1061,7 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
     }
 
     private func complete(_ identifier: Int, _ result: Result<URL, Error>) {
-        let handler: Handlers? = lock.withLock {
+        let handler: TransferHandlers? = lock.withLock {
             guard !finished.contains(identifier) else { return nil }
             finished.insert(identifier)
             return handlers.removeValue(forKey: identifier)
@@ -859,7 +1073,14 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
         let handler = lock.withLock { handlers[downloadTask.taskIdentifier] }
-        handler?.progress(totalBytesWritten, totalBytesExpectedToWrite)
+        handler?.progress(totalBytesWritten, totalBytesExpectedToWrite,
+                          downloadTask.currentRequest?.url?.host)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didResumeAtOffset fileOffset: Int64, expectedTotalBytes: Int64) {
+        let handler = lock.withLock { handlers[downloadTask.taskIdentifier] }
+        handler?.resumed(fileOffset)
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
