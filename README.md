@@ -83,7 +83,7 @@ One distribution server can be slow or far away from you. For entries whose publ
 
 ### Ventoy drives
 
-Register a mounted Ventoy volume, assign the ISOs you want tracked, and Isotope replaces them in place as new releases ship. It identifies drives by volume UUID and warns if a registered drive is reformatted.
+Register a mounted Ventoy volume, assign the ISOs you want tracked, and Isotope replaces them in place as new releases ship. It identifies drives by volume UUID and warns if a registered drive is reformatted. If macOS will not let it read the drive, the page says where to allow that in System Settings.
 
 ISOs already sitting on the drive are matched against the catalog and listed under **Files on drive**; open one to choose **Track Latest** or **Pin as Is**. Files it can't identify are listed, and Isotope never changes them on its own. Every ISO shows its size, so it is clear where a full stick went.
 

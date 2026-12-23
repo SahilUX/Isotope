@@ -307,7 +307,7 @@ extension AppStore {
         do {
             fileNames = try driveProbe.listISOs(drive.bookmark, drive.isoFolder)
         } catch {
-            setIssue(.unreadable("The ISO folder could not be read: \(error.localizedDescription)"), for: driveID)
+            setIssue(.unreadable(FolderReadFailure.message(for: error)), for: driveID)
             return nil
         }
         if case .unreadable = driveIssues[driveID] { setIssue(nil, for: driveID) }
