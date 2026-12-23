@@ -9,6 +9,7 @@ import XCTest
 final class UpdateNotificationTests: XCTestCase {
     private var root: URL!
     private var volume: URL!
+    private let suite = "IsotopeNotificationTests-\(UUID().uuidString)"
 
     override func setUpWithError() throws {
         root = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -18,12 +19,14 @@ final class UpdateNotificationTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        UserDefaults().removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
     }
 
     private func makeStore() async throws -> (AppStore, RecordingNotificationService, ManagedDrive) {
         let store = AppStore(locations: StoreLocations(root: root.appendingPathComponent("state")),
-                             catalogResourceURL: nil)
+                             catalogResourceURL: nil,
+                             settings: AppSettings(defaults: try XCTUnwrap(UserDefaults(suiteName: suite))))
         let path = volume.path
         store.driveProbe = DriveProbe(
             info: { url in

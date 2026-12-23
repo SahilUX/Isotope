@@ -71,7 +71,7 @@ struct UpdateConfirmationSheet: View {
     }
 
     private var pastParticiple: String {
-        let work = UpdatePlan.work(of: plan.automatableItems)
+        let work = UpdatePlan.work(of: plan.automatableItems.isEmpty ? plan.items : plan.automatableItems)
         if work.additions > 0 { return work.updates > 0 ? "added or updated" : "added" }
         return "updated"
     }
