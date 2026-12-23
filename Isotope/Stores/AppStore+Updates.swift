@@ -293,8 +293,8 @@ extension AppStore {
     ///
     /// Reports *what happened* rather than just failing quietly — Microsoft
     /// refusing, an entry with no connector configuration and a dead network are
-    /// three different things, and the sheet says which. The caller falls back
-    /// to the browser hand-off for all of them.
+    /// three different things, and the sheet says which. For all of them the
+    /// sheet's manual steps stand.
     func attemptWindowsDownload(for item: UpdatePlanItem) async -> WindowsDownloadAttempt {
         await attemptWindowsDownload(entryID: item.entryID, channelID: item.channelID)
     }
@@ -322,7 +322,8 @@ extension AppStore {
     }
 
     /// PRD F49: hand a resolved Windows link to the ordinary pipeline —
-    /// download, verify against the checksum Microsoft returned with it, place.
+    /// download, verify against the checksum that came with it (unverified when
+    /// none did, PRD F21), place.
     /// From here on nothing about it is special-cased.
     func startResolvedWindowsDownload(_ resolved: WindowsResolvedDownload, for item: UpdatePlanItem) {
         guard let engine = updateEngine else { return }

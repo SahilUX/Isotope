@@ -59,7 +59,7 @@ struct SettingsView: View {
                     // PRD F49: off by default, and the copy says why rather than
                     // implying it usually works.
                     Toggle("Try to download Windows ISOs without the browser", isOn: windowsAutoDownloadBinding).toggleStyle(.brand)
-                    HelpText("Microsoft's download service refuses requests that do not come from a browser, so this usually fails and Isotope falls back to opening the download page. When it does work, the ISO is checksum-verified like any other. Nothing is downloaded without your say-so either way.")
+                    HelpText("Microsoft's download service refuses requests that do not come from a browser, so this usually fails, and you download the ISO from Microsoft's page as usual; nothing opens by itself. When it does work, the ISO is checked against the SHA-256 that comes with the link, or labelled unverified if none does. Nothing is downloaded without your say-so either way.")
                     // PRD F64: on by default, and to the Trash rather than gone.
                     Toggle("Move the downloaded ISO to the Trash once it is on the drive",
                            isOn: trashManualSourceBinding).toggleStyle(.brand)
@@ -183,7 +183,14 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 StatusLabel(.warning, "Microsoft refused")
                 Text(reason).font(.caption.monospaced()).textSelection(.enabled)
-                Text("Expected: their service rejects non-browser clients. Windows downloads will open the download page instead, which works.")
+                Text("Expected: their service rejects non-browser clients. Windows downloads stay a manual step from Microsoft's download page, which works.")
+                    .font(.caption).foregroundStyle(Brand.muted)
+            }
+        case .declined(let reason):
+            VStack(alignment: .leading, spacing: 2) {
+                StatusLabel(.warning, "Microsoft's link was not used")
+                Text(reason).font(.caption).foregroundStyle(Brand.muted).textSelection(.enabled)
+                Text("Isotope uses a link only when it is HTTPS on one of Microsoft's download hosts. Windows downloads stay a manual step from Microsoft's download page.")
                     .font(.caption).foregroundStyle(Brand.muted)
             }
         case .failed(let reason):

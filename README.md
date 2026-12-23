@@ -72,7 +72,7 @@ One distribution server can be slow or far away from you. For entries whose publ
 
 ## The awkward cases
 
-- **Windows.** Microsoft's links are session-generated, so its ISOs can't be hotlinked. Isotope tracks the current feature release, opens the official download page, then verifies and places the file you downloaded. Once it is on the drive the download is moved to the Trash by default. It is your file, so it stays recoverable.
+- **Windows.** Microsoft's links are session-generated, so its ISOs can't be hotlinked. Isotope tracks the current feature release, opens the official download page, then places the file you downloaded and shows its SHA-256 for you to compare with Microsoft's. Once it is on the drive the download is moved to the Trash by default. It is your file, so it stays recoverable.
 - **Windows media identity.** A filename is not enough. Isotope asks Microsoft which revision of a release is currently being served, and reads the exact build out of the image itself. Rows read *25H2 (build 26200.6584) → 25H2 v2 (build 26200.9168)* instead of *25H2 → 25H2*.
 - **Memtest86+.** It ships only a zipped ISO upstream, so Isotope unzips it before placing.
 - **Genuinely unknown versions.** Where a version can't be determined, the app says "unknown" instead of guessing.
@@ -125,9 +125,9 @@ A row therefore reads *25H2 (build 26200.6584) → 25H2 v2 (build 26200.9168)*, 
 
 Partly. Microsoft's download service has two relevant endpoints. The one that reports what is being served answers anybody, and that is what the revision tracking above uses. The one that mints a download link is behind an anti-automation check that replies `"Sentinel marked this request as rejected"` to anything that is not a browser session. It refused correctly-formed requests from an ordinary home connection during development, which is why Rufus's Fido script fails for so many people too.
 
-So there is a setting, **Try to download Windows ISOs without the browser**, off by default, that attempts it anyway and tells you which of the two things happened. When Microsoft answers, the link comes with its SHA-256 and the ISO is downloaded, verified and placed like any other. When it refuses, you see their own words for it, and the normal three-click hand-off is right there. Nothing is downloaded without your say-so either way.
+So there is a setting, **Try to download Windows ISOs without the browser**, off by default, that attempts it anyway and tells you on the hand-off sheet what happened. Pressing **Get ISO…** opens that sheet. When Microsoft answers with an HTTPS link on its own download hosts, the sheet asks before doing anything: it names the file, the drive, the ISO it replaces when there is one, and whether the download is verified (a SHA-256 came with the link, and the file is checked against it) or unverified (none came, so Isotope cannot check the file). Nothing is downloaded or placed until you press **Download and Place** (**Download Unverified and Place** when there is no SHA-256); Cancel or Close leaves the drive as it was. After that the ISO goes through the same pipeline as any other. When Microsoft refuses, you see their own words for it; when the attempt fails or the link is not one Isotope uses, you see why. Either way the normal three-click hand-off is right there, and you open Microsoft's page from it yourself. Nothing is downloaded without your say-so either way.
 
-Next to that setting is **Test Now**, which runs the real attempt and reports the outcome: answered, refused (quoting Microsoft), or could not be tried. It works with the setting off, because that is the question you want answered before turning it on.
+Next to that setting is **Test Now**, which runs the real attempt and reports the outcome: answered, refused (quoting Microsoft), Microsoft's link was not used (not HTTPS, or not on its download hosts), or could not be tried. It works with the setting off, because that is the question you want answered before turning it on.
 
 If you keep your own mirror, a custom source pointing at your ISO plus its checksum makes Windows behave exactly like every Linux entry. That path has always been open.
 
@@ -216,7 +216,7 @@ No telemetry: no account, analytics or crash reporting, and nothing about you or
 
 - the ISO sources in the catalog, their checksum files, the mirrors the catalog lists for them, the GitHub API for entries that use it, and any custom source you add. Before each new download of an entry with mirrors, every listed mirror receives one 1 MiB range request for that ISO, unless **Download from the fastest mirror** is off;
 - Microsoft, for Windows, on every release check: its download page, the release-information pages on learn.microsoft.com and its download-connector product data, which is how the app tracks releases and media revisions;
-- Microsoft's session registration (`vlscppe.microsoft.com`) and download-link service, only when **Try to download Windows ISOs without the browser** is on (it is off by default) or you press **Test Now** next to it in Settings. Test Now runs the same requests to get a link but downloads nothing. When the setting is on and a link comes back, the ISO is downloaded from whatever host that link names (the app does not limit it to Microsoft's domains).
+- Microsoft's session registration (`vlscppe.microsoft.com`) and download-link service, only when **Try to download Windows ISOs without the browser** is on (it is off by default) or you press **Test Now** next to it in Settings. Test Now runs the same requests to get a link but downloads nothing. When the setting is on and a link comes back, the ISO is downloaded only if the link is HTTPS on one of Microsoft's download hosts (`software.download.prss.microsoft.com` or the older `software-download.microsoft.com`, listed in the catalog). A link anywhere else is not used: the hand-off sheet says why the automatic download didn't work, naming the host, and you download the ISO from Microsoft's page as usual.
 
 Microsoft's product-data, registration and download-link requests carry a random session ID that is not stored: each release check makes a new one, and a browserless attempt uses one ID for all its requests. The requests to Microsoft's pages, product data, registration and link service send a browser-style User-Agent; every other request, ISO downloads included, carries the app's name. Each server sees your IP address, as with any download.
 
@@ -224,7 +224,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 341 unit tests in `IsotopeCore`, 360 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 350 unit tests in `IsotopeCore`, 374 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

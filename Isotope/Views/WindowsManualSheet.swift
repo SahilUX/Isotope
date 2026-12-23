@@ -16,17 +16,34 @@ struct WindowsManualSheet: View {
     @State private var isHashing = false
     @State private var hashError: String?
     /// PRD F49: where the opt-in "ask Microsoft directly" attempt has got to.
-    @State private var attempt: AutoAttempt = .notTried
+    @State private var flow = WindowsAutoDownloadFlow()
 
-    /// The attempt has exactly three honest outcomes, and the sheet says which.
-    private enum AutoAttempt: Equatable {
+    /// Where the attempt is, and the sheet says which.
+    enum AutoAttempt: Equatable {
         case notTried
         case trying
-        /// Microsoft answered with a link; the normal pipeline has it now.
-        case started(String)
-        /// Refused or failed. Carries Microsoft's own words where they gave any;
-        /// the manual steps below stand either way.
+        /// Microsoft answered with an allowed link. Nothing is downloaded or
+        /// placed yet: the sheet names the file, the drive and whether the
+        /// download is verified, and waits for the user to confirm.
+        case awaitingConfirmation(WindowsResolvedDownload)
+        /// The user confirmed; the normal pipeline has the link now.
+        /// `verified` is whether a SHA-256 came with the link: without one the
+        /// download is unverified (PRD F21), and the sheet says so.
+        case started(fileName: String, verified: Bool)
+        /// The user cancelled at the confirmation. Nothing was downloaded or
+        /// placed; the manual steps below stand.
+        case cancelled(fileName: String)
+        /// Microsoft said no. Carries their own words where they gave any; the
+        /// manual steps below stand.
         case refused(String)
+        /// No usable answer, or a link Isotope declined (not HTTPS, or not on
+        /// Microsoft's download hosts). Carries the reason; the manual steps
+        /// below stand.
+        case failed(String)
+
+        static func started(for resolved: WindowsResolvedDownload) -> AutoAttempt {
+            .started(fileName: resolved.fileName, verified: resolved.sha256 != nil)
+        }
     }
 
     let item: UpdatePlanItem
@@ -81,7 +98,7 @@ struct WindowsManualSheet: View {
     /// permanently failing spinner would be worse than no attempt at all.
     @ViewBuilder
     private var autoAttemptSection: some View {
-        switch attempt {
+        switch flow.attempt {
         case .notTried:
             EmptyView()
         case .trying:
@@ -90,10 +107,22 @@ struct WindowsManualSheet: View {
                 Text("Asking Microsoft for a direct download link…")
                     .font(.body).foregroundStyle(Brand.ink)
             }
-        case .started(let fileName):
+        case .awaitingConfirmation(let resolved):
+            confirmation(resolved)
+        case .started(let fileName, let verified):
             VStack(alignment: .leading, spacing: Space.xs) {
-                statusLine(.good, "Microsoft answered. Downloading “\(fileName)”")
-                HelpText("It is being downloaded, checksum-verified and placed on “\(item.driveName)” like any other ISO. You can close this window; progress is in Activity.")
+                statusLine(.good, "Downloading “\(fileName)”")
+                if verified {
+                    HelpText("It is being downloaded, checked against the SHA-256 that came with the link and placed on “\(item.driveName)”. You can close this window; progress is in Activity.")
+                } else {
+                    StatusLabel(.warning, "Unverified")
+                    HelpText("No checksum came with the link, so this download is unverified: Isotope cannot check the file it receives. It is being downloaded and placed on “\(item.driveName)”. You can close this window; progress is in Activity.")
+                }
+            }
+        case .cancelled(let fileName):
+            VStack(alignment: .leading, spacing: Space.xs) {
+                statusLine(.idle, "Not downloaded")
+                HelpText("You cancelled, so “\(fileName)” was not downloaded and nothing on “\(item.driveName)” changed. Carry on below to download the ISO from Microsoft's page, or close this window.")
             }
         case .refused(let reason):
             VStack(alignment: .leading, spacing: Space.xs) {
@@ -105,6 +134,57 @@ struct WindowsManualSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HelpText("Their download service rejects clients that are not a browser, which is why this stays a manual step. Carry on below: it is three clicks.")
             }
+        case .failed(let reason):
+            VStack(alignment: .leading, spacing: Space.xs) {
+                statusLine(.warning, "The automatic download didn't work")
+                Text(reason)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Brand.muted)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                HelpText("Carry on below and download the ISO from Microsoft's page as usual: it is three clicks.")
+            }
+        }
+    }
+
+    /// PRD F49 / F21: the explicit confirmation before a resolved link is
+    /// downloaded and placed. It names the file, the drive, what it replaces
+    /// and whether the download is verified. Only the button below starts
+    /// anything; Cancel or Close starts nothing.
+    private func confirmation(_ resolved: WindowsResolvedDownload) -> some View {
+        let verified = resolved.sha256 != nil
+        return VStack(alignment: .leading, spacing: Space.xs) {
+            statusLine(.good, "Microsoft answered with a download link")
+            HelpText("Nothing has been downloaded yet. Confirm to download this file and place it on the drive.")
+            SheetFieldLabel("File").padding(.top, Space.xs)
+            Text(resolved.fileName)
+                .font(.bodyStrong).foregroundStyle(Brand.ink)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            SheetFieldLabel("Drive").padding(.top, Space.xs)
+            Text("“\(item.driveName)”")
+                .font(.bodyStrong).foregroundStyle(Brand.ink)
+            if let replaced = item.replacesFileName {
+                HelpText("Replaces “\(replaced)” on the drive.")
+            } else if let installed = item.installedFileName {
+                HelpText("“\(installed)” stays on the drive.")
+            }
+            if verified {
+                StatusLabel(.good, "Verified").padding(.top, Space.xs)
+                HelpText("A SHA-256 came with the link. The file is checked against it before it is placed.")
+            } else {
+                StatusLabel(.warning, "Unverified").padding(.top, Space.xs)
+                HelpText("No SHA-256 came with the link, so this download is unverified: Isotope cannot check the file it receives before it is placed.")
+            }
+            HStack(spacing: Space.m) {
+                Button("Cancel") { flow.cancel() }
+                    .buttonStyle(.plainAction)
+                Button(verified ? "Download and Place" : "Download Unverified and Place") {
+                    flow.confirm { store.startResolvedWindowsDownload($0, for: item) }
+                }
+                .buttonStyle(.primary)
+            }
+            .padding(.top, Space.xs)
         }
     }
 
@@ -245,21 +325,14 @@ struct WindowsManualSheet: View {
         }
     }
 
-    /// PRD F49: try the direct link before falling back to the hand-off. The
-    /// store returns nil when the setting is off, so this is a no-op for
-    /// everyone who never turned it on.
+    /// PRD F49: ask Microsoft for a direct link, only when the user turned the
+    /// setting on. A resolved link starts nothing: the flow waits for the
+    /// confirmation above.
     private func tryAutomaticDownload() {
-        guard store.settings.attemptWindowsAutoDownload, attempt == .notTried else { return }
-        attempt = .trying
-        Task {
-            switch await store.attemptWindowsDownload(for: item) {
-            case .resolved(let resolved):
-                store.startResolvedWindowsDownload(resolved, for: item)
-                attempt = .started(resolved.fileName)
-            case .refused(let reason), .failed(let reason):
-                attempt = .refused(reason)
-            }
-        }
+        guard store.settings.attemptWindowsAutoDownload, flow.attempt == .notTried else { return }
+        let store = store
+        let item = item
+        Task { await flow.run { await store.attemptWindowsDownload(for: item) } }
     }
 
     /// PRD §5.4 alternative to the pattern watch: pick the downloaded ISO

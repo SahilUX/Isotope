@@ -54,7 +54,7 @@ public extension HTTPClient {
 /// Default client. PRD N5: individual source timeout 15 s.
 public struct URLSessionHTTPClient: HTTPClient {
     public static let defaultTimeout: TimeInterval = 15
-    public static let userAgent = "Isotope/0.1 (+https://github.com/isotope-app)"
+    public static let userAgent = "Isotope/0.1 (+https://github.com/SahilUX/Isotope)"
 
     private let session: URLSession
     private let timeout: TimeInterval

@@ -87,16 +87,54 @@ public struct WindowsMediaCatalog: Codable, Hashable, Sendable {
     /// The opaque `profile` constant the page sends. Optional so a change to it
     /// is a catalog edit.
     public var profile: String?
+    /// PRD F49: the hosts a browserless download link may point at. Each entry
+    /// allows that host and its subdomains, never a look-alike. Optional so a
+    /// catalog written before the field existed still decodes and gets
+    /// `defaultDownloadHosts`; a change to Microsoft's CDN is a catalog edit.
+    public var downloadHosts: [String]?
 
     public init(url: URL, productEditionID: String, language: String = "English",
-                profile: String? = nil) {
+                profile: String? = nil, downloadHosts: [String]? = nil) {
         self.url = url
         self.productEditionID = productEditionID
         self.language = language
         self.profile = profile
+        self.downloadHosts = downloadHosts
     }
 
     public static let defaultProfile = "606624d44113"
+
+    /// Where Microsoft's download service has been seen to send its ISO links:
+    /// `software.download.prss.microsoft.com` today, and the older
+    /// `software-download.microsoft.com` (both recorded in pbatard/Fido's
+    /// README and issues). Used when the catalog names none.
+    public static let defaultDownloadHosts = [
+        "software.download.prss.microsoft.com",
+        "software-download.microsoft.com",
+    ]
+
+    /// The allowlist in force: the catalog's own, or the default when the
+    /// field is absent or empty (an empty list would refuse everything, which
+    /// is never what an edit meant).
+    public var allowedDownloadHosts: [String] {
+        let listed = (downloadHosts ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        return listed.isEmpty ? Self.defaultDownloadHosts : listed
+    }
+
+    /// Whether a download link may be used: `https` only, and a host that is an
+    /// allowed host or a dot-bounded subdomain of one. Compared as whole
+    /// labels, so `software.download.prss.microsoft.com.evil.example` and
+    /// `evilmicrosoft.com` never pass on a substring match.
+    public func allowsDownloadLink(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              var host = url.host?.lowercased(), !host.isEmpty else { return false }
+        if host.hasSuffix(".") { host.removeLast() }
+        return allowedDownloadHosts.contains { allowed in
+            host == allowed || host.hasSuffix("." + allowed)
+        }
+    }
 
     /// The full request, including a fresh session id. The id is only an opaque
     /// correlation token for Microsoft's side; a new one per request is what a
