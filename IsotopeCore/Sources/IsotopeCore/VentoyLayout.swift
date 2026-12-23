@@ -110,3 +110,43 @@ public enum VentoyLayout {
             || looksLikeVentoy(partitions: partitions, deviceSizeBytes: deviceSizeBytes)
     }
 }
+
+/// PRD F81: what registering a volume as a Ventoy drive can say about it.
+public enum VentoyPresence: Equatable, Sendable {
+    case found
+    /// Looked and did not find it. Not the same as "is not Ventoy": see
+    /// `VentoyLayout` on reserved space plus a renamed data volume.
+    case notFound
+    /// The system could not say enough about the device to look.
+    case unknown
+}
+
+/// What the system says about a device without reading from it.
+public struct VentoyEvidence: Sendable {
+    public var volumeLabels: [String]
+    public var partitions: [PartitionInfo]
+    public var deviceSizeBytes: Int64
+    /// The partition list was read, all of it.
+    public var partitionsComplete: Bool
+
+    public init(volumeLabels: [String], partitions: [PartitionInfo], deviceSizeBytes: Int64,
+                partitionsComplete: Bool) {
+        self.volumeLabels = volumeLabels
+        self.partitions = partitions
+        self.deviceSizeBytes = deviceSizeBytes
+        self.partitionsComplete = partitionsComplete
+    }
+}
+
+public extension VentoyLayout {
+    /// Either signal finds Ventoy even on a partial scan. "Not found" needs the
+    /// whole picture. Nil evidence: the device is not listed.
+    static func presence(in evidence: VentoyEvidence?) -> VentoyPresence {
+        guard let evidence else { return .unknown }
+        if looksLikeVentoy(volumeLabels: evidence.volumeLabels, partitions: evidence.partitions,
+                           deviceSizeBytes: evidence.deviceSizeBytes) { return .found }
+        guard evidence.partitionsComplete, evidence.deviceSizeBytes > 0,
+              evidence.partitions.allSatisfy({ $0.startBytes != nil }) else { return .unknown }
+        return .notFound
+    }
+}

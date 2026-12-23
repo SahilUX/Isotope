@@ -20,6 +20,26 @@ struct RegisterDriveSheet: View {
     /// PRD F40: what the selected stick's volume label says it already holds.
     @State private var detectedMatch: VolumeLabelMatch?
     @State private var error: String?
+    /// PRD F81: the chosen volume Isotope did not find Ventoy on, or could not
+    /// check, waiting for "Register Anyway" or "Cancel".
+    @State private var doubtfulVolume: DoubtfulVolume?
+
+    private struct DoubtfulVolume: Equatable {
+        var url: URL
+        var name: String
+        var presence: VentoyPresence
+
+        var title: String {
+            presence == .notFound ? "Isotope didn't find Ventoy on “\(name)”"
+                                  : "Isotope couldn't check “\(name)” for Ventoy"
+        }
+
+        var message: String {
+            presence == .notFound
+                ? "Without Ventoy, ISOs copied to this drive won't boot. Install Ventoy on it first, or register it as a flashed drive to write one image to the whole stick."
+                : "ISOs copied to this drive only boot if Ventoy is installed on it. Install Ventoy first if it is not, or register it as a flashed drive."
+        }
+    }
 
     /// `initialKind` only picks which half of the choice is showing first
     /// (the snapshot harness renders the flashed half); the default is Ventoy.
@@ -41,6 +61,10 @@ struct RegisterDriveSheet: View {
 
             if kind == .flashed { flashedBody }
 
+            if kind == .ventoy, let doubtfulVolume {
+                Callout(kind: .warning, title: doubtfulVolume.title, message: doubtfulVolume.message)
+            }
+
             if let error {
                 Callout(kind: .failure, title: error)
             }
@@ -49,12 +73,22 @@ struct RegisterDriveSheet: View {
                 .buttonStyle(.plainAction)
                 .keyboardShortcut(.cancelAction)
             Spacer()
-            Button(kind == .ventoy ? "Choose Volume…" : selectedEntryID == "local-file" ? "Continue…" : "Register") { register() }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.primary)
-                .disabled(kind == .flashed && !canRegisterFlashed)
+            if kind == .ventoy, let doubtfulVolume {
+                // No default shortcut: Return must not register past a warning.
+                Button("Register Anyway") { registerVentoyVolume(at: doubtfulVolume.url) }
+                    .buttonStyle(.primary)
+            } else {
+                Button(kind == .ventoy ? "Choose Volume…" : selectedEntryID == "local-file" ? "Continue…" : "Register") { register() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.primary)
+                    .disabled(kind == .flashed && !canRegisterFlashed)
+            }
         }
         .onAppear { monitor.refreshDevices() }
+        .onChange(of: kind) { _, _ in
+            doubtfulVolume = nil
+            error = nil
+        }
         .onChange(of: selectedDevice) { _, deviceID in preselectDetectedImage(deviceID: deviceID) }
         .onChange(of: selectedEntryID) { _, entryID in
             if entryID == "local-file" { chooseLocalFile() }
@@ -275,6 +309,25 @@ struct RegisterDriveSheet: View {
         panel.canCreateDirectories = false
         panel.directoryURL = URL(fileURLWithPath: "/Volumes", isDirectory: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            // A fresh device list: the stick may have been plugged in since the
+            // sheet opened.
+            monitor.refreshDevices()
+            let (name, presence) = try store.ventoyPresence(forVolumeAt: url)
+            guard presence == .found else {
+                let doubtful = DoubtfulVolume(url: url, name: name, presence: presence)
+                doubtfulVolume = doubtful
+                AccessibilityNotification.Announcement("\(doubtful.title). \(doubtful.message)").post()
+                return
+            }
+            registerVentoyVolume(at: url)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func registerVentoyVolume(at url: URL) {
+        error = nil
         do {
             let drive = try store.registerDrive(at: url)
             requestNotificationPermission()

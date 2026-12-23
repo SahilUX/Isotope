@@ -85,6 +85,8 @@ One distribution server can be slow or far away from you. For entries whose publ
 
 Register a mounted Ventoy volume, assign the ISOs you want tracked, and Isotope replaces them in place as new releases ship. It identifies drives by volume UUID and warns if a registered drive is reformatted. If macOS will not let it read the drive, the page says where to allow that in System Settings.
 
+When you register a volume, Isotope looks for Ventoy on its device, using only what macOS already says about the partitions (no password, nothing read from or written to the stick). If it does not find Ventoy, it says so before registering, because ISOs copied to such a drive will not boot; if it cannot tell, it says that instead. Either way you can **Register Anyway** or cancel. The check can miss a Ventoy install that reserved space at the end of the disk and whose data volume was renamed. Drives already registered are not re-checked.
+
 ISOs already sitting on the drive are matched against the catalog and listed under **Files on drive**; open one to choose **Track Latest** or **Pin as Is**. Files it can't identify are listed, and Isotope never changes them on its own. Every ISO shows its size, so it is clear where a full stick went.
 
 To get rid of an ISO, open its row, choose **Remove…** and then **Delete ISO**, or **Stop Tracking** to leave it on the stick. Untracked and unrecognised files are listed under **Files on drive**, where each one has **Delete from Drive…**. Every delete asks first, and deletes are permanent rather than to the Trash, because on a USB stick the Trash keeps the space in use. **Eject** is on the drive's page, and in its sidebar row's right-click menu. To stop managing a drive, right-click its sidebar row and choose **Unregister…**, or use **Unregister Drive…** in the drive's settings (the gear by its name); nothing on the drive is deleted. While the drive has a download, update or flash in progress, Unregister is unavailable and says so, including when a paused download is still holding it.
@@ -238,7 +240,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 440 unit tests in `IsotopeCore`, 480 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 443 unit tests in `IsotopeCore`, 483 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 
