@@ -35,7 +35,7 @@ extension AppStore {
 
     func localFlashTargetIsCurrent(driveID: UUID, bsdName: String) -> Bool {
         guard let drive = drive(id: driveID), let device = attachedDevice(for: drive) else { return false }
-        return device.bsdName == bsdName && flashTargetIsUnambiguous(for: drive)
+        return device.bsdName == bsdName
     }
 
     func localFlashSourceIsSafe(_ source: URL, bsdName: String) -> Bool {
