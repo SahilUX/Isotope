@@ -207,6 +207,9 @@ struct PlacedISO: Sendable {
     /// PRD F73: the mirror the ISO was downloaded from, when it was not the
     /// catalog's own server.
     var mirrorHost: String?
+    /// The ISO folder it was placed in. The drive's folder can be another one by
+    /// the time the store records this.
+    var isoFolder: String?
 }
 
 // MARK: - Engine
@@ -1010,7 +1013,11 @@ actor UpdateEngine {
             let still = Replacement(request: request, snapshot: latest, finalName: finalName)
             guard still.deletableName == replacement.deletableName,
                   mayTake(finalURL, for: local, under: still.overwriting) else { throw DriveRecordChanged() }
-            try? manager.removeItem(at: replacedURL)
+            do {
+                try manager.removeItem(at: replacedURL)
+            } catch {
+                throw UpdateError.copyFailed("“\(replacedURL.lastPathComponent)” could not be deleted to make room: \(error.localizedDescription) Nothing on “\(snapshot.driveName)” was changed.")
+            }
             removedEarly = true
             deletedForRoom[request.id] = replacement.deletableName
         }
@@ -1094,16 +1101,16 @@ actor UpdateEngine {
         // The one that was there is gone, so one with that name is somebody else's.
         let rule: Replacement.Overwriting = removedEarly && oldName == nil && allowed.overwriting == .allowed
             ? .onlyOwnCopy : allowed.overwriting
-        // The ISO goes where the drive's folder is now, unless that would lose
-        // the only copy.
+        // The ISO goes where the drive's folder is now, if there can be one.
         var placedURL = finalURL
+        var placedFolder = snapshot.isoFolder
         let folderChanged = current.map { $0.isoFolder != snapshot.isoFolder } ?? false
         if folderChanged, let current {
             let newFolder = DriveAccess.isoFolderURL(volume: volume, isoFolder: current.isoFolder)
             let newURL = newFolder.appendingPathComponent(finalName)
-            if (try? manager.createDirectory(at: newFolder, withIntermediateDirectories: true)) != nil,
-               !removedEarly || mayTake(newURL, for: local, under: rule) {
+            if (try? manager.createDirectory(at: newFolder, withIntermediateDirectories: true)) != nil {
                 placedURL = newURL
+                placedFolder = current.isoFolder
             }
         }
         // The old ISO is gone, so the new one is not thrown away because its
@@ -1148,7 +1155,8 @@ actor UpdateEngine {
         } == true
         return PlacedISO(fileName: placedURL.lastPathComponent, version: request.release.version,
                          removedFileName: removedName, sizeBytes: local.sizeBytes,
-                         retained: isRetained ? snapshot.installed : nil)
+                         retained: isRetained ? snapshot.installed : nil,
+                         isoFolder: placedFolder)
     }
 
     /// PRD F68: what to say when the file on the drive is not the size it

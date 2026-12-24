@@ -879,6 +879,8 @@ extension AppStore {
                 operation.bytesPerSecond = nil
                 operation.eta = nil
             }
+            let elsewhere = isOutsideISOFolder(placed, on: request.driveID)
+                ? " · it is in the drive's earlier ISO folder, so Isotope does not track it" : ""
             applyPlacement(placed, request: request)
             // Its partial file is gone, whichever way this download was started.
             if let key = UpdateEngine.cacheKey(for: request.release) {
@@ -902,7 +904,7 @@ extension AppStore {
                                  entryID: request.entryID, channelID: request.channelID,
                                  fileName: placed.fileName, version: placed.version,
                                  outcome: .succeeded,
-                                 message: "\(request.title) \(placed.version.raw) \(isAddition ? "added to" : "updated on") “\(request.driveName)”\(replaced)\(mirror)\(reclaimed)\(trashed)")
+                                 message: "\(request.title) \(placed.version.raw) \(isAddition ? "added to" : "updated on") “\(request.driveName)”\(replaced)\(mirror)\(reclaimed)\(trashed)\(elsewhere)")
         case .failure(let error):
             let cancelled = error == .cancelled
             var message = error.errorDescription ?? "The update failed."
@@ -931,6 +933,11 @@ extension AppStore {
         notifyCompletion(request: request, result: result, placement: isAddition ? .added : .updated)
     }
 
+    private func isOutsideISOFolder(_ placed: PlacedISO, on driveID: UUID) -> Bool {
+        guard let folder = placed.isoFolder, let drive = drive(id: driveID) else { return false }
+        return folder != drive.isoFolder
+    }
+
     private func forgetInstalled(_ fileName: String, of request: UpdateRequest) {
         guard var drive = drive(id: request.driveID),
               let index = drive.assignments.firstIndex(where: { $0.id == request.assignmentID }),
@@ -956,6 +963,13 @@ extension AppStore {
     }
 
     private func applyPlacement(_ placed: PlacedISO, request: UpdateRequest) {
+        // Names are recorded for the drive's current folder, where this one could
+        // be another system's ISO.
+        if isOutsideISOFolder(placed, on: request.driveID) {
+            if let removed = placed.removedFileName { forgetInstalled(removed, of: request) }
+            scanAndReconcile(driveID: request.driveID)
+            return
+        }
         clearOverwrittenRecords(placed, request: request)
         guard var drive = drive(id: request.driveID),
               let index = drive.assignments.firstIndex(where: { $0.id == request.assignmentID })

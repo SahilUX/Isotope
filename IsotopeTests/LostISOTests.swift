@@ -108,4 +108,56 @@ final class LostISOTests: XCTestCase {
         await f.finish()
         XCTAssertEqual(try f.files(), ["a-2.iso"])
     }
+
+    private func updateChangingTheFolder(_ prepare: () throws -> Void) async throws -> UUID {
+        let a = try f.track("a", old: "a-1.iso", size: 32 * 1024)
+        f.writer.availableBytes = 40 * 1024
+        try prepare()
+        await f.confirm(a)
+        f.provider.download("a-2.iso").open()
+        try await f.whileCopying(a) { self.f.store.setISOFolder("new", for: self.f.driveID) }
+        await f.finish()
+        XCTAssertEqual(f.operation(a)?.phase, .completed)
+        return a
+    }
+
+    func testANewFolderThatHasTheNameKeepsItsOwnISO() async throws {
+        let b = try f.track("b", fileName: "a-2.iso")
+        let a = try await updateChangingTheFolder {
+            let new = f.volume.appendingPathComponent("new")
+            try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+            try TestFiles.write(new.appendingPathComponent("a-2.iso"), size: 16)
+        }
+        f.rescan()
+        XCTAssertEqual(try f.files(), [])
+        XCTAssertEqual(try f.files(in: "new"), ["a-2 (2).iso", "a-2.iso"])
+        XCTAssertEqual(f.size("new/a-2.iso"), 16)
+        XCTAssertEqual(f.assignment(a)?.installed?.fileName, "a-2 (2).iso")
+        XCTAssertEqual(f.assignment(b)?.installed?.fileName, "a-2.iso")
+    }
+
+    /// A file is in the way of the new folder, so the ISO stays in the old one.
+    func testAnISOOutsideTheDrivesFolderIsNotRecorded() async throws {
+        let a = try await updateChangingTheFolder {
+            try TestFiles.write(f.volume.appendingPathComponent("new"), size: 1)
+        }
+        XCTAssertEqual(try f.files(), ["a-2.iso", "new"])
+        XCTAssertNil(f.assignment(a)?.installed)
+        XCTAssertTrue(f.store.history.contains { ($0.message ?? "").contains("earlier ISO folder") })
+    }
+
+    func testAnOldISOThatCannotBeDeletedIsNotReportedAsGone() async throws {
+        let a = try f.track("a", old: "a-1.iso", size: 32 * 1024)
+        f.writer.availableBytes = 40 * 1024
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: f.volume.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.volume.path) }
+        await f.confirm(a)
+        f.provider.download("a-2.iso").open()
+        await f.finish()
+        guard case .failed(let message)? = f.operation(a)?.phase else { return XCTFail("it did not fail") }
+        XCTAssertTrue(message.contains("could not be deleted to make room"), message)
+        XCTAssertEqual(try f.files(), ["a-1.iso"])
+        XCTAssertEqual(f.assignment(a)?.installed?.fileName, "a-1.iso")
+    }
 }
