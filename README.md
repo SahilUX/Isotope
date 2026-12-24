@@ -54,7 +54,7 @@ Your original file stays in place, regardless of the download cleanup settings. 
 - Only the specific old ISO being replaced is ever deleted. Nothing else on the drive is touched.
 - The free-space pre-flight counts the ISO being replaced, including one that shares the incoming file's name, and fails with the exact shortfall rather than running out mid-copy.
 - Updates always require explicit confirmation. Nothing is ever flashed or replaced automatically.
-- Downloaded ISOs are deleted as soon as they are on the drive (on by default). The cache is there to save a second download, not to keep a second copy of what you are already carrying on a stick. An image another queued drive still needs is kept until that drive has it too, and a failed copy keeps its download for the retry.
+- Downloaded ISOs are deleted as soon as they are on the drive (on by default). The cache is there to save a second download, not to keep a second copy of what you are already carrying on a stick. An image another queued drive still needs is kept until that drive has it too, and a failed copy keeps its download for the retry. Cancelling or discarding a download deletes the part that had arrived.
 
 ![The Activity page with the current download as its hero, an interrupted download and the history below](docs/screenshots/activity.png)
 
@@ -212,7 +212,7 @@ Isotope/              macOS app
   Views/              SwiftUI
   Resources/          catalog.json, the built-in OS catalog, the Archivo font
 IsotopeTests/         App-layer tests
-Scripts/              verify-catalog.sh, make-app-icon.swift, icon/ (approved artwork)
+Scripts/              verify-catalog.sh, check-cancelled-download.swift, make-app-icon.swift, icon/ (approved artwork)
 docs/                 BRD, PRD, technical design
 ```
 
@@ -249,7 +249,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 481 unit tests in `IsotopeCore`, 603 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 489 unit tests in `IsotopeCore`, 618 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 
