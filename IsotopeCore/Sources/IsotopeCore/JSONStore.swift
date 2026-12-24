@@ -41,27 +41,30 @@ public enum JSONStore {
     /// ("drives.unreadable.json"), so its contents survive the next save.
     @discardableResult
     public static func keepUnreadable(_ url: URL) throws -> URL {
+        let copy = freeUnreadableName(for: url)
+        try FileManager.default.copyItem(at: url, to: copy)
+        return copy
+    }
+
+    private static func freeUnreadableName(for url: URL) -> URL {
         let folder = url.deletingLastPathComponent()
         let stem = url.deletingPathExtension().lastPathComponent
         var number = 1
         while true {
             let suffix = number == 1 ? "" : "-\(number)"
             let copy = folder.appendingPathComponent("\(stem).unreadable\(suffix).\(url.pathExtension)")
-            if !FileManager.default.fileExists(atPath: copy.path) {
-                try FileManager.default.copyItem(at: url, to: copy)
-                return copy
-            }
+            if !FileManager.default.fileExists(atPath: copy.path) { return copy }
             number += 1
         }
     }
 
     /// For files that can be built again: nil when the file is missing or cannot
-    /// be read, and in that case a copy of it is kept.
+    /// be read. In that case it is moved aside, so the next launch starts clean.
     public static func loadKeepingUnreadable<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
         do {
             return try load(type, from: url)
         } catch {
-            _ = try? keepUnreadable(url)
+            try? FileManager.default.moveItem(at: url, to: freeUnreadableName(for: url))
             return nil
         }
     }

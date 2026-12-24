@@ -111,6 +111,23 @@ final class UnreadableStateTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: locations.drives.path)
         XCTAssertEqual(try Data(contentsOf: locations.drives), damaged)
         XCTAssertEqual(store.drives.count, 1, "it still works for this session")
+
+        // Now it can be kept, and later saves do not take that message away.
+        store.addDrive(drive("Newer"))
+        store.addDrive(drive("Newest"))
+        XCTAssertEqual(try keptCopies(of: "drives"), [damaged])
+        let message = store.lastLoadError ?? ""
+        XCTAssertTrue(message.contains("drives.unreadable.json") && !message.contains("Could not save"), message)
+    }
+
+    func testANewFileIsNotTakenForTheUnreadableOneItReplaced() async throws {
+        try damaged.write(to: locations.drives)
+        let store = await loadedStore()
+        try FileManager.default.removeItem(at: locations.drives)
+        store.addDrive(drive("New"))
+        store.addDrive(drive("Newer"))
+        XCTAssertEqual(try keptCopies(of: "drives"), [])
+        XCTAssertNil(store.lastLoadError)
     }
 
     func testADamagedCacheIndexAndDownloadListAreKept() async throws {
@@ -118,10 +135,14 @@ final class UnreadableStateTests: XCTestCase {
         try caches.ensureDirectoriesExist()
         try damaged.write(to: caches.index)
         try damaged.write(to: caches.resumeManifest)
-        let cache = ISOCache(locations: caches)
-        _ = DownloadManager(cache: cache, locations: caches, hashing: CryptoKitHashing())
-        await cache.setCapacity(1)
+        for _ in 1...3 {
+            _ = DownloadManager(cache: ISOCache(locations: caches), locations: caches, hashing: CryptoKitHashing())
+        }
         XCTAssertEqual(try Data(contentsOf: caches.root.appendingPathComponent("cache-index.unreadable.json")), damaged)
         XCTAssertEqual(try Data(contentsOf: caches.resume.appendingPathComponent("interrupted.unreadable.json")), damaged)
+        for folder in [caches.root, caches.resume] {
+            let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains("unreadable") }
+            XCTAssertEqual(kept.count, 1, "one copy, however often the app starts")
+        }
     }
 }

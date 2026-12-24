@@ -29,15 +29,16 @@ final class AppStore {
     private(set) var isCheckingCatalog = false
     /// What went wrong with the app's own files, one sentence per file.
     var lastLoadError: String? {
-        fileProblems.isEmpty ? nil : fileProblems.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
+        let problems = (Array(readProblems) + Array(saveProblems)).sorted { $0.key < $1.key }
+        return problems.isEmpty ? nil : problems.map(\.value).joined(separator: "\n")
     }
-    /// Keyed by file name.
-    private var fileProblems: [String: String] = [:]
+    /// By file name. Kept until the next launch: it says where the old file went.
+    private var readProblems: [String: String] = [:]
+    /// By file name, until a save works.
+    private var saveProblems: [String: String] = [:]
     /// PRD F90: state files that could not be read. The first save copies the
     /// file aside; until that has worked, nothing is written over it.
     private var unreadableFiles: Set<URL> = []
-    /// Names of the files whose last save failed.
-    private var unsavedFiles: Set<String> = []
     /// Per-channel check status keyed by `ReleaseKey.description` (PRD F14).
     private(set) var checkStatus: [String: CheckStatus] = [:]
     private(set) var lastCheckStartedAt: Date?
@@ -327,13 +328,13 @@ final class AppStore {
     // MARK: - Loading
 
     func loadAtLaunch() async {
-        fileProblems = [:]
+        readProblems = [:]
+        saveProblems = [:]
         unreadableFiles = []
-        unsavedFiles = []
         do {
             try locations.ensureDirectoryExists()
         } catch {
-            fileProblems[locations.root.lastPathComponent] = error.localizedDescription
+            readProblems[locations.root.lastPathComponent] = error.localizedDescription
         }
         builtInEntries = loadBundledCatalog()
         customEntries = loadState(from: locations.customSources) ?? []
@@ -348,7 +349,7 @@ final class AppStore {
             return try JSONStore.load(T.self, from: url)
         } catch {
             unreadableFiles.insert(url)
-            fileProblems[url.lastPathComponent] = "\(url.lastPathComponent) could not be read, so Isotope started without it: \(error.localizedDescription)"
+            readProblems[url.lastPathComponent] = "\(url.lastPathComponent) could not be read, so Isotope started without it: \(error.localizedDescription)"
             return nil
         }
     }
@@ -359,7 +360,7 @@ final class AppStore {
             let data = try Data(contentsOf: catalogResourceURL)
             return try JSONStore.loadJSON([CatalogEntry].self, from: data)
         } catch {
-            fileProblems[catalogResourceURL.lastPathComponent] = "Bundled catalog could not be read: \(error.localizedDescription)"
+            readProblems[catalogResourceURL.lastPathComponent] = "Bundled catalog could not be read: \(error.localizedDescription)"
             return []
         }
     }
@@ -494,18 +495,19 @@ final class AppStore {
     private func persist<T: Encodable>(_ value: T, to url: URL) {
         let name = url.lastPathComponent
         do {
-            if unreadableFiles.contains(url), FileManager.default.fileExists(atPath: url.path) {
-                let copy = try JSONStore.keepUnreadable(url)
+            if unreadableFiles.contains(url) {
+                if FileManager.default.fileExists(atPath: url.path) {
+                    let copy = try JSONStore.keepUnreadable(url)
+                    readProblems[name] = "\(name) could not be read. Isotope started a new one and kept the old file as \(copy.lastPathComponent)."
+                } else {
+                    readProblems[name] = nil
+                }
                 unreadableFiles.remove(url)
-                fileProblems[name] = "\(name) could not be read. Isotope started a new one and kept the old file as \(copy.lastPathComponent)."
-                try JSONStore.save(value, to: url)
-            } else {
-                try JSONStore.save(value, to: url)
-                if unsavedFiles.remove(name) != nil { fileProblems[name] = nil }
             }
+            try JSONStore.save(value, to: url)
+            saveProblems[name] = nil
         } catch {
-            unsavedFiles.insert(name)
-            fileProblems[name] = "Could not save \(name): \(error.localizedDescription)"
+            saveProblems[name] = "Could not save \(name): \(error.localizedDescription)"
         }
     }
 }

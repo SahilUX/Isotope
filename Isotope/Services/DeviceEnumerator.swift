@@ -192,7 +192,8 @@ final class DeviceEnumerator {
                                          description: description,
                                          hardwareID: Self.hardwareID(bsdName: bsdName),
                                          bootDiskNames: boot,
-                                         volumes: volumes[bsdName] ?? [])
+                                         volumes: volumes[bsdName] ?? [],
+                                         storedOn: Self.physicalDisks(below: bsdName))
             device.untracedMountPoints = untraced
             if device.qualifiesForPartitionScan {
                 let slices = sliceNames?.filter { Self.wholeDiskName(forDeviceNode: $0.bsdName) == bsdName }
@@ -268,6 +269,7 @@ final class DeviceEnumerator {
     nonisolated static func makeDevice(bsdName: String, description: [String: Any],
                            hardwareID: HardwareID?, bootDiskNames: Set<String>?,
                            volumes: [MountedVolume],
+                           storedOn: Set<String>? = nil,
                            partitionLabels: [String] = [],
                            partitions: [PartitionInfo] = [],
                            partitionsReadable: Bool = true) -> FlashDevice {
@@ -282,7 +284,9 @@ final class DeviceEnumerator {
         return FlashDevice(bsdName: bsdName,
                            displayName: displayName(vendor: vendor, model: model, bsdName: bsdName),
                            sizeBytes: size,
-                           isWholeDisk: whole,
+                           // An APFS container has a whole disk of its own, but is
+                           // not a device: it is stored on another one.
+                           isWholeDisk: whole && (storedOn ?? []).isSubset(of: [bsdName]),
                            isExternal: !internalDevice,
                            isRemovableOrEjectable: removable || ejectable,
                            isUSB: protocolName.caseInsensitiveCompare("USB") == .orderedSame,
@@ -542,7 +546,7 @@ final class DeviceEnumerator {
             var id: UInt64 = 0
             guard IORegistryEntryGetRegistryEntryID(object, &id) == KERN_SUCCESS else { return nil }
             // Every disk with hardware of its own hangs off a block storage
-            // driver; an APFS container's disk hangs off its container.
+            // driver; an APFS container's disk hangs off the container scheme.
             if IOObjectConformsTo(object, "IOBlockStorageDriver") != 0 {
                 return StorageNode(id: id, isHardware: true)
             }
@@ -554,8 +558,6 @@ final class DeviceEnumerator {
             while case let parent = IOIteratorNext(iterator), parent != 0 {
                 parents.append(RegistryEntry(owning: parent))
             }
-            // The registry changed underneath: a parent may be missing.
-            guard IOIteratorIsValid(iterator) != 0 else { return nil }
             var wholeDisk: String?
             if IOObjectConformsTo(object, kIOMediaClass) != 0 {
                 guard let isWhole = property(kIOMediaWholeKey) as? Bool else { return nil }
