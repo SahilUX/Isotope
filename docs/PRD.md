@@ -485,3 +485,9 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - **Another assignment's ISO** is replaced only if it is still exactly the one the confirmation named, or if it is the same ISO, which Isotope placed for a second channel. Otherwise the update fails, and says which file is in the way.
   - **Two updates that bring different ISOs under one name**, in one confirmation or with one already under way: the confirmation warns before anything is downloaded, and names the other system. Only the one that is copied first is placed. The other one fails.
   - **The Windows sheet** gives the same warning about another assignment's ISO as soon as the file name is known: when a file is chosen, or when Microsoft has answered with a link. It does not look for other updates under way. There the engine's refusal is all there is.
+
+## 44. Starting updates while others run (2026-12-24)
+
+- **F17 (amended)** **"Update All" and "Add All" leave out what is already under way**, and the button is unavailable when nothing else is left. A confirmation that was open while one of its updates started does not start that one again.
+- **F18, F83 (amended)** **An old ISO that two systems share stays until the last of them is updated**, also when the drive has no room for the old and the new one together. The confirmation says so and names the other system. So does the message when the update runs out of room. If the other one is set to "Keep as is", the old ISO stays for good, and the text says that instead.
+- **F86 (amended)** A download that is resumed and fails before it starts, because the drive is gone, is offered again.

@@ -10,7 +10,9 @@ enum UpdateError: LocalizedError, Equatable {
     case noDownloadURL(entryName: String)
     case windowsManual(entryName: String)
     /// `keptFileName`: the ISO on the drive that this update may not delete.
-    case insufficientSpace(shortfallBytes: Int64, driveName: String, keptFileName: String?)
+    /// `sharedISO`: that ISO, when only other assignments keep it there.
+    case insufficientSpace(shortfallBytes: Int64, driveName: String, keptFileName: String?,
+                           sharedISO: SharedISO? = nil)
     /// The new name belongs to a file this update may not replace.
     case wouldReplace(fileName: String, driveName: String)
     case nowKeptAsIs(title: String)
@@ -34,8 +36,11 @@ enum UpdateError: LocalizedError, Equatable {
             return "The latest release of \(entryName) does not publish a direct ISO link, so Isotope cannot download it automatically."
         case .windowsManual(let entryName):
             return "\(entryName) has to be downloaded from Microsoft by hand: its links are session-generated and expire. Use “Get Windows ISO…” to start."
-        case .insufficientSpace(let shortfall, let driveName, let keptFileName):
+        case .insufficientSpace(let shortfall, let driveName, let keptFileName, let sharedISO):
             let needed = ByteCountFormatter.string(fromByteCount: shortfall, countStyle: .file)
+            if let sharedISO {
+                return "“\(driveName)” does not have room for this ISO beside the old one. \(sharedISO.message) It is \(needed) short, and nothing was deleted. Free up space and try again."
+            }
             if let keptFileName {
                 return "“\(driveName)” does not have room for this ISO while “\(keptFileName)” is kept. It is \(needed) short, and nothing was deleted. Free up space and try again."
             }
@@ -109,6 +114,31 @@ struct HeldISO: Sendable, Hashable {
     var installed: InstalledISO
 }
 
+/// The old ISO of an update that other assignments hold too. Only the last of
+/// them to be updated deletes it.
+struct SharedISO: Sendable, Hashable {
+    var fileName: String
+    /// The other systems that hold it, or only those set to "Keep as is".
+    var titles: [String]
+    var isKeptAsIs: Bool
+
+    init?(fileName: String, others: [DriveUpdateSnapshot.Other]) {
+        guard !others.isEmpty else { return nil }
+        let kept = others.filter(\.isPinned)
+        self.fileName = fileName
+        isKeptAsIs = !kept.isEmpty
+        titles = (kept.isEmpty ? others : kept).map(\.title)
+    }
+
+    var message: String {
+        let names = titles.joined(separator: " and ")
+        let isOne = titles.count == 1
+        return isKeptAsIs
+            ? "“\(fileName)” stays, because \(names) \(isOne ? "uses" : "use") it too and \(isOne ? "is" : "are") set to “Keep as is”."
+            : "“\(fileName)” stays until \(names) \(isOne ? "is" : "are") updated too."
+    }
+}
+
 /// Everything the engine needs off the main actor in one read, so drive state
 /// cannot change shape underneath a long copy.
 struct DriveUpdateSnapshot: Sendable {
@@ -130,6 +160,7 @@ struct DriveUpdateSnapshot: Sendable {
 
     struct Other: Sendable {
         var held: HeldISO
+        var title: String
         /// Set to "Keep as is", so no update may touch it (PRD F33).
         var isPinned: Bool
         /// The download it came from, when Isotope placed it and it is still
@@ -824,6 +855,8 @@ actor UpdateEngine {
 
         /// The ISO that may be deleted.
         var deletableName: String?
+        /// Set when it could be deleted if no other assignment held it.
+        var sharedISO: SharedISO?
         /// What may happen to a file that already has the new name.
         var overwriting = Overwriting.onlyOwnCopy
 
@@ -833,9 +866,10 @@ actor UpdateEngine {
             // In another folder, a file of the confirmed name is another file.
             let isSameFolder = request.isoFolder.map { $0 == snapshot.isoFolder } ?? true
             let isConfirmed = !request.keepReplacedAsPinned && !snapshot.assignmentIsPinned && isSameFolder
-            if let installed, isConfirmed, !snapshot.keepOldVersions, !snapshot.isHeldByAnother(installed),
+            if let installed, isConfirmed, !snapshot.keepOldVersions,
                DriveUpdateSnapshot.sameFile(request.replacesFileName, installed) {
-                deletableName = installed
+                sharedISO = SharedISO(fileName: installed, others: snapshot.others(holding: installed))
+                if sharedISO == nil { deletableName = installed }
             }
             let holders = snapshot.others(holding: finalName)
             let key = UpdateEngine.cacheKey(for: request.release)
@@ -940,7 +974,7 @@ actor UpdateEngine {
         guard plan.fits else {
             throw ShortOfRoom(reason: .insufficientSpace(shortfallBytes: plan.shortfallBytes,
                                                          driveName: snapshot.driveName,
-                                                         keptFileName: keptName))
+                                                         keptFileName: keptName, sharedISO: replacement.sharedISO))
         }
 
         // PRD F18: when it only fits once the old file is gone, the old file
@@ -1011,7 +1045,7 @@ actor UpdateEngine {
                 // shortfall the copy discovered rather than the one it predicted.
                 throw UpdateError.insufficientSpace(shortfallBytes: max(0, local.sizeBytes - bytesWritten),
                                                     driveName: snapshot.driveName,
-                                                    keptFileName: keptName)
+                                                    keptFileName: keptName, sharedISO: replacement.sharedISO)
             case .io(let message): throw UpdateError.copyFailed(message)
             }
         }

@@ -191,6 +191,8 @@ struct UpdatePlanItem: Identifiable, Sendable {
     var nameHolder: NameHolder?
     /// Another update that brings a different ISO under the new one's name.
     var nameRival: NameRival?
+    /// The old ISO, when other assignments hold it too, so this update leaves it.
+    var sharedOldISO: SharedISO?
     /// PRD F78: nothing is installed for this assignment, so this adds an ISO
     /// rather than replacing one.
     var isAddition: Bool { installedFileName == nil }
@@ -304,7 +306,12 @@ extension AppStore {
                 isBuildOnlyDifference: staleness(of: assignment, on: drive) == .buildBehind,
                 isoFolder: drive.isoFolder,
                 nameHolder: nameHolder(of: DownloadArtifact.placedFileName(for: release), for: release,
-                                       on: drive.id, besides: assignment.id))
+                                       on: drive.id, besides: assignment.id),
+                sharedOldISO: drive.keepOldVersions ? nil : installed.flatMap { installed in
+                    SharedISO(fileName: installed.fileName,
+                              others: updateSnapshot(driveID: drive.id, assignmentID: assignment.id)?
+                                  .others(holding: installed.fileName) ?? [])
+                })
         }
         for index in items.indices where !items[index].needsManualDownload {
             items[index].nameRival = nameRival(of: items[index], among: items[..<index])
@@ -317,14 +324,11 @@ extension AppStore {
     /// Isotope for a second channel that leads to it: replacing it changes nothing.
     func nameHolder(of fileName: String?, for release: Release, on driveID: UUID,
                     besides assignmentID: UUID) -> UpdatePlanItem.NameHolder? {
-        guard let fileName, let drive = drive(id: driveID),
-              let snapshot = updateSnapshot(driveID: driveID, assignmentID: assignmentID) else { return nil }
+        guard let fileName, let snapshot = updateSnapshot(driveID: driveID, assignmentID: assignmentID) else { return nil }
         let key = UpdateEngine.cacheKey(for: release)
         let holders = snapshot.others(holding: fileName).compactMap { other -> UpdatePlanItem.NameHolder? in
-            guard other.isPinned || key == nil || other.cacheKey != key,
-                  let assignment = drive.assignments.first(where: { $0.id == other.held.assignmentID })
-            else { return nil }
-            return .init(held: other.held, title: title(for: assignment), isKeptAsIs: other.isPinned)
+            guard other.isPinned || key == nil || other.cacheKey != key else { return nil }
+            return .init(held: other.held, title: other.title, isKeptAsIs: other.isPinned)
         }
         return holders.first(where: \.isKeptAsIs) ?? holders.first
     }
@@ -350,7 +354,8 @@ extension AppStore {
     /// PRD F17 "Update all": every stale assignment on the drive.
     func updatePlanForAllStale(driveID: UUID) -> UpdatePlan {
         guard let drive = drive(id: driveID) else { return UpdatePlan(items: [], driveName: "") }
-        return updatePlan(driveID: driveID, assignmentIDs: staleAssignments(on: drive).map(\.id))
+        return updatePlan(driveID: driveID,
+                          assignmentIDs: staleAssignments(on: drive).map(\.id).filter { !isUpdating($0) })
     }
 
     func title(for assignment: Assignment) -> String {
@@ -378,7 +383,8 @@ extension AppStore {
         }
         // PRD F76: the check and the admission are one synchronous step, so a
         // Ventoy read cannot take the disk between them and the engine's marker.
-        let admitted = requests.filter { admitUpdate($0) }
+        // An update that was started while the confirmation was open is not started again.
+        let admitted = requests.filter { !isUpdating($0.assignmentID) && admitUpdate($0) }
         let engine = updateEngine
         launchAdmitted(admitted.map(\.id), work: admitted.isEmpty ? nil : engine.map { engine in
             { await engine.enqueue(admitted) }
@@ -739,6 +745,7 @@ extension AppStore {
                                        let release = release(for: other)
                                        let isRelease = installed.placedByApp && installed.version == release?.version
                                        return .init(held: HeldISO(assignmentID: other.id, installed: installed),
+                                                    title: title(for: other),
                                                     isPinned: other.isPinned,
                                                     cacheKey: isRelease ? release.flatMap(UpdateEngine.cacheKey) : nil)
                                    },
