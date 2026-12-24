@@ -477,7 +477,7 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - **The old ISO now belongs to another assignment.** It stays. A file with the new ISO's name that another assignment has claimed since the confirmation is not overwritten either.
   - **Another ISO folder.** The new ISO goes to the new folder, also when the change came during the copy. Nothing is deleted or overwritten in either folder, not even a file with the confirmed name.
   - **Unregister** stays unavailable until the update ends.
-  - **When the old ISO was already deleted to make room** (F18), the new one is placed whatever was changed, so the drive is not left with neither. If its assignment was removed, it is listed under "Found on this drive".
+  - **When the old ISO was already deleted to make room** (F18), the new one is placed whatever was changed, so the drive is not left with neither. If its name was taken during the copy by a file it may not replace, it is placed beside it as “name (2).iso”. If the copy itself fails, the message and the history say that the old ISO is gone too. If its assignment was removed, it is listed under "Found on this drive".
 
 ## 43. Two ISOs with one file name (2026-12-24)
 
@@ -491,3 +491,5 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 - **F17 (amended)** **"Update All" and "Add All" leave out what is already under way**, and the button is unavailable when nothing else is left. A confirmation that was open while one of its updates started does not start that one again.
 - **F18, F83 (amended)** **An old ISO that two systems share stays until the last of them is updated**, also when the drive has no room for the old and the new one together. The confirmation says so and names the other system. So does the message when the update runs out of room. If the other one is set to "Keep as is", the old ISO stays for good, and the text says that instead.
 - **F86 (amended)** A download that is resumed and fails before it starts, because the drive is gone, is offered again.
+- **F86 (amended)** Once a confirmed overwrite is done, the systems whose ISO it replaced no longer count it as installed. Before, a rescan could give the new file to one of them with its old version, and that one's next update deleted it. The confirmation covers every system that recorded the file, and a Windows build number read in the meantime does not void it.
+- **F18, F64 (amended)** **Choose File…** refuses the ISO that the update would replace. On a full drive it was deleted to make room before it could be copied.

@@ -86,9 +86,9 @@ struct UpdateRequest: Sendable, Identifiable {
     /// The ISO the confirmation said would be replaced. Nothing else on the
     /// drive is ever deleted; nil deletes nothing.
     var replacesFileName: String?
-    /// The other assignment's ISO that the confirmation said this one replaces,
-    /// because it has the new name (PRD F86).
-    var replacesHeld: HeldISO?
+    /// The other assignments' ISO that the confirmation said this one replaces,
+    /// because it has the new name (PRD F86). Each record of it is an element.
+    var replacesHeld: [HeldISO] = []
     /// The drive's settings at the confirmation. `keepsOldVersions` is nil when
     /// there is nothing to resume, as for a file the user picked.
     var keepsOldVersions: Bool?
@@ -112,6 +112,14 @@ struct UpdateRequest: Sendable, Identifiable {
 struct HeldISO: Sendable, Hashable {
     var assignmentID: UUID
     var installed: InstalledISO
+
+    /// The Windows build is read in the background after a scan, so a record
+    /// that only gained one is still the ISO that was confirmed.
+    func isStill(_ confirmed: HeldISO) -> Bool {
+        var now = self
+        if confirmed.installed.build == nil { now.installed.build = nil }
+        return now == confirmed
+    }
 }
 
 /// The old ISO of an update that other assignments hold too. Only the last of
@@ -258,6 +266,8 @@ actor UpdateEngine {
     /// What Isotope wrote since launch, by path. Two channels of one system can
     /// resolve to the same ISO, and the second must recognise the first's file.
     private var writtenFiles: [String: WrittenFile] = [:]
+    /// Old ISOs that were deleted to make room, until their operation ends.
+    private var deletedForRoom: [UUID: String] = [:]
     private struct WrittenFile: Equatable {
         var cacheKey: String
         var sizeBytes: Int64?
@@ -384,7 +394,7 @@ actor UpdateEngine {
         let result = await outcome(of: request, from: source)
         // The turn is still held here: the next operation on this drive must
         // find what this one installed in its snapshot.
-        await store.finishOperation(request: request, result: result)
+        await store.finishOperation(request: request, result: result, deletedForRoom: deletedForRoom[request.id])
         end(request)
     }
 
@@ -410,6 +420,7 @@ actor UpdateEngine {
 
     private func end(_ request: UpdateRequest) {
         cancellations[request.id] = nil
+        deletedForRoom[request.id] = nil
         cacheKeys[request.id] = nil
         claims[request.id] = nil
         admitted[request.id] = nil
@@ -874,8 +885,8 @@ actor UpdateEngine {
             let holders = snapshot.others(holding: finalName)
             let key = UpdateEngine.cacheKey(for: request.release)
             // Two channels can lead to the same ISO.
-            let mayTakeFromHolders = isSameFolder && holders.allSatisfy {
-                $0.held == request.replacesHeld || key != nil && $0.cacheKey == key
+            let mayTakeFromHolders = isSameFolder && holders.allSatisfy { holder in
+                request.replacesHeld.contains { holder.held.isStill($0) } || key != nil && holder.cacheKey == key
             }
             if holders.contains(where: \.isPinned) {
                 overwriting = .never
@@ -962,6 +973,10 @@ actor UpdateEngine {
         }
 
         let finalURL = folder.appendingPathComponent(finalName)
+        // "Choose File…" can point at an ISO on this drive.
+        guard ![finalURL, replacedURL].contains(where: { $0.map { Self.isSameFile($0, local.url) } == true }) else {
+            throw UpdateError.copyFailed("“\(local.fileName)” is the ISO that is already on “\(snapshot.driveName)”. Nothing was changed. Choose another file.")
+        }
         let wouldReplace = UpdateError.wouldReplace(fileName: finalName, driveName: snapshot.driveName)
         guard mayTake(finalURL, for: local, under: replacement.overwriting) else { throw wouldReplace }
 
@@ -979,9 +994,8 @@ actor UpdateEngine {
 
         // PRD F18: when it only fits once the old file is gone, the old file
         // goes first — including when it shares the new name, which is the case
-        // that used to be refused outright. The source is always the cache or
-        // the user's Downloads folder, never this file, so removing it here
-        // cannot take the copy's own input with it.
+        // that used to be refused outright. The source is never this file:
+        // that was refused above.
         var removedEarly = false
         if plan.requiresReclaimFirst, let replacedURL {
             // After this the drive has neither ISO until the copy is done.
@@ -991,12 +1005,13 @@ actor UpdateEngine {
             // Reading a slow drive takes long enough for the user to change their mind.
             guard let latest = await store.updateSnapshot(driveID: request.driveID,
                                                           assignmentID: request.assignmentID),
-                  latest.isoFolder == snapshot.isoFolder,
-                  Replacement(request: request, snapshot: latest, finalName: finalName).deletableName
-                    == replacement.deletableName
-            else { throw DriveRecordChanged() }
+                  latest.isoFolder == snapshot.isoFolder else { throw DriveRecordChanged() }
+            let still = Replacement(request: request, snapshot: latest, finalName: finalName)
+            guard still.deletableName == replacement.deletableName,
+                  mayTake(finalURL, for: local, under: still.overwriting) else { throw DriveRecordChanged() }
             try? manager.removeItem(at: replacedURL)
             removedEarly = true
+            deletedForRoom[request.id] = replacement.deletableName
         }
 
         await store.updateOperationPhase(id: request.id, phase: .copying,
@@ -1090,6 +1105,11 @@ actor UpdateEngine {
                 placedURL = newURL
             }
         }
+        // The old ISO is gone, so the new one is not thrown away because its
+        // name was taken during the copy.
+        if removedEarly, !mayTake(placedURL, for: local, under: rule) {
+            placedURL = Self.freeURL(besides: placedURL)
+        }
         do {
             if manager.fileExists(atPath: placedURL.path) {
                 guard !request.isLocalFile else {
@@ -1125,7 +1145,7 @@ actor UpdateEngine {
             !(current ?? snapshot).isHeldByAnother(name)
                 && manager.fileExists(atPath: folder.appendingPathComponent(name).path)
         } == true
-        return PlacedISO(fileName: finalName, version: request.release.version,
+        return PlacedISO(fileName: placedURL.lastPathComponent, version: request.release.version,
                          removedFileName: removedName, sizeBytes: local.sizeBytes,
                          retained: isRetained ? snapshot.installed : nil)
     }
@@ -1150,6 +1170,30 @@ actor UpdateEngine {
               let handle = try? FileHandle(forReadingFrom: local.url) else { return false }
         try? handle.close()
         return true
+    }
+
+    private static func isSameFile(_ a: URL, _ b: URL) -> Bool {
+        let paths = [a, b].map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
+        if paths[0] == paths[1] { return true }
+        let files = paths.compactMap { path -> [Int]? in
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+                  let volume = (attributes[.systemNumber] as? NSNumber)?.intValue,
+                  let file = (attributes[.systemFileNumber] as? NSNumber)?.intValue, file != 0 else { return nil }
+            return [volume, file]
+        }
+        return files.count == 2 && files[0] == files[1]
+    }
+
+    /// "a (2).iso" beside a taken "a.iso", or the next number that is free.
+    private static func freeURL(besides url: URL) -> URL {
+        let stem = url.deletingPathExtension().lastPathComponent
+        let folder = url.deletingLastPathComponent()
+        var number = 2
+        while true {
+            let candidate = folder.appendingPathComponent("\(stem) (\(number)).\(url.pathExtension)")
+            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+            number += 1
+        }
     }
 
     private static func fileSize(_ url: URL) -> Int64? {

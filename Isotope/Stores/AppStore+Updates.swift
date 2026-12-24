@@ -209,9 +209,10 @@ struct UpdatePlanItem: Identifiable, Sendable {
     }
 
     struct NameHolder: Hashable, Sendable {
-        var held: HeldISO
-        var fileName: String { held.installed.fileName }
-        /// The system it belongs to.
+        /// Every record of that file; two assignments can name it.
+        var held: [HeldISO]
+        var fileName: String
+        /// The systems it belongs to, or only those that keep it as is.
         var title: String
         /// Set to "Keep as is", so the engine refuses to replace it (PRD F33).
         var isKeptAsIs: Bool
@@ -326,11 +327,14 @@ extension AppStore {
                     besides assignmentID: UUID) -> UpdatePlanItem.NameHolder? {
         guard let fileName, let snapshot = updateSnapshot(driveID: driveID, assignmentID: assignmentID) else { return nil }
         let key = UpdateEngine.cacheKey(for: release)
-        let holders = snapshot.others(holding: fileName).compactMap { other -> UpdatePlanItem.NameHolder? in
-            guard other.isPinned || key == nil || other.cacheKey != key else { return nil }
-            return .init(held: other.held, title: other.title, isKeptAsIs: other.isPinned)
+        let holders = snapshot.others(holding: fileName).filter {
+            $0.isPinned || key == nil || $0.cacheKey != key
         }
-        return holders.first(where: \.isKeptAsIs) ?? holders.first
+        guard let first = holders.first else { return nil }
+        let kept = holders.filter(\.isPinned)
+        let titles = (kept.isEmpty ? holders : kept).map(\.title)
+        return .init(held: holders.map(\.held), fileName: first.held.installed.fileName,
+                     title: titles.joined(separator: " and "), isKeptAsIs: !kept.isEmpty)
     }
 
     /// Two updates under way at once can bring one name too; the engine lets
@@ -377,7 +381,7 @@ extension AppStore {
                           channelID: item.channelID, title: item.title, release: item.release,
                           installedFileName: item.installedFileName,
                           replacesFileName: item.replacesFileName,
-                          replacesHeld: item.nameHolder?.held,
+                          replacesHeld: item.nameHolder?.held ?? [],
                           keepsOldVersions: item.driveKeepsOldVersions, isoFolder: item.isoFolder,
                           keepReplacedAsPinned: item.keepReplacedAsPinned)
         }
@@ -404,14 +408,19 @@ extension AppStore {
                                     release: item.release,
                                     installedFileName: item.installedFileName,
                                     replacesFileName: item.replacesFileName,
-                                    replacesHeld: holder?.held,
+                                    replacesHeld: holder?.held ?? [],
                                     isoFolder: item.isoFolder)
-        guard admitUpdate(request) else { return false }
+        guard !isUpdating(item.id), admitUpdate(request) else { return false }
         let engine = updateEngine
         launchAdmitted([request.id], work: engine.map { engine in
             { await engine.enqueueManual(request, sourceFile: found.url, fileName: found.fileName) }
         })
         return true
+    }
+
+    /// Why `placeManualISO` or `startResolvedWindowsDownload` just returned false.
+    func startRefusal(of item: UpdatePlanItem) -> String {
+        isUpdating(item.id) ? "An update of \(item.title) is already under way" : Self.ventoyReadHoldReason
     }
 
     /// The vendor page a manual entry sends the user to.
@@ -528,10 +537,10 @@ extension AppStore {
                                     release: release,
                                     installedFileName: item.installedFileName,
                                     replacesFileName: item.replacesFileName,
-                                    replacesHeld: holder?.held,
+                                    replacesHeld: holder?.held ?? [],
                                     keepsOldVersions: item.driveKeepsOldVersions, isoFolder: item.isoFolder,
                                     keepReplacedAsPinned: item.keepReplacedAsPinned)
-        guard admitUpdate(request) else { return false }
+        guard !isUpdating(item.id), admitUpdate(request) else { return false }
         let engine = updateEngine
         launchAdmitted([request.id], work: engine.map { engine in { await engine.enqueue([request]) } })
         return true
@@ -844,7 +853,8 @@ extension AppStore {
 
     /// Terminal step: write the assignment back, log history, release the
     /// in-flight flag, notify (DESIGN §4.5 step 6).
-    func finishOperation(request: UpdateRequest, result: UpdateOutcome) {
+    /// `deletedForRoom` is the old ISO that had to go before the copy.
+    func finishOperation(request: UpdateRequest, result: UpdateOutcome, deletedForRoom: String? = nil) {
         var event: HistoryEvent
         // Read before the placement is recorded, which fills `installed`.
         let isAddition = operations.first { $0.id == request.id }?.isAddition ?? false
@@ -882,9 +892,13 @@ extension AppStore {
                                  message: "\(request.title) \(placed.version.raw) \(isAddition ? "added to" : "updated on") “\(request.driveName)”\(replaced)\(mirror)\(reclaimed)\(trashed)")
         case .failure(let error):
             let cancelled = error == .cancelled
+            var message = error.errorDescription ?? "The update failed."
+            if let deletedForRoom {
+                message += " “\(deletedForRoom)” had already been deleted to make room, so neither ISO is on the drive."
+                forgetInstalled(deletedForRoom, of: request)
+            }
             mutateOperation(id: request.id) { operation in
-                operation.phase = cancelled ? .cancelled
-                    : .failed(error.errorDescription ?? "The update failed.")
+                operation.phase = cancelled ? .cancelled : .failed(message)
                 operation.finishedAt = Date()
                 if case .downloadFailed = error { operation.failedDownload = .init(confirmed: request.confirmed) }
             }
@@ -895,7 +909,7 @@ extension AppStore {
                                      ?? request.release.fileName,
                                  version: request.release.version,
                                  outcome: cancelled ? .cancelled : .failed,
-                                 message: error.errorDescription)
+                                 message: message)
         }
         appendHistory(event)
         // A failed update can have freed or filled space on the drive too.
@@ -904,7 +918,32 @@ extension AppStore {
         notifyCompletion(request: request, result: result, placement: isAddition ? .added : .updated)
     }
 
+    private func forgetInstalled(_ fileName: String, of request: UpdateRequest) {
+        guard var drive = drive(id: request.driveID),
+              let index = drive.assignments.firstIndex(where: { $0.id == request.assignmentID }),
+              DriveUpdateSnapshot.sameFile(drive.assignments[index].installed?.fileName, fileName) else { return }
+        drive.assignments[index].installed = nil
+        updateDrive(drive)
+    }
+
+    /// The other assignments that recorded a different ISO under the placed name
+    /// no longer have it. Left as they are, the next scan would give them the new
+    /// file with their old version, and their next update would delete it.
+    private func clearOverwrittenRecords(_ placed: PlacedISO, request: UpdateRequest) {
+        guard let snapshot = updateSnapshot(driveID: request.driveID, assignmentID: request.assignmentID),
+              var drive = drive(id: request.driveID) else { return }
+        let key = UpdateEngine.cacheKey(for: request.release)
+        let overwritten = Set(snapshot.others(holding: placed.fileName)
+            .filter { key == nil || $0.cacheKey != key }.map(\.held.assignmentID))
+        guard !overwritten.isEmpty else { return }
+        for index in drive.assignments.indices where overwritten.contains(drive.assignments[index].id) {
+            drive.assignments[index].installed = nil
+        }
+        updateDrive(drive)
+    }
+
     private func applyPlacement(_ placed: PlacedISO, request: UpdateRequest) {
+        clearOverwrittenRecords(placed, request: request)
         guard var drive = drive(id: request.driveID),
               let index = drive.assignments.firstIndex(where: { $0.id == request.assignmentID })
         else {

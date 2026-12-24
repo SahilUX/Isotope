@@ -195,7 +195,7 @@ struct WindowsManualSheet: View {
                     flow.confirm {
                         store.startResolvedWindowsDownload(
                             $0, for: item, replacing: store.nameHolder(for: $0, placedFor: item)
-                        ) ? nil : AppStore.ventoyReadHoldReason
+                        ) ? nil : store.startRefusal(of: item)
                     }
                 }
                 .buttonStyle(.primary)
@@ -403,7 +403,7 @@ struct WindowsManualSheet: View {
         guard let selected else { return }
         guard store.placeManualISO(selected, for: item,
                                    replacing: store.nameHolder(for: selected, placedFor: item)) else {
-            placeRefusal = AppStore.ventoyReadHoldReason + "."
+            placeRefusal = store.startRefusal(of: item) + "."
             return
         }
         dismiss()

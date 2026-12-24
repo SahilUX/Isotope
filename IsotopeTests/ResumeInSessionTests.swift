@@ -319,7 +319,7 @@ final class ResumeInSessionTests: XCTestCase {
 
         let second = try addSecondChannel(to: fixture, holding: InstalledISO(
             fileName: newName, version: fixture.release.version, placedByApp: false))
-        XCTAssertEqual(holders().map(\.held.assignmentID), [second])
+        XCTAssertEqual(holders().map(\.held.first?.assignmentID), [second])
         XCTAssertEqual(holders().map(\.title), ["Ubuntu · HWE"])
         XCTAssertEqual(holders().map(\.isKeptAsIs), [false])
 
