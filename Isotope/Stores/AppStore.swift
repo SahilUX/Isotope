@@ -171,6 +171,7 @@ final class AppStore {
         let downloads = DownloadManager(cache: cache, locations: cacheLocations, hashing: hashing,
                                         maxConcurrent: settings.maxConcurrentDownloads,
                                         probesMirrors: settings.probeMirrors)
+        reportReclaimed(downloads.reclaimedAtLaunch)
         isoCache = cache
         downloadManager = downloads
         updateEngine = UpdateEngine(store: self, downloads: downloads,
@@ -191,6 +192,16 @@ final class AppStore {
                 for download in resumable { self.resumeInterruptedDownload(download) }
             }
         }
+    }
+
+    /// PRD F87. Not over a history that could not be read: this would save an
+    /// empty one in its place.
+    private func reportReclaimed(_ bytes: Int64) {
+        guard bytes > 0, lastLoadError == nil else { return }
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        appendHistory(HistoryEvent(driveName: "This Mac", entryID: "", channelID: "", fileName: "",
+                                   outcome: .succeeded,
+                                   message: "Deleted what an interrupted download had left on this Mac · freed \(size)"))
     }
 
     /// Clean quit (PRD F19): start no further copy, and park in-flight downloads with resume data so a

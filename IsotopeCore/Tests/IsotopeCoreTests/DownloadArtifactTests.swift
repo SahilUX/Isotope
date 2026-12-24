@@ -57,6 +57,19 @@ final class DownloadArtifactTests: XCTestCase {
         XCTAssertNil(DownloadArtifact.finalName(ofPartFile: ".DS_Store"))
     }
 
+    // MARK: - Finished, not yet checked
+
+    func testOnlyAnExactStagedNameCounts() {
+        XCTAssertTrue(DownloadArtifact.isStagedFileName(DownloadArtifact.stagedFileName()))
+        let id = "E621E1F8-C36C-495A-93FC-0C247A3E6E5F"
+        XCTAssertTrue(DownloadArtifact.isStagedFileName("download-\(id)"))
+        for name in ["", "download-", "download-1", id, "download-\(id.lowercased())", "download-\(id).iso",
+                     "Download-\(id)", "download-\(id) ", "download-{\(id)}", "interrupted.json",
+                     "url-1.resume", "../download-\(id)"] {
+            XCTAssertFalse(DownloadArtifact.isStagedFileName(name), name)
+        }
+    }
+
     // MARK: - Cache keys
 
     func testChecksumIsTheCacheKeyWhenPublished() {

@@ -57,6 +57,19 @@ public enum DownloadArtifact {
         return String(name.dropFirst().dropLast(5))
     }
 
+    // MARK: - Finished, not yet checked
+
+    /// The name a finished download has until it is checked and cached.
+    public static func stagedFileName(_ id: UUID = UUID()) -> String {
+        "download-\(id.uuidString)"
+    }
+
+    public static func isStagedFileName(_ name: String) -> Bool {
+        guard name.hasPrefix("download-"), let id = UUID(uuidString: String(name.dropFirst(9)))
+        else { return false }
+        return name == stagedFileName(id)
+    }
+
     // MARK: - Cache keys
 
     /// Stable, filesystem-safe identity for a cached download. A published
