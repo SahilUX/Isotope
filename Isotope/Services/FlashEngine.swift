@@ -288,7 +288,7 @@ actor FlashEngine {
                     throw FlashError.downloadFailed("Choose an ISO or raw IMG image to flash.")
                 }
                 guard await store.localFlashSourceIsSafe(source, bsdName: request.bsdName) else {
-                    throw FlashError.downloadFailed("The image is on the USB device being erased. Move it to your Mac first.")
+                    throw FlashError.downloadFailed("The image is on the USB device being erased, or Isotope can’t tell which disk it is on. Move it to your Mac first.")
                 }
                 finalName = file.name
                 local = LocalISO(url: source, fileName: file.name, sizeBytes: file.sizeBytes, cacheKey: "")
@@ -414,7 +414,7 @@ actor FlashEngine {
                 throw FlashError.confirmationExpired
             }
             guard await store.localFlashSourceIsSafe(source, bsdName: request.bsdName) else {
-                throw FlashError.downloadFailed("The image is on the USB device being erased. Move it to your Mac first.")
+                throw FlashError.downloadFailed("The image is on the USB device being erased, or Isotope can’t tell which disk it is on. Move it to your Mac first.")
             }
         } else if recheckOffer, let reason = await store.flashOfferWithdrawnReason(driveID: request.driveID) {
             throw FlashError.offerWithdrawn(reason)

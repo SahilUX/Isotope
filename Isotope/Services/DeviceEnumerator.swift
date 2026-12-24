@@ -19,6 +19,8 @@ struct FlashDevice: Identifiable, Hashable, Sendable {
     var isUSB: Bool
     /// Resolved from the volume that backs `/`, never inferred from "internal".
     var isBootDisk: Bool
+    /// False when the disks macOS runs from could not all be found (PRD F91).
+    var isBootDiskKnown: Bool = true
     var hardwareID: HardwareID?
     /// Volume labels currently mounted from this device, for the picker
     /// ("SANDISK · Ubuntu 24.04 amd64").
@@ -30,6 +32,9 @@ struct FlashDevice: Identifiable, Hashable, Sendable {
     /// somewhere to read from. Defaulted and last so the parameter exists only
     /// for the code that needs it.
     var volumeMountPoints: [URL] = []
+    /// PRD F91: mounted volumes whose disk could not be followed down to its
+    /// hardware, so they may be stored on this device. The same for every device.
+    var untracedMountPoints: [URL] = []
     /// PRD F74: volume names of every partition DiskArbitration knows on this
     /// device, mounted or not. `volumeNames` lists only what is mounted, and
     /// macOS normally never mounts a Ventoy stick's EFI partition, so the
@@ -81,6 +86,7 @@ struct FlashDevice: Identifiable, Hashable, Sendable {
                                isAttached: isAttached, isWholeDisk: isWholeDisk,
                                isExternal: isExternal, isRemovableOrEjectable: isRemovableOrEjectable,
                                isUSB: isUSB, isBootDisk: isBootDisk,
+                               isBootDiskKnown: isBootDiskKnown,
                                volumeLabels: allVolumeLabels,
                                partitionsReadable: partitionsReadable,
                                partitions: partitions,
@@ -169,7 +175,11 @@ final class DeviceEnumerator {
         // actor and a `DASession` is cheap to create.
         guard let session = DASessionCreate(kCFAllocatorDefault) else { return [] }
         let boot = Self.bootDiskNames(session: session)
-        let volumes = Self.mountedVolumesByWholeDisk()
+        let mounted = Self.mountedVolumes()
+        let traces = Dictionary(Set(mounted.compactMap { Self.wholeDiskName(forDeviceNode: $0.deviceNode) })
+            .map { ($0, Self.physicalDisks(below: $0)) }, uniquingKeysWith: { first, _ in first })
+        let volumes = Self.groupByWholeDisk(mounted, storedOn: { traces[$0] ?? nil })
+        let untraced = Self.untracedMountPoints(mounted, storedOn: { traces[$0] ?? nil })
         // The busy state is read on both sides of the slice listing (see
         // `settledSnapshot`): a whole disk that was idle before and after, and is
         // the same media, cannot have been publishing slices that the listing missed.
@@ -182,7 +192,9 @@ final class DeviceEnumerator {
                                          description: description,
                                          hardwareID: Self.hardwareID(bsdName: bsdName),
                                          bootDiskNames: boot,
-                                         volumes: volumes[bsdName] ?? [])
+                                         volumes: volumes[bsdName] ?? [],
+                                         storedOn: Self.physicalDisks(below: bsdName))
+            device.untracedMountPoints = untraced
             if device.qualifiesForPartitionScan {
                 let slices = sliceNames?.filter { Self.wholeDiskName(forDeviceNode: $0.bsdName) == bsdName }
                     .map { slice in
@@ -253,10 +265,11 @@ final class DeviceEnumerator {
 
     /// Builds a `FlashDevice` from a DiskArbitration description dictionary.
     /// Split out from the CoreFoundation plumbing so a test can hand it a
-    /// dictionary and assert the result.
+    /// dictionary and assert the result. `bootDiskNames` nil: could not be told.
     nonisolated static func makeDevice(bsdName: String, description: [String: Any],
-                           hardwareID: HardwareID?, bootDiskNames: Set<String>,
+                           hardwareID: HardwareID?, bootDiskNames: Set<String>?,
                            volumes: [MountedVolume],
+                           storedOn: Set<String>? = nil,
                            partitionLabels: [String] = [],
                            partitions: [PartitionInfo] = [],
                            partitionsReadable: Bool = true) -> FlashDevice {
@@ -271,11 +284,14 @@ final class DeviceEnumerator {
         return FlashDevice(bsdName: bsdName,
                            displayName: displayName(vendor: vendor, model: model, bsdName: bsdName),
                            sizeBytes: size,
-                           isWholeDisk: whole,
+                           // An APFS container has a whole disk of its own, but is
+                           // not a device: it is stored on another one.
+                           isWholeDisk: whole && (storedOn ?? []).isSubset(of: [bsdName]),
                            isExternal: !internalDevice,
                            isRemovableOrEjectable: removable || ejectable,
                            isUSB: protocolName.caseInsensitiveCompare("USB") == .orderedSame,
-                           isBootDisk: bootDiskNames.contains(bsdName),
+                           isBootDisk: bootDiskNames?.contains(bsdName) == true,
+                           isBootDiskKnown: bootDiskNames != nil,
                            hardwareID: hardwareID,
                            volumeNames: volumes.compactMap(\.name),
                            volumeUUIDs: volumes.compactMap(\.uuid),
@@ -400,26 +416,40 @@ final class DeviceEnumerator {
         var url: URL?
     }
 
-    /// Groups the mounted volumes by the whole disk backing them, so the picker
-    /// can show "32 GB · UBUNTU 24.04".
-    nonisolated static func groupByWholeDisk(_ volumes: [MountedVolume]) -> [String: [MountedVolume]] {
-        Dictionary(grouping: volumes) { wholeDiskName(forDeviceNode: $0.deviceNode) ?? "" }
-            .filter { !$0.key.isEmpty }
+    /// Groups the mounted volumes by the whole disks backing them, so the picker
+    /// can show "32 GB · UBUNTU 24.04". A volume in an APFS container is listed
+    /// under the container's disk and under the one that stores it (PRD F91).
+    nonisolated static func groupByWholeDisk(_ volumes: [MountedVolume],
+                                             storedOn: (String) -> Set<String>? = { [$0] })
+        -> [String: [MountedVolume]] {
+        var groups: [String: [MountedVolume]] = [:]
+        for volume in volumes {
+            guard let own = wholeDiskName(forDeviceNode: volume.deviceNode) else { continue }
+            for disk in (storedOn(own) ?? []).union([own]) { groups[disk, default: []].append(volume) }
+        }
+        return groups
+    }
+
+    /// Volumes on a disk of this Mac whose hardware is not known. A network
+    /// volume is on no disk, so it is not one of them.
+    nonisolated static func untracedMountPoints(_ volumes: [MountedVolume],
+                                                storedOn: (String) -> Set<String>?) -> [URL] {
+        volumes.filter { wholeDiskName(forDeviceNode: $0.deviceNode).map { storedOn($0) == nil } == true }
+            .compactMap(\.url)
     }
 
     // MARK: - CoreFoundation / IOKit plumbing
 
-    nonisolated private static func mountedVolumesByWholeDisk() -> [String: [MountedVolume]] {
+    nonisolated private static func mountedVolumes() -> [MountedVolume] {
         let urls = FileManager.default.mountedVolumeURLs(
             includingResourceValuesForKeys: [.volumeNameKey, .volumeUUIDStringKey],
             options: []) ?? []
-        let volumes = urls.compactMap { url -> MountedVolume? in
+        return urls.compactMap { url -> MountedVolume? in
             guard let node = deviceNode(forVolumeAt: url) else { return nil }
             let values = try? url.resourceValues(forKeys: [.volumeNameKey, .volumeUUIDStringKey])
             return MountedVolume(name: values?.volumeName, uuid: values?.volumeUUIDString,
                                  deviceNode: node, url: url)
         }
-        return groupByWholeDisk(volumes)
     }
 
     /// BSD names of the partitions ("disk4s1", "disk4s2", …) from the IOKit
@@ -456,17 +486,17 @@ final class DeviceEnumerator {
         }
     }
 
-    /// The whole disk (or disks) macOS itself is running from — never flashable.
+    /// The disks macOS itself is running from — never flashable: the boot
+    /// volumes' own whole disks and, below an APFS container, the physical disks
+    /// it is stored on (PRD F91). Nil when one of them could not be followed down
+    /// to its hardware.
     ///
-    /// Resolved through DiskArbitration from the boot volume's path, so a
-    /// synthesised APFS volume maps to its container's whole disk; the data
-    /// volume is included because it is a separate volume in the same container.
     /// "Internal" is *also* gated on separately: neither check is trusted alone.
-    nonisolated static func bootDiskNames(session: DASession) -> Set<String> {
-        var names: Set<String> = []
-        for path in ["/", "/System/Volumes/Data"] {
-            let url = URL(fileURLWithPath: path, isDirectory: true) as CFURL
-            if let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url) {
+    nonisolated static func bootDiskNames(session: DASession) -> Set<String>? {
+        bootDiskNames(of: ["/", "/System/Volumes/Data"].map { path in
+            let volume = URL(fileURLWithPath: path, isDirectory: true)
+            var names: Set<String> = []
+            if let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, volume as CFURL) {
                 if let whole = DADiskCopyWholeDisk(disk), let name = DADiskGetBSDName(whole) {
                     names.insert(String(cString: name))
                 } else if let name = DADiskGetBSDName(disk),
@@ -475,12 +505,73 @@ final class DeviceEnumerator {
                 }
             }
             // Belt and braces: the same answer via statfs, in case DA declines.
-            if let node = deviceNode(forVolumeAt: URL(fileURLWithPath: path)),
-               let derived = wholeDiskName(forDeviceNode: node) {
+            if let node = deviceNode(forVolumeAt: volume), let derived = wholeDiskName(forDeviceNode: node) {
                 names.insert(derived)
+            }
+            return names
+        }, storedOn: physicalDisks)
+    }
+
+    /// `volumes`: each boot volume's own whole disks. Split out so a test can
+    /// hand it a made-up Mac.
+    nonisolated static func bootDiskNames(of volumes: [Set<String>],
+                                          storedOn: (String) -> Set<String>?) -> Set<String>? {
+        var names: Set<String> = []
+        for volume in volumes {
+            guard !volume.isEmpty else { return nil }
+            for disk in volume {
+                guard let below = storedOn(disk) else { return nil }
+                names.formUnion(below)
+                names.insert(disk)
             }
         }
         return names
+    }
+
+    /// Every whole disk between `wholeDisk` and its hardware, itself included.
+    nonisolated private static func physicalDisks(below wholeDisk: String) -> Set<String>? {
+        guard let matching = IOBSDNameMatching(kIOMainPortDefault, 0, wholeDisk) else { return nil }
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, matching)
+        guard service != 0 else { return nil }
+        return StorageTree.wholeDisks(from: RegistryEntry(owning: service)) { $0.node }
+    }
+
+    /// Releases its registry object when it goes.
+    private final class RegistryEntry {
+        let object: io_registry_entry_t
+        init(owning object: io_registry_entry_t) { self.object = object }
+        deinit { IOObjectRelease(object) }
+
+        var node: StorageNode<RegistryEntry>? {
+            var id: UInt64 = 0
+            guard IORegistryEntryGetRegistryEntryID(object, &id) == KERN_SUCCESS else { return nil }
+            // Every disk with hardware of its own hangs off a block storage
+            // driver; an APFS container's disk hangs off the container scheme.
+            if IOObjectConformsTo(object, "IOBlockStorageDriver") != 0 {
+                return StorageNode(id: id, isHardware: true)
+            }
+            var iterator: io_iterator_t = 0
+            guard IORegistryEntryGetParentIterator(object, kIOServicePlane, &iterator) == KERN_SUCCESS
+            else { return nil }
+            defer { IOObjectRelease(iterator) }
+            var parents: [RegistryEntry] = []
+            while case let parent = IOIteratorNext(iterator), parent != 0 {
+                parents.append(RegistryEntry(owning: parent))
+            }
+            var wholeDisk: String?
+            if IOObjectConformsTo(object, kIOMediaClass) != 0 {
+                guard let isWhole = property(kIOMediaWholeKey) as? Bool else { return nil }
+                if isWhole {
+                    guard let name = property(kIOBSDNameKey) as? String else { return nil }
+                    wholeDisk = name
+                }
+            }
+            return StorageNode(id: id, wholeDisk: wholeDisk, parents: parents)
+        }
+
+        private func property(_ key: String) -> Any? {
+            IORegistryEntryCreateCFProperty(object, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        }
     }
 
     /// Whole-disk BSD names from the IOKit media registry ("disk0", "disk4", …).

@@ -47,6 +47,23 @@ final class FlashedDriveStoreTests: XCTestCase {
 
     // MARK: - Registration (PRD F28)
 
+    /// PRD F91: the image is in an APFS container on the stick, or on a volume
+    /// whose disk is not known.
+    func testAnImageThatMayBeOnTheTargetIsNotASafeSource() async throws {
+        let store = await makeStore()
+        var target = device()
+        let inside = root.appendingPathComponent("container"), unknown = root.appendingPathComponent("unknown")
+        target.volumeMountPoints = [inside]
+        target.untracedMountPoints = [unknown]
+        store.attachedDevices = [target]
+        func isSafe(_ folder: URL) -> Bool {
+            store.localFlashSourceIsSafe(folder.appendingPathComponent("a.iso"), bsdName: target.bsdName)
+        }
+        XCTAssertFalse(isSafe(inside))
+        XCTAssertFalse(isSafe(unknown))
+        XCTAssertTrue(isSafe(root))
+    }
+
     func testRegisteringAFlashedDriveRecordsHardwareIdentityAndOneAssignment() async throws {
         let store = await makeStore()
         let drive = try store.registerFlashedDrive(device: device(), entryID: "arch",
