@@ -31,7 +31,8 @@ struct ISORequest: Sendable, Hashable {
     var fileName: String
     var sha256: String?
     var expectedSizeBytes: Int64?
-    /// Only used to describe the download if it has to be resumed after a quit.
+    /// Describes the download if it has to be resumed after a quit. Its version
+    /// is part of `cacheKey` when there is no checksum.
     var context: DownloadContext?
     /// PRD F73: the same file on other servers, from the catalog's mirror
     /// rules. Never part of `cacheKey`: which server delivered the bytes does
@@ -49,8 +50,10 @@ struct ISORequest: Sendable, Hashable {
         self.alternateURLs = alternateURLs
     }
 
+    var version: String? { context?.version }
+
     var cacheKey: String {
-        DownloadArtifact.cacheKey(sha256: sha256, sourceURL: sourceURL, fileName: fileName)
+        DownloadArtifact.cacheKey(sha256: sha256, sourceURL: sourceURL, fileName: fileName, version: version)
     }
 
     /// The name the ISO takes once any archive is unwrapped.
@@ -210,7 +213,29 @@ actor DownloadManager: ISOProviding {
         self.transport = transport ?? URLSessionTransport(configuration: sessionConfiguration,
                                                           staging: locations.resume)
         let stored = (try? JSONStore.load([InterruptedDownload].self, from: locations.resumeManifest)) ?? nil
-        self.interrupted = Dictionary(uniqueKeysWithValues: (stored ?? []).map { ($0.id, $0) })
+        self.interrupted = Self.withCurrentKeys(stored ?? [], in: locations)
+    }
+
+    /// Moves what earlier builds kept under other keys to today's, file first: a
+    /// launch cut short in between finds the same record and finishes the move.
+    private static func withCurrentKeys(_ stored: [InterruptedDownload],
+                                        in locations: CacheLocations) -> [String: InterruptedDownload] {
+        var records = Dictionary(stored.filter { $0.id == $0.currentID }.map { ($0.id, $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        let moved = stored.filter { $0.id != $0.currentID }
+        for var record in moved {
+            let key = record.currentID
+            let old = resumeFileURL(key: record.id, in: locations)
+            if records[key] == nil {
+                try? FileManager.default.moveItem(at: old, to: resumeFileURL(key: key, in: locations))
+                record.id = key
+                records[key] = record
+            } else {
+                try? FileManager.default.removeItem(at: old)
+            }
+        }
+        if !moved.isEmpty { try? JSONStore.save(Array(records.values), to: locations.resumeManifest) }
+        return records
     }
 
     func setMaxConcurrent(_ value: Int) {
@@ -241,6 +266,17 @@ actor DownloadManager: ISOProviding {
         interrupted[key] = nil
         try? FileManager.default.removeItem(at: resumeFileURL(key: key))
         persistInterrupted()
+    }
+
+    /// Without a checksum, bytes of another release at this address, or of an
+    /// unknown one, can't be carried on with once a newer release is asked for.
+    private func discardSuperseded(by request: ISORequest) {
+        guard request.sha256?.isEmpty != false, let version = request.version else { return }
+        let superseded = interrupted.values.filter {
+            inFlight[$0.id] == nil && $0.isSuperseded(bySourceURL: request.sourceURL,
+                                                      fileName: request.fileName, version: version)
+        }
+        for record in superseded { discardResumable(key: record.id) }
     }
 
     // MARK: - Clean quit (PRD F19)
@@ -393,7 +429,7 @@ actor DownloadManager: ISOProviding {
     private func cachedISO(for request: ISORequest) async -> LocalISO? {
         // An archive's cache entry is the zip; the usable ISO is its child.
         guard let artifact = await cache.holdHit(
-            sourceURL: request.sourceURL, sha256: request.sha256,
+            sourceURL: request.sourceURL, sha256: request.sha256, version: request.version,
             isArchive: DownloadArtifact.isZipArchive(request.fileName))
         else { return nil }
         return LocalISO(url: await cache.fileURL(artifact), fileName: request.isoFileName,
@@ -434,7 +470,7 @@ actor DownloadManager: ISOProviding {
         // cache lookup — which only knows that URL — still finds it.
         let artifact = try await cache.adopt(fileAt: downloaded, key: key, fileName: request.fileName,
                                              sha256: request.sha256, sourceURL: request.sourceURL,
-                                             holds: 1)
+                                             version: request.version, holds: 1)
         var local: LocalISO
         if DownloadArtifact.isZipArchive(request.fileName) {
             // The archive's hold only has to last until the ISO is out of it.
@@ -478,7 +514,7 @@ actor DownloadManager: ISOProviding {
         let child = try await cache.adopt(fileAt: extracted, key: childKey,
                                           fileName: request.isoFileName,
                                           sha256: nil, sourceURL: nil,
-                                          derivedFromKey: archive.key, holds: 1)
+                                          derivedFromKey: archive.key, version: request.version, holds: 1)
         return LocalISO(url: await cache.fileURL(child), fileName: request.isoFileName,
                         sizeBytes: child.sizeBytes, cacheKey: child.key)
     }
@@ -501,14 +537,8 @@ actor DownloadManager: ISOProviding {
     /// the partial file gets one fresh start, from the ranked sources.
     private func download(_ request: ISORequest) async throws -> (file: URL, source: URL?) {
         let key = request.cacheKey
+        discardSuperseded(by: request)
         var resumeData = loadResumeData(key: key)
-        // Without a checksum the key is only the address, so bytes not known to
-        // be of this release must not be continued.
-        if resumeData != nil, request.sha256?.isEmpty != false, let version = request.context?.version,
-           interrupted[key]?.confirmedVersion != version {
-            discardResumable(key: key)
-            resumeData = nil
-        }
         // After a relaunch the in-memory source is gone; the manifest kept it.
         // The URL may no longer be among the entry's candidates — it is only
         // used to name the host, never to fetch, so that does not matter.
@@ -887,9 +917,11 @@ actor DownloadManager: ISOProviding {
 
     // MARK: - Resume bookkeeping
 
-    private func resumeFileURL(key: String) -> URL {
+    private static func resumeFileURL(key: String, in locations: CacheLocations) -> URL {
         locations.resume.appendingPathComponent("\(key).resume")
     }
+
+    private func resumeFileURL(key: String) -> URL { Self.resumeFileURL(key: key, in: locations) }
 
     private func loadResumeData(key: String) -> Data? {
         try? Data(contentsOf: resumeFileURL(key: key))

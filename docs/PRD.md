@@ -461,3 +461,12 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 - **F19 (amended)** What the user confirmed is recorded with an interrupted download. "Resume downloads automatically" starts only what F86 allows without asking; the rest stays offered in Activity. Cancelling a paused download deletes what had arrived.
 - **F17 (amended)** The confirmation of an update names another assignment's ISO that it would replace (F86).
 - **F84 (amended)** A record that does not hold everything that was confirmed, as from an earlier version, no longer resumes with the old ISO kept as a pinned copy. It opens the confirmation. A different ISO of the same name that another assignment tracks opens the confirmation too, instead of refusing the resume; only one that is "Keep as is" still refuses it.
+
+## 41. Another release at the same address (2026-12-24)
+
+- **F20 (amended)** **Without a checksum, a download counts only for the version it was made for.** Some sources publish no checksum and put every release at the same address. A cached ISO was found by address alone, so if version 1 was downloaded and its copy failed, the update to version 2 took version 1 from the cache and recorded it as version 2. It could also join a version 1 download that was still running.
+  - The cache now records the version of each download. A file without a checksum is used only for that version. Two versions of one address can be downloaded, paused, cancelled and cached separately.
+  - With a published checksum nothing changes: the checksum says which file it is. A file that was cached without one is not used for a release that has one, because it was never checked.
+  - **From an earlier version of Isotope.** A cached file with neither a checksum nor a recorded version can't be told from another release, so it is never used, and it is deleted at the first launch. An interrupted download without a checksum goes on if its version was recorded.
+  - Starting a newer release still drops what was kept of an older one at the same address (F86).
+  - Not covered: a publisher that replaces the file without changing the version.

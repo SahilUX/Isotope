@@ -81,6 +81,19 @@ final class DownloadArtifactTests: XCTestCase {
                                                        fileName: "other.iso"))
     }
 
+    func testWithoutAChecksumEachVersionHasItsOwnKey() {
+        func key(_ version: String?, sha256: String? = nil) -> String {
+            DownloadArtifact.cacheKey(sha256: sha256, sourceURL: URL(string: "https://host/latest.iso"),
+                                      fileName: "latest.iso", version: version)
+        }
+        XCTAssertNotEqual(key("1"), key("2"))
+        XCTAssertNotEqual(key("1"), key(nil))
+        XCTAssertEqual(key("1"), key("1"))
+        XCTAssertEqual(key(nil), "url-b642fd30dae802d3", "the key earlier builds wrote to disk")
+        XCTAssertEqual(key(""), key(nil))
+        XCTAssertEqual(key("1", sha256: "AA"), "sha256-aa")
+    }
+
     func testCacheFileNameIsFilesystemSafeAndBounded() {
         let name = DownloadArtifact.cacheFileName(key: "sha256-ab",
                                                   fileName: "we ird/../name?.iso")

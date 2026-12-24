@@ -61,13 +61,16 @@ public enum DownloadArtifact {
 
     /// Stable, filesystem-safe identity for a cached download. A published
     /// checksum is the natural key (two mirrors of one ISO share a cache entry);
-    /// unverified sources fall back to a hash of the URL so the key stays short
-    /// and collision-free regardless of how baroque the URL is.
-    public static func cacheKey(sha256: String?, sourceURL: URL?, fileName: String) -> String {
+    /// unverified sources fall back to a hash of the URL and the version, because
+    /// the URL can serve another release later. Without a version it is the key
+    /// that earlier builds gave every release at the URL.
+    public static func cacheKey(sha256: String?, sourceURL: URL?, fileName: String,
+                                version: String? = nil) -> String {
         if let sha256, !sha256.isEmpty {
             return "sha256-" + sha256.lowercased()
         }
-        let seed = (sourceURL?.absoluteString ?? "") + "|" + fileName
+        var seed = (sourceURL?.absoluteString ?? "") + "|" + fileName
+        if let version, !version.isEmpty { seed += "\n" + version }
         return "url-" + fnv1aHex(seed)
     }
 
