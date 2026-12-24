@@ -59,7 +59,6 @@ final class DriveNamesTests: XCTestCase {
         XCTAssertEqual(store.drives.first?.displayName, "Work")
         XCTAssertEqual(store.drives.first?.volumeName, "Ventoy")
 
-        await store.flushPersistence()
         let reloaded = AppStore(locations: StoreLocations(root: root), catalogResourceURL: nil)
         await reloaded.loadAtLaunch()
         XCTAssertEqual(reloaded.drives.first?.displayName, "Work")
