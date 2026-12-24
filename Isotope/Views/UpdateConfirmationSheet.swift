@@ -159,6 +159,10 @@ private struct PlanRow: View {
                 .font(.meta)
                 .foregroundStyle(Brand.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            if let shared = item.sharedOldISO, !item.needsManualDownload, !keepAsPinnedCopy,
+               !DriveUpdateSnapshot.sameFile(shared.fileName, item.fileName) {
+                HelpText(shared.message)
+            }
             // PRD F35: the one place several versions of an OS start living
             // side by side on purpose.
             if item.canKeepReplacedAsPinned {
@@ -191,7 +195,8 @@ private struct PlanRow: View {
         if keepAsPinnedCopy {
             parts.append("old version pinned")
         } else if let replaced = item.replacesFileName, replaced != item.fileName {
-            parts.append("replaces \(replaced)")
+            // The sentence below the line says why it stays.
+            if item.sharedOldISO == nil { parts.append("replaces \(replaced)") }
         } else if item.replacesFileName == nil, item.fromVersion != nil {
             parts.append("old version kept")
         }

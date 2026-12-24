@@ -33,7 +33,7 @@ final class SameFileNameTests: XCTestCase {
         let a = try fixture.track("a")
         let held = try hold("a-2.iso")
         let plan = fixture.store.updatePlan(driveID: fixture.driveID, assignmentIDs: [a])
-        XCTAssertEqual(plan.nameHolders.map(\.held), [held])
+        XCTAssertEqual(plan.nameHolders.map(\.held), [[held]])
         fixture.provider.download("a-2.iso").open()
         await fixture.confirm(a)
         await fixture.finish()
@@ -153,7 +153,7 @@ final class SameFileNameTests: XCTestCase {
 
         store.clearFinishedOperations()
         let holder = try XCTUnwrap(store.nameHolder(for: found, placedFor: item))
-        XCTAssertEqual(holder.held, held)
+        XCTAssertEqual(holder.held, [held])
         XCTAssertTrue(store.placeManualISO(found, for: item, replacing: holder))
         await waitUntil { store.operations.last?.isActive == false }
         XCTAssertEqual(fixture.operation(a)?.phase, .completed)
@@ -176,7 +176,7 @@ final class SameFileNameTests: XCTestCase {
 
         store.clearFinishedOperations()
         let holder = try XCTUnwrap(store.nameHolder(for: resolved, placedFor: item))
-        XCTAssertEqual(holder.held, held)
+        XCTAssertEqual(holder.held, [held])
         XCTAssertTrue(store.startResolvedWindowsDownload(resolved, for: item, replacing: holder))
         await waitUntil { store.operations.last?.isActive == false }
         XCTAssertEqual(fixture.operation(a)?.phase, .completed)
