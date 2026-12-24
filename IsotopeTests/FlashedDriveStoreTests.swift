@@ -47,6 +47,72 @@ final class FlashedDriveStoreTests: XCTestCase {
 
     // MARK: - Registration (PRD F28)
 
+    /// PRD F93.
+    func testAFailedEjectSaysSoUntilTheNextTry() async throws {
+        let (store, drive) = try await storeWithAnOfferedEject()
+        store.ejectDevice = { _ in throw FlashIOError.io("Volume is in use.") }
+        store.ejectFlashedDrive(driveID: drive.id)
+        await waitUntil { store.flashEjectFailures[drive.id] != nil }
+        XCTAssertEqual(store.flashEjectFailures[drive.id]?.contains("in use"), true)
+        XCTAssertEqual(store.flashEjectOffers, [], "it is not safe to remove")
+
+        await waitUntil { store.ejectingDrives.isEmpty }
+        store.ejectDevice = { XCTAssertEqual($0, "disk4") }
+        store.ejectFlashedDrive(driveID: drive.id)
+        XCTAssertNil(store.flashEjectFailures[drive.id])
+        await waitUntil { store.ejectingDrives.isEmpty }
+        XCTAssertNil(store.flashEjectFailures[drive.id])
+    }
+
+    func testAFailedEjectIsForgottenWithItsStick() async throws {
+        let (store, drive) = try await storeWithAnOfferedEject()
+        store.flashEjectFailures[drive.id] = "in use"
+        store.attachedDevices = [device()]
+        XCTAssertNotNil(store.flashEjectFailures[drive.id])
+        store.attachedDevices = []
+        XCTAssertNil(store.flashEjectFailures[drive.id])
+
+        store.attachedDevices = [device()]
+        store.flashEjectFailures[drive.id] = "in use"
+        store.forgetDrive(id: drive.id)
+        XCTAssertEqual(store.flashEjectFailures, [:])
+    }
+
+    func testASecondEjectWaitsForTheFirstAndAGoneStickHasNoError() async throws {
+        let (store, drive) = try await storeWithAnOfferedEject()
+        let gate = DispatchSemaphore(value: 0)
+        let calls = CallCounter()
+        store.ejectDevice = { _ in
+            calls.add()
+            gate.wait()
+            throw FlashIOError.io("Unmount failed.")
+        }
+        store.ejectFlashedDrive(driveID: drive.id)
+        await waitUntil { calls.count == 1 }
+        store.ejectFlashedDrive(driveID: drive.id)
+        store.attachedDevices = []
+        gate.signal()
+        gate.signal()
+        await waitUntil { store.ejectingDrives.isEmpty }
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(store.flashEjectFailures, [:])
+    }
+
+    private final class CallCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        var count: Int { lock.withLock { value } }
+        func add() { lock.withLock { value += 1 } }
+    }
+
+    private func storeWithAnOfferedEject() async throws -> (AppStore, ManagedDrive) {
+        let store = await makeStore()
+        store.attachedDevices = [device()]
+        let drive = try store.registerFlashedDrive(device: device(), entryID: "arch", channelID: "default")
+        store.flashEjectOffers = [drive.id]
+        return (store, drive)
+    }
+
     /// PRD F91: the image is in an APFS container on the stick, or on a volume
     /// whose disk is not known.
     func testAnImageThatMayBeOnTheTargetIsNotASafeSource() async throws {

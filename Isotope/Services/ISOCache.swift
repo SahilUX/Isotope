@@ -44,7 +44,7 @@ actor ISOCache {
              at date: Date = Date()) -> CachedArtifact? {
         guard let candidate = index.lookup(sourceURL: sourceURL, sha256: sha256, version: version) else { return nil }
         guard FileManager.default.fileExists(atPath: fileURL(candidate).path) else {
-            index.remove(key: candidate.key)
+            delete(index.remove(key: candidate.key, protecting: Set(holds.keys)))
             persist()
             return nil
         }
@@ -128,30 +128,29 @@ actor ISOCache {
     @discardableResult
     func discardIfUnused(key: String) -> Int64 {
         guard holds[key] == nil, let artifact = index.artifact(key: key) else { return 0 }
-        var removed: [CachedArtifact] = []
-        if let gone = index.remove(key: key) { removed.append(gone) }
+        var removed = index.remove(key: key, protecting: Set(holds.keys))
         // The parent archive, if this ISO came out of one and nothing is using
         // the parent either.
         if let parentKey = artifact.derivedFromKey, holds[parentKey] == nil,
-           index.derived(fromKey: parentKey) == nil, let parent = index.remove(key: parentKey) {
-            removed.append(parent)
+           index.derived(fromKey: parentKey) == nil {
+            removed += index.remove(key: parentKey)
         }
-        delete(removed)
+        let freed = delete(removed)
         persist()
-        return removed.reduce(0) { $0 + $1.sizeBytes }
+        return freed
     }
 
     func forget(key: String) {
-        if let removed = index.remove(key: key) { delete([removed]) }
+        delete(index.remove(key: key, protecting: Set(holds.keys)))
         persist()
     }
 
-    /// Settings' "Clear cache" (PRD F20). Returns the bytes reclaimed.
+    /// Settings' "Clear cache" (PRD F20). Returns the bytes reclaimed. Takes
+    /// files the index does not know with it, which a lost index leaves behind.
     @discardableResult
     func clear() -> Int64 {
         let removed = index.clear(protecting: Set(holds.keys))
-        let freed = removed.reduce(0) { $0 + $1.sizeBytes }
-        delete(removed)
+        let freed = delete(removed) + deleteUnlisted()
         persist()
         return freed
     }
@@ -183,10 +182,30 @@ actor ISOCache {
 
     // MARK: - Internals
 
-    private func delete(_ artifacts: [CachedArtifact]) {
+    /// Returns the bytes freed. A file that cannot be deleted stays in the index,
+    /// so it still counts and the next clean-up tries again.
+    @discardableResult
+    private func delete(_ artifacts: [CachedArtifact]) -> Int64 {
+        var freed: Int64 = 0
         for artifact in artifacts {
-            try? FileManager.default.removeItem(at: fileURL(artifact))
+            let url = fileURL(artifact)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            do {
+                try FileManager.default.removeItem(at: url)
+                freed += artifact.sizeBytes
+            } catch {
+                index.restore(artifact)
+            }
         }
+        return freed
+    }
+
+    private func deleteUnlisted() -> Int64 {
+        let listed = Set(index.artifacts.map(\.fileName))
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: locations.isos.path)) ?? []
+        return names.filter { !listed.contains($0) }
+            .compactMap { PartialFiles.removeRegularFile(locations.isos.appendingPathComponent($0)) }
+            .reduce(0, +)
     }
 
     private func persist() {

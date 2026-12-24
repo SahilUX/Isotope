@@ -542,3 +542,19 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - If Isotope can't tell which disks those are, it writes to no device and says so. The device stays in the list, so the reason can be read.
   - Volumes inside a container on a stick count as that stick's volumes. An image stored on one is refused as the source for flashing it, and so is an image on a volume whose disk Isotope can't determine.
   - The Ventoy version check refuses in the same cases.
+
+## 51. Cancelled flashes, shared downloads and honest reports (2026-12-25)
+
+- **F31 (amended)** **Cancelling a flash before anything is written says so.** The stick used to be marked as ruined even if the flash was still queued, downloading or waiting for the password. Now the history says that nothing was written, the drive keeps its state, and a stick that was unmounted for the write is mounted again. Cancelling during the write or the check afterwards still marks it.
+  - A flash that fails before the first byte is treated the same way: an image that can't be read, or a device that can't be opened. The image is opened before the stick is unmounted.
+  - If the password for the check after the write is refused, the drive is marked and the message says that it could not be read back. It used to say that nothing was changed.
+- **F92** **Pause and Cancel act on one drive.** Drives that want the same ISO share one download, and stopping it for one stopped it for all.
+  - Cancel removes only that drive. The download goes on for the others and stops with the last one.
+  - Pause holds only that drive: its copy or flash starts after Resume, even if the download is done by then. The transfer itself stops once every drive that is left has paused it, and goes on when one resumes or another drive joins.
+  - After a quit, the download is offered to a drive that still wanted it.
+- **F93** **What could not be deleted or ejected is not reported as done.**
+  - If the old ISO can't be deleted after an update, the history says that it is still on the drive, and why.
+  - A cached ISO that can't be deleted still counts in the cache size, and the next clean-up tries again. **Clear cache** also deletes ISOs in its folder that its list does not know.
+  - If a flashed drive can't be ejected, its page says so, and says not to unplug it yet. The message goes away with the next try, or when the stick is gone.
+  - An ISO unpacked from an archive is deleted with it. Before, its file could stay in the cache with nothing pointing to it.
+- **F25 (amended)** **The clean-up of unfinished copies leaves other programs' files alone.** It deleted every hidden `.name.part` in the ISO folder. Now the name inside must be an image: `.iso`, `.img`, `.wim`, `.vhd`, `.vhdx` or `.efi`. What an interrupted copy of any other file leaves has to be deleted by hand.

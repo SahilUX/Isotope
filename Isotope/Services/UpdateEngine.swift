@@ -194,6 +194,8 @@ struct PlacedISO: Sendable {
     var fileName: String
     var version: VersionToken
     var removedFileName: String?
+    /// Why the old ISO is still on the drive although it was to be deleted.
+    var removalFailure: String? = nil
     var sizeBytes: Int64
     /// PRD F35: the old ISO that was kept instead of deleted, for the store to
     /// turn into a pinned assignment. The assignment's own record can already
@@ -372,7 +374,7 @@ actor UpdateEngine {
             waiting[index].settle(granted: false)
             return
         }
-        if let key = cacheKeys[operationID] { await downloads.cancel(cacheKey: key) }
+        if let key = cacheKeys[operationID] { await downloads.cancel(cacheKey: key, operationID: operationID) }
     }
 
     /// The app is quitting: no further copy may start. One already running is
@@ -380,14 +382,15 @@ actor UpdateEngine {
     func stopGrantingTurns() { isQuitting = true }
 
     func pause(operationID: UUID) async {
-        guard let key = cacheKeys[operationID], await downloads.pause(cacheKey: key),
+        guard let key = cacheKeys[operationID], await downloads.pause(cacheKey: key, operationID: operationID),
               cacheKeys[operationID] != nil else { return }
-        await store.markOperationPaused(id: operationID, paused: true)
+        // Without a paused row there would be no Resume button.
+        if await !store.markOperationPaused(id: operationID, paused: true) { await resume(operationID: operationID) }
     }
 
     func resume(operationID: UUID) async {
         guard let key = cacheKeys[operationID] else { return }
-        await downloads.resume(cacheKey: key)
+        await downloads.resume(cacheKey: key, operationID: operationID)
         await store.markOperationPaused(id: operationID, paused: false)
     }
 
@@ -713,7 +716,8 @@ actor UpdateEngine {
                                      confirmed: request.confirmed),
             alternateURLs: await store.mirrorAlternates(entryID: request.entryID,
                                                         channelID: request.channelID,
-                                                        for: sourceURL))
+                                                        for: sourceURL),
+            operationID: request.id)
         cacheKeys[request.id] = isoRequest.cacheKey
         await store.setOperationCacheKey(id: request.id, key: isoRequest.cacheKey)
         // A cancel that landed before the cache key was known had no download
@@ -1137,13 +1141,18 @@ actor UpdateEngine {
         }
 
         var removedName: String?
+        var removalFailure: String?
         if let oldName, oldName == replacement.deletableName {
             let oldURL = folder.appendingPathComponent(oldName)
             if removedEarly {
                 removedName = oldName
             } else if allowed.deletableName == oldName, manager.fileExists(atPath: oldURL.path) {
-                try? manager.removeItem(at: oldURL)
-                removedName = oldName
+                do {
+                    try manager.removeItem(at: oldURL)
+                    removedName = oldName
+                } catch {
+                    removalFailure = "“\(oldName)” is still on the drive, because it could not be deleted: \(error.localizedDescription)"
+                }
             }
         }
         // Only what the user asked to pin: a drive-level "keep old versions"
@@ -1154,7 +1163,8 @@ actor UpdateEngine {
                 && manager.fileExists(atPath: folder.appendingPathComponent(name).path)
         } == true
         return PlacedISO(fileName: placedURL.lastPathComponent, version: request.release.version,
-                         removedFileName: removedName, sizeBytes: local.sizeBytes,
+                         removedFileName: removedName, removalFailure: removalFailure,
+                         sizeBytes: local.sizeBytes,
                          retained: isRetained ? snapshot.installed : nil,
                          isoFolder: placedFolder)
     }
