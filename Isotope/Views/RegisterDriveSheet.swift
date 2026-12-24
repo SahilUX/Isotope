@@ -24,6 +24,23 @@ struct RegisterDriveSheet: View {
     /// check, waiting for "Register Anyway" or "Cancel".
     @State private var doubtfulVolume: DoubtfulVolume?
 
+    /// PRD F88: the chosen volume is on a stick that is already in the list
+    /// under its volume from before, waiting for the user's choice.
+    @State private var reinstalled: ReinstalledVolume?
+
+    private struct ReinstalledVolume: Equatable {
+        var url: URL
+        var volumeUUID: String
+        var volumeName: String
+        var earlier: ManagedDrive
+
+        var message: String {
+            let count = earlier.assignments.count
+            let seen = earlier.lastSeenAt.map { ", last seen \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
+            return "“\(volumeName)” has the same model, serial number and size as the stick of “\(earlier.displayName)” (\(count) ISO\(count == 1 ? "" : "s")\(seen)). If you set that stick up again, keep its entry: the list of ISOs and the settings move to this volume, and ISOs already on it may be tracked and replaced by later updates. If this is another stick, add it as new: some sticks share a serial number. Nothing on the drive is changed now."
+        }
+    }
+
     private struct DoubtfulVolume: Equatable {
         var url: URL
         var volumeUUID: String
@@ -66,6 +83,10 @@ struct RegisterDriveSheet: View {
                 Callout(kind: .warning, title: doubtfulVolume.title, message: doubtfulVolume.message)
             }
 
+            if kind == .ventoy, let reinstalled {
+                Callout(kind: .warning, title: "This may be a stick you registered before", message: reinstalled.message)
+            }
+
             if let error {
                 Callout(kind: .failure, title: error)
             }
@@ -74,7 +95,19 @@ struct RegisterDriveSheet: View {
                 .buttonStyle(.plainAction)
                 .keyboardShortcut(.cancelAction)
             Spacer()
-            if kind == .ventoy, let doubtfulVolume {
+            if kind == .ventoy, let reinstalled {
+                Button("Add as New") {
+                    checkAndRegister(reinstalled.url, warnedAbout: reinstalled.volumeUUID,
+                                     addingAsNew: reinstalled.volumeUUID)
+                }
+                    .buttonStyle(.plainAction)
+                // No default shortcut: Return must not move an entry to a stick
+                // that only looks the same.
+                Button("Keep Entry") {
+                    registerVentoyVolume(at: reinstalled.url, carryingOver: reinstalled.earlier.id)
+                }
+                    .buttonStyle(.primary)
+            } else if kind == .ventoy, let doubtfulVolume {
                 // No default shortcut: Return must not register past a warning.
                 Button("Register Anyway") {
                     checkAndRegister(doubtfulVolume.url, warnedAbout: doubtfulVolume.volumeUUID)
@@ -90,6 +123,7 @@ struct RegisterDriveSheet: View {
         .onAppear { monitor.refreshDevices() }
         .onChange(of: kind) { _, _ in
             doubtfulVolume = nil
+            reinstalled = nil
             error = nil
         }
         .onChange(of: selectedDevice) { _, deviceID in preselectDetectedImage(deviceID: deviceID) }
@@ -315,8 +349,11 @@ struct RegisterDriveSheet: View {
         checkAndRegister(url)
     }
 
-    private func checkAndRegister(_ url: URL, warnedAbout: String? = nil) {
+    /// `warnedAbout` and `addingAsNew` name the volume the user answered for;
+    /// another one mounted there since is checked from the start.
+    private func checkAndRegister(_ url: URL, warnedAbout: String? = nil, addingAsNew: String? = nil) {
         error = nil
+        reinstalled = nil
         do {
             // A fresh device list: the stick may have been plugged in since the
             // sheet opened.
@@ -329,6 +366,14 @@ struct RegisterDriveSheet: View {
                 AccessibilityNotification.Announcement("\(doubtful.title). \(doubtful.message)").post()
                 return
             }
+            doubtfulVolume = nil
+            if addingAsNew != check.volumeUUID,
+               let earlier = store.earlierRegistration(forVolumeUUID: check.volumeUUID) {
+                let found = ReinstalledVolume(url: url, volumeUUID: check.volumeUUID, volumeName: check.volumeName, earlier: earlier)
+                reinstalled = found
+                AccessibilityNotification.Announcement(found.message).post()
+                return
+            }
             registerVentoyVolume(at: url)
         } catch {
             doubtfulVolume = nil
@@ -336,15 +381,16 @@ struct RegisterDriveSheet: View {
         }
     }
 
-    private func registerVentoyVolume(at url: URL) {
+    private func registerVentoyVolume(at url: URL, carryingOver earlierID: UUID? = nil) {
         error = nil
         do {
-            let drive = try store.registerDrive(at: url)
+            let drive = try store.registerDrive(at: url, carryingOver: earlierID)
             requestNotificationPermission()
             monitor.rescan(driveID: drive.id)
             store.selection = .drive(drive.id)
             dismiss()
         } catch {
+            reinstalled = nil
             self.error = error.localizedDescription
         }
     }

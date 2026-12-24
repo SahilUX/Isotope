@@ -109,6 +109,7 @@ private struct Sidebar: View {
                                 selection: .drives)
                     ForEach(store.drives) { drive in
                         SidebarItem(title: drive.displayName,
+                                    detail: store.distinction(of: drive),
                                     icon: drive.isFlashed ? "memorychip" : "externaldrive.fill",
                                     selection: .drive(drive.id),
                                     status: store.status(of: drive),
@@ -199,6 +200,8 @@ private struct Sidebar: View {
 private struct SidebarItem: View {
     @Environment(AppStore.self) private var store
     let title: String
+    /// PRD F87: what tells this drive from another of the same name.
+    var detail: String?
     let icon: String
     let selection: SidebarSelection
     var status: DriveStatus?
@@ -212,6 +215,7 @@ private struct SidebarItem: View {
 
     private var spokenLabel: String {
         var parts = [title]
+        if let detail { parts.append(detail) }
         if let status { parts.append(status.summary) }
         if awayUpdates > 0 { parts.append("\(PendingWork(updates: awayUpdates).summary), as of the last scan") }
         return parts.joined(separator: ", ")
@@ -225,10 +229,18 @@ private struct SidebarItem: View {
                 Image(systemName: icon)
                     .font(.system(size: 13, weight: .medium))
                     .frame(width: 18)
-                Text(title)
-                    .font(.brand(14, weight: isSelected ? .semibold : .regular))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.brand(14, weight: isSelected ? .semibold : .regular))
+                    if let detail {
+                        Text(detail)
+                            .font(.meta)
+                            .foregroundStyle(isSelected ? Brand.onAccent : Brand.muted)
+                    }
+                }
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(detail.map { "\(title) · \($0)" } ?? "")
                 Spacer(minLength: Space.xs)
                 if awayUpdates > 0 {
                     Text("\(awayUpdates)")
@@ -253,7 +265,7 @@ private struct SidebarItem: View {
             .foregroundStyle(isSelected ? Brand.onAccent : Brand.ink)
             .padding(.leading, indent ? Space.l : Space.s)
             .padding(.trailing, Space.s)
-            .frame(height: 32)
+            .frame(height: detail == nil ? 32 : 46)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(isSelected ? Brand.lime : hovering ? Brand.hairline : .clear)

@@ -51,6 +51,8 @@ struct FlashedDriveSettingsSheet: View {
 
     private func sheet(for drive: ManagedDrive) -> some View {
         BrandSheet("Drive settings", subtitle: drive.displayName) {
+            DriveNameField(drive: drive)
+                .padding(.top, Space.xs)
             VStack(alignment: .leading, spacing: Space.xs) {
                 Toggle("Verify the device after flashing", isOn: Binding(
                     get: { store.settings.flashVerification },
