@@ -11,9 +11,21 @@ extension AppStore {
         updateDrive(drive)
     }
 
-    /// What tells `drive` from another of the same name: its size and, if that
-    /// is the same too, when it was last connected. Nil when its name is unique.
+    /// What tells `drive` from another of the same name: its size, then when it
+    /// was last connected, then where it is mounted, then its volume ID, as far
+    /// as needed. Nil when its name is unique.
     func distinction(of drive: ManagedDrive) -> String? {
+        guard let text = sizeAndLastSeen(of: drive) else { return nil }
+        let twins = drives.filter { $0.id != drive.id && sizeAndLastSeen(of: $0) == text }
+        guard !twins.isEmpty else { return text }
+        if let path = connectedVolumes[drive.volumeUUID]?.url.path,
+           !twins.contains(where: { connectedVolumes[$0.volumeUUID]?.url.path == path }) {
+            return "\(text) · \(path)"
+        }
+        return drive.volumeUUID.isEmpty ? text : "\(text) · volume \(drive.volumeUUID)"
+    }
+
+    private func sizeAndLastSeen(of drive: ManagedDrive) -> String? {
         guard DriveIdentity.sharesItsName(drive, among: drives) else { return nil }
         let size = drive.capacityBytes.map(Self.sizeText)
         guard DriveIdentity.sharesItsNameAndSize(drive, among: drives, size: Self.sizeText) else { return size }
@@ -48,11 +60,18 @@ extension AppStore {
     /// before its device is listed, so the device sweep does this too.
     func recordSticks() {
         for drive in drives where !drive.isFlashed && isConnected(drive) {
-            guard let stick = stickIdentity(forVolumeUUID: drive.volumeUUID), stick != drive.stick else { continue }
+            guard let stick = stickIdentity(forVolumeUUID: drive.volumeUUID), stick != drive.stick,
+                  mayReplace(drive.stick, with: stick) else { continue }
             var updated = drive
             updated.stick = stick
             updateDrive(updated)
         }
+    }
+
+    /// A port or hub can fail to report the serial number once. That reading must
+    /// not replace one that has it.
+    func mayReplace(_ recorded: StickIdentity?, with reading: StickIdentity) -> Bool {
+        reading.hardwareID.isStrongIdentity || recorded?.hardwareID.isStrongIdentity != true
     }
 
     /// The entry that registering this volume could continue instead of adding

@@ -17,6 +17,9 @@ struct UpdateConfirmationSheet: View {
 
     var body: some View {
         BrandSheet(title, subtitle: subtitle, width: 460) {
+            if let which = store.drive(id: plan.driveID).flatMap({ store.distinction(of: $0) }) {
+                HelpText("Another drive is called “\(plan.driveName)” too. This is the one with: \(which).")
+            }
             VStack(alignment: .leading, spacing: Space.l) {
                 ForEach(plan.items) { item in
                     PlanRow(item: item, keepAsPinnedCopy: keepBinding(for: item))

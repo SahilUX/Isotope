@@ -11,9 +11,9 @@ public struct StickIdentity: Codable, Hashable, Sendable {
         self.sizeBytes = sizeBytes
     }
 
-    /// Needs a serial number on both sides and the same capacity. Without a
-    /// serial two sticks of one model look alike, and some cheap sticks share
-    /// one serial across models.
+    /// Needs a serial number on both sides and the same capacity. Still not
+    /// proof: cheap sticks of one model can all carry the same serial, so the
+    /// user has to confirm it.
     public func isSameStick(as other: StickIdentity) -> Bool {
         hardwareID.isStrongIdentity && other.hardwareID.isStrongIdentity
             && sizeBytes == other.sizeBytes

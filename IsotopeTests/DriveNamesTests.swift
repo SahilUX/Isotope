@@ -138,4 +138,38 @@ final class DriveNamesTests: XCTestCase {
         store.addDrive(earlier())
         XCTAssertNil(store.earlierRegistration(forVolumeUUID: "UUID-NEW"))
     }
+
+    /// The normal order on plugging in: the device is listed, then its volume mounts.
+    func testTheStickIsRecordedWhenItsVolumeMountsAfterTheSweep() async throws {
+        let store = await makeStore()
+        let drive = ManagedDrive(volumeUUID: "UUID-NEW", displayName: "Ventoy", bookmark: Data("b".utf8))
+        store.addDrive(drive)
+        store.attachedDevices = [device(uuid: "")]
+        let monitor = DriveMonitor(store: store)
+        monitor.deviceSource = { [self.device(uuid: "UUID-NEW")] }
+        monitor.connect(drive: drive, info: try store.driveProbe.info(volume))
+        XCTAssertNotNil(store.drives.first?.stick)
+    }
+
+    func testAReadingWithoutASerialKeepsTheOneRecorded() async throws {
+        let store = await makeStore()
+        let drive = try store.registerDrive(at: volume)
+        let monitor = DriveMonitor(store: store)
+        monitor.applyDevices([device(uuid: "UUID-NEW")])
+        monitor.applyDevices([device(uuid: "UUID-NEW", serial: nil)])
+        store.markConnected(try XCTUnwrap(store.drive(id: drive.id)), info: try store.driveProbe.info(volume))
+        XCTAssertEqual(store.drives.first?.stick?.hardwareID.isStrongIdentity, true)
+    }
+
+    func testTwoConnectedDrivesOfOneNameAndSizeAreToldApart() async throws {
+        let store = await makeStore()
+        let a = ManagedDrive(volumeUUID: "A", displayName: "Ventoy", bookmark: Data(), capacityBytes: size)
+        let b = ManagedDrive(volumeUUID: "B", displayName: "Ventoy", bookmark: Data(), capacityBytes: size)
+        store.addDrive(a)
+        store.addDrive(b)
+        let info = try store.driveProbe.info(volume)
+        store.connectedVolumes = ["A": info, "B": info]
+        XCTAssertNotEqual(store.distinction(of: a), store.distinction(of: b))
+        XCTAssertNotEqual(store.unregisterMessage(for: a), store.unregisterMessage(for: b))
+    }
 }

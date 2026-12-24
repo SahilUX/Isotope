@@ -294,7 +294,9 @@ extension AppStore {
         updated.capacityBytes = info.capacityBytes ?? drive.capacityBytes
         // A renamed stick keeps its identity (the UUID) but shows its new name.
         if !info.name.isEmpty { updated.volumeName = info.name }
-        updated.stick = stickIdentity(forVolumeUUID: drive.volumeUUID) ?? drive.stick
+        if let stick = stickIdentity(forVolumeUUID: drive.volumeUUID), mayReplace(drive.stick, with: stick) {
+            updated.stick = stick
+        }
         updateDrive(updated)
     }
 

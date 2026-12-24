@@ -96,7 +96,7 @@ Register a mounted Ventoy volume, assign the ISOs you want tracked, and Isotope 
 
 When you register a volume, Isotope looks for Ventoy on its device, using only what macOS already says about the partitions (no password, nothing read from or written to the stick). If it does not find Ventoy, it says so before registering, because ISOs copied to such a drive will not boot; if it cannot tell, it says that instead. Either way you can **Register Anyway** or cancel. The check can miss a Ventoy install that reserved space at the end of the disk and whose data volume was renamed. Drives already registered are not re-checked.
 
-Ventoy names every stick "Ventoy". When two registered drives share a name, Isotope shows their size, and when each was last connected if the size is the same. You can give a drive your own name in its settings (the gear by its name); the stick itself is not renamed. If you install Ventoy again on a stick Isotope knows, registering it offers to keep the earlier entry with its ISOs and settings. That needs a stick with a serial number that Isotope has seen connected since it started recording this.
+Ventoy names every stick "Ventoy". When two registered drives share a name, Isotope shows their size, and when each was last connected if the size is the same. You can give a drive your own name in its settings (the gear by its name); the stick itself is not renamed. If you install Ventoy again on a stick Isotope knows, registering it offers to keep the earlier entry with its list of ISOs and settings. Some cheap sticks share a serial number, so check that it really is the same stick first. That needs a stick with a serial number that Isotope has seen connected since it started recording this.
 
 ISOs already sitting on the drive are matched against the catalog and listed under **Files on drive**; open one to choose **Track Latest** or **Pin as Is**. Files it can't identify are listed, and Isotope never changes them on its own. Every ISO shows its size, so it is clear where a full stick went.
 
@@ -251,7 +251,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 480 unit tests in `IsotopeCore`, 598 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 480 unit tests in `IsotopeCore`, 602 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

@@ -182,6 +182,9 @@ final class DriveMonitor {
 
     func connect(drive: ManagedDrive, info: VolumeInfo) {
         store.markConnected(drive, info: info)
+        // PRD F88: the device is usually listed before its volume mounts, so the
+        // list may not know yet which stick this volume is on.
+        if store.stickIdentity(forVolumeUUID: drive.volumeUUID) == nil { refreshDevices() }
         // DESIGN §6: `.part` leftovers from a copy that was cut short are
         // cleaned up the next time the drive shows up.
         if !store.isWritingToDrive(id: drive.id) { removePartFiles(drive) }
