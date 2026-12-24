@@ -116,6 +116,69 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertEqual(store.operations.first?.phase, .completed)
     }
 
+    /// A paused flash whose image arrives because another operation resumed the
+    /// download they share.
+    private func holdFlash() async -> (AppStore, FlashEngine, FakeFlashDeviceIO, FlashRequest) {
+        let (store, drive) = await makeStore()
+        let provider = GatedISOProvider(file: isoURL)
+        let io = FakeFlashDeviceIO(description: device())
+        let engine = FlashEngine(store: store, downloads: provider, io: io, hashing: store.hashing)
+        store.flashEngine = engine
+        let flash = request(drive: drive)
+        await engine.setChunkSize(64 * 1024)
+        await engine.enqueue(flash)
+        await waitUntil { !provider.started.isEmpty && store.operations.first?.phase == .downloading }
+        await engine.pause(operationID: flash.id)
+        XCTAssertEqual(store.operations.first?.isPaused, true)
+        provider.release()
+        await waitUntil { store.operations.first?.isHeldAfterDownload == true || io.unmountCount > 0 }
+        return (store, engine, io, flash)
+    }
+
+    func testAPausedFlashWaitsWhenAnotherOperationFinishesTheSharedDownload() async throws {
+        let (store, engine, io, flash) = await holdFlash()
+        store.updateOperationProgress(id: flash.id, stage: .verifying,
+                                      progress: TransferProgress(completedBytes: 0, totalBytes: nil))
+        XCTAssertEqual(store.operations.first?.isPaused, true)
+        XCTAssertEqual(store.operations.first?.canPause, true, "the row must keep its Resume button")
+        XCTAssertEqual(io.unmountCount, 0)
+        XCTAssertTrue(io.written.isEmpty)
+
+        await engine.resume(operationID: flash.id)
+        await engine.drain()
+        XCTAssertEqual(store.operations.first?.phase, .completed)
+        XCTAssertEqual(io.written.count, isoSize)
+    }
+
+    func testCancellingAHeldFlashEndsItWithNothingWritten() async throws {
+        let (store, engine, io, flash) = await holdFlash()
+        await engine.cancel(operationID: flash.id)
+        await engine.drain()
+        XCTAssertEqual(store.operations.first?.isActive, false)
+        XCTAssertEqual(io.unmountCount, 0)
+        XCTAssertTrue(io.written.isEmpty)
+    }
+
+    /// The device that is back reads as the same stick, but it left meanwhile.
+    func testADeviceThatDroppedOutDuringTheDownloadMustBeConfirmedAgain() async throws {
+        let (store, drive) = await makeStore()
+        attachLocalDevice(to: store)
+        let provider = GatedISOProvider(file: isoURL)
+        let io = FakeFlashDeviceIO(description: device())
+        let engine = FlashEngine(store: store, downloads: provider, io: io, hashing: store.hashing)
+        await engine.enqueue(request(drive: drive))
+        await waitUntil { !provider.started.isEmpty }
+        store.attachedDevices = []
+        attachLocalDevice(to: store)
+        provider.release()
+        await engine.drain()
+        XCTAssertEqual(store.operations.first?.phase,
+                       .failed(FlashError.deviceReconnected(deviceName: "SanDisk Cruzer Blade").localizedDescription))
+        XCTAssertEqual(io.unmountCount, 0)
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertTrue(store.flashTargetsDetached.isEmpty)
+    }
+
     /// Once the image is there, the same download may belong to another drive.
     func testPauseAndCancelDuringTheWriteLeaveTheDownloadAlone() async throws {
         let (store, drive) = await makeStore()

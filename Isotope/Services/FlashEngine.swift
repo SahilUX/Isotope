@@ -13,6 +13,9 @@ enum FlashError: LocalizedError, Equatable {
     /// PRD F74: the device behind the BSD name is not the one the user
     /// confirmed (it was swapped, or the name was reassigned).
     case deviceChanged(deviceName: String)
+    /// PRD F74: the device dropped out while the image was downloading, so what
+    /// is at its address now may be another stick that looks the same.
+    case deviceReconnected(deviceName: String)
     /// PRD F74: the flash offer was withdrawn after the confirmation (the
     /// device's contents changed, or it is a Ventoy drive).
     case offerWithdrawn(String)
@@ -38,6 +41,8 @@ enum FlashError: LocalizedError, Equatable {
             return "The confirmation for this flash has expired. Confirm it again. Nothing was written."
         case .deviceChanged(let name):
             return "The device at this address is no longer “\(name)”, the one you confirmed. It was probably swapped, so nothing was written. Confirm again with the device you mean."
+        case .deviceReconnected(let name):
+            return "“\(name)” was disconnected after you confirmed, so Isotope can't be sure the same stick is back. Nothing was written. Confirm the flash again."
         case .offerWithdrawn(let reason):
             return "\(reason) Nothing was written."
         case .notFlashable(let entryName):
@@ -71,7 +76,7 @@ enum FlashError: LocalizedError, Equatable {
         switch self {
         case .deviceVanished, .writeFailed, .verificationMismatch, .verificationFailed, .cancelled:
             return true
-        case .gate, .deviceNotFound, .confirmationExpired, .deviceChanged, .offerWithdrawn,
+        case .gate, .deviceNotFound, .confirmationExpired, .deviceChanged, .deviceReconnected, .offerWithdrawn,
              .notFlashable, .noDownloadURL,
              .downloadFailed, .checksumMismatch, .unmountFailed, .authorization:
             return false
@@ -145,9 +150,14 @@ actor FlashEngine {
 
     private var chains: [UUID: Task<Void, Never>] = [:]
     private var cancellations: [UUID: CancellationFlag] = [:]
-    /// Set only while `DownloadManager` is working for the flash, so Pause and
-    /// Cancel cannot reach another operation's download of the same image.
+    /// Set only while `DownloadManager` is working for the flash. Operations that
+    /// want the same image share one download, so Pause and Cancel act on all of
+    /// them until it has arrived, and on none after that.
     private var cacheKeys: [UUID: String] = [:]
+    /// Flashes the user paused. Another operation can resume the download they
+    /// share, so a paused flash also waits here before it touches the device.
+    private var paused: Set<UUID> = []
+    private var pauseWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     /// Queued behind another flash of the same drive and not started yet, so a
     /// cancel can end it on the spot.
     private var waiting: [UUID: FlashRequest] = [:]
@@ -189,6 +199,7 @@ actor FlashEngine {
             await store.finishFlashOperation(request: request, result: .failure(.cancelled))
             return
         }
+        pauseWaiters.removeValue(forKey: operationID)?.resume()
         if let key = cacheKeys[operationID] { await downloads.cancel(cacheKey: key) }
     }
 
@@ -197,12 +208,25 @@ actor FlashEngine {
     func pause(operationID: UUID) async {
         guard let key = cacheKeys[operationID], await downloads.pause(cacheKey: key),
               cacheKeys[operationID] != nil else { return }
+        paused.insert(operationID)
         await store.markOperationPaused(id: operationID, paused: true)
     }
 
     func resume(operationID: UUID) async {
-        guard let key = cacheKeys[operationID] else { return }
-        await downloads.resume(cacheKey: key)
+        let key = cacheKeys[operationID]
+        guard paused.remove(operationID) != nil || key != nil else { return }
+        if let key { await downloads.resume(cacheKey: key) }
+        await store.markOperationPaused(id: operationID, paused: false)
+        pauseWaiters.removeValue(forKey: operationID)?.resume()
+    }
+
+    /// Returns once the flash is resumed or cancelled.
+    private func waitWhilePaused(_ operationID: UUID, flag: CancellationFlag) async {
+        guard paused.contains(operationID) else { return }
+        await store.holdPausedFlash(id: operationID)
+        while paused.contains(operationID), !flag.isSet {
+            await withCheckedContinuation { pauseWaiters[operationID] = $0 }
+        }
         await store.markOperationPaused(id: operationID, paused: false)
     }
 
@@ -212,6 +236,7 @@ actor FlashEngine {
         defer {
             cancellations[request.id] = nil
             cacheKeys[request.id] = nil
+            paused.remove(request.id)
         }
         // Already finished by `cancel` while it was queued.
         guard waiting.removeValue(forKey: request.id) != nil else { return }
@@ -307,11 +332,15 @@ actor FlashEngine {
                 }
             }
         }
+        await waitWhilePaused(request.id, flag: flag)
         if flag.isSet { throw FlashError.cancelled }
 
         // 3 — gates again, now that the real image size is known and the
         //     download has given the user time to unplug things, swap sticks or
         //     let the drive's contents change (PRD F74).
+        if await store.flashTargetsDetached.contains(request.id) {
+            throw FlashError.deviceReconnected(deviceName: request.deviceName)
+        }
         try await checkGates(request, isoSizeBytes: local.sizeBytes, recheckOffer: true)
 
         // 4 — unmount, then write.

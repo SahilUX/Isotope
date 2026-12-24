@@ -84,6 +84,9 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
     var version: String
     var phase: Phase = .queued
     var isPaused = false
+    /// A paused flash whose image is there. Download reports that arrive late
+    /// must not take its Resume button away.
+    var isHeldAfterDownload = false
     /// The user pressed Cancel and the engine has not wound down yet. Shown
     /// straight away, so the button visibly did something even when the step
     /// in progress takes a moment to notice.
@@ -714,7 +717,7 @@ extension AppStore {
     func updateOperationProgress(id: UUID, stage: DownloadStage?, progress: TransferProgress) {
         mutateOperation(id: id) { operation in
             if let stage {
-                guard operation.phase.isFetching else { return }
+                guard operation.phase.isFetching, !operation.isHeldAfterDownload else { return }
                 switch stage {
                 case .probing: operation.phase = .findingMirror
                 case .reconnecting: operation.phase = .reconnecting
