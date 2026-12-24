@@ -952,6 +952,7 @@ final class DownloadHoldTests: XCTestCase {
 
     func testACancelThatComesBeforeTheCallIsNotLost() async throws {
         let manager = makeManager(maxConcurrent: 2)
+        GatedServer.current.gate.open()
         var iso = request("early.iso")
         let id = UUID()
         iso.operationID = id
