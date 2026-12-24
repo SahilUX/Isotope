@@ -19,6 +19,7 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
     private var _descriptionByCall: (@Sendable (Int) -> FlashDeviceDescription?)?
     private var _openBehaviour: OpenBehaviour = .succeed
     private var _beforeOpen: (@Sendable () async -> Void)?
+    private var _afterFirstWrite: (@Sendable () -> Void)?
     /// Fails the write once this many bytes have landed (device pulled out).
     private var _vanishAfterBytes: Int64?
     /// Flips one byte of what is read back, so verification must fail.
@@ -48,6 +49,7 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
     func set(openBehaviour: OpenBehaviour) { lock.withLock { _openBehaviour = openBehaviour } }
     /// Runs while the authorisation prompt would be up.
     func set(beforeOpen: @escaping @Sendable () async -> Void) { lock.withLock { _beforeOpen = beforeOpen } }
+    func set(afterFirstWrite: @escaping @Sendable () -> Void) { lock.withLock { _afterFirstWrite = afterFirstWrite } }
     func vanish(afterBytes: Int64) { lock.withLock { _vanishAfterBytes = afterBytes } }
     func corruptReadBack() { lock.withLock { _corruptReadBack = true } }
     func set(remounted: RemountedVolume) { lock.withLock { _remounted = remounted } }
@@ -123,7 +125,10 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
     private final class Writer: FlashDeviceWriting, @unchecked Sendable {
         private let io: FakeFlashDeviceIO
         init(io: FakeFlashDeviceIO) { self.io = io }
-        func write(_ chunk: Data) throws { try io.append(chunk) }
+        func write(_ chunk: Data) throws {
+            try io.append(chunk)
+            io.lock.withLock { defer { io._afterFirstWrite = nil }; return io._afterFirstWrite }?()
+        }
         func finish() throws { io.markFinished() }
         func abort() { io.markAborted() }
     }

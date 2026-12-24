@@ -826,6 +826,148 @@ final class DownloadHoldTests: XCTestCase {
         XCTAssertEqual(freed, Int64(GatedServer.totalBytes))
     }
 
+    // MARK: - One of several operations sharing a download (PRD F92)
+
+    private struct Shared {
+        let manager: DownloadManager
+        let key: String
+        let ids = [UUID(), UUID()]
+        var runs: [Task<LocalISO, Error>] = []
+        func cancel(_ index: Int) async { await manager.cancel(cacheKey: key, operationID: ids[index]) }
+        func pause(_ index: Int) async -> Bool { await manager.pause(cacheKey: key, operationID: ids[index]) }
+        func resume(_ index: Int) async { await manager.resume(cacheKey: key, operationID: ids[index]) }
+    }
+
+    private func shareDownload() async throws -> Shared {
+        let manager = makeManager(maxConcurrent: 2)
+        var iso = request("shared.iso")
+        var shared = Shared(manager: manager, key: iso.cacheKey)
+        for (index, id) in shared.ids.enumerated() {
+            iso.operationID = id
+            iso.context = DownloadContext(driveID: id, driveName: "drive \(index)", entryID: "e", channelID: "c",
+                                          assignmentID: id)
+            shared.runs.append(Task { [iso] in try await manager.ensureLocalISO(iso) { _, _ in } })
+            if index == 0 { await waitForStart(count: 1) }
+            try await waitForCallers(index + 1, of: iso, in: manager)
+        }
+        return shared
+    }
+
+    private func assertCancelled(_ run: Task<LocalISO, Error>, line: UInt = #line) async {
+        do {
+            _ = try await run.value
+            XCTFail("it was not cancelled", line: line)
+        } catch { XCTAssertEqual(error as? DownloadError, .cancelled, line: line) }
+    }
+
+    /// One hold, so one release lets it go.
+    private func assertOneHold(on local: LocalISO, in manager: DownloadManager, line: UInt = #line) async {
+        let freed = await manager.endUse(cacheKey: local.cacheKey, discard: true)
+        XCTAssertEqual(freed, Int64(GatedServer.totalBytes), line: line)
+    }
+
+    func testCancellingOneOfTwoLeavesTheDownloadToTheOther() async throws {
+        let shared = try await shareDownload()
+        await shared.cancel(0)
+        await assertCancelled(shared.runs[0])
+        GatedServer.current.gate.open()
+        let local = try await shared.runs[1].value
+        XCTAssertEqual(GatedServer.current.started, ["shared.iso"])
+        await assertOneHold(on: local, in: shared.manager)
+    }
+
+    func testPausingOneOfTwoHoldsOnlyThatOne() async throws {
+        let shared = try await shareDownload()
+        let paused = await shared.pause(0)
+        XCTAssertTrue(paused)
+        GatedServer.current.gate.open()
+        let local = try await shared.runs[1].value
+        let kept = await shared.manager.endUse(cacheKey: local.cacheKey, discard: true)
+        XCTAssertEqual(kept, 0, "the paused one still needs it")
+
+        await shared.resume(0)
+        let same = try await shared.runs[0].value
+        XCTAssertEqual(same.url, local.url)
+        XCTAssertEqual(GatedServer.current.started, ["shared.iso"])
+        await assertOneHold(on: same, in: shared.manager)
+    }
+
+    func testCancellingAPausedOneWhoseDownloadIsDoneFreesTheFile() async throws {
+        let shared = try await shareDownload()
+        _ = await shared.pause(0)
+        GatedServer.current.gate.open()
+        let local = try await shared.runs[1].value
+        await shared.cancel(0)
+        await assertCancelled(shared.runs[0])
+        await assertOneHold(on: local, in: shared.manager)
+    }
+
+    func testCancellingBothStopsTheDownload() async throws {
+        let shared = try await shareDownload()
+        await shared.cancel(0)
+        await shared.cancel(1)
+        for run in shared.runs { await assertCancelled(run) }
+        let running = await shared.manager.runningCount
+        XCTAssertEqual(running, 0)
+    }
+
+    func testTheTransferStopsWhenOnlyPausedOnesAreLeft() async throws {
+        let shared = try await shareDownload()
+        _ = await shared.pause(0)
+        var running = await shared.manager.runningCount
+        XCTAssertEqual(running, 1)
+        await shared.cancel(1)
+        await assertCancelled(shared.runs[1])
+        try await waitUntilIdle(shared.manager)
+
+        GatedServer.current.gate.open()
+        await shared.resume(0)
+        _ = try await shared.runs[0].value
+        running = await shared.manager.runningCount
+        XCTAssertEqual(running, 0)
+    }
+
+    func testJoiningAPausedDownloadCarriesItOn() async throws {
+        let shared = try await shareDownload()
+        _ = await shared.pause(0)
+        _ = await shared.pause(1)
+        try await waitUntilIdle(shared.manager)
+        GatedServer.current.gate.open()
+        var iso = request("shared.iso")
+        iso.operationID = UUID()
+        _ = try await shared.manager.ensureLocalISO(iso) { _, _ in }
+        for index in 0...1 {
+            await shared.resume(index)
+            _ = try await shared.runs[index].value
+        }
+    }
+
+    func testAQuitOffersTheDownloadToTheDriveThatStillWantsIt() async throws {
+        let shared = try await shareDownload()
+        await shared.cancel(0)
+        await shared.manager.suspendForQuit()
+        let kept = await shared.manager.interruptedDriveNames
+        XCTAssertEqual(kept, ["drive 1"])
+    }
+
+    func testACancelThatComesBeforeTheCallIsNotLost() async throws {
+        let manager = makeManager(maxConcurrent: 2)
+        var iso = request("early.iso")
+        let id = UUID()
+        iso.operationID = id
+        await manager.cancel(cacheKey: iso.cacheKey, operationID: id)
+        await assertCancelled(Task { [iso] in try await manager.ensureLocalISO(iso) { _, _ in } })
+        XCTAssertEqual(GatedServer.current.started, [])
+    }
+
+    private func waitUntilIdle(_ manager: DownloadManager) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while await manager.runningCount != 0 {
+            guard Date() < deadline else { return XCTFail("the transfer did not stop") }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
     func testTheSizeLookupBelievesOnlyAFile() async throws {
         let url = URL(string: "https://example.test/a.iso")!
         func size(_ status: Int, _ headers: [String: String]) async -> Int64? {

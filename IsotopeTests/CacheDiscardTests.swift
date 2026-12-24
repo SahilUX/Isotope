@@ -54,6 +54,47 @@ final class CacheDiscardTests: XCTestCase {
         XCTAssertFalse(AppSettings(defaults: UserDefaults(suiteName: defaultsName)!).discardAfterPlacement)
     }
 
+    /// PRD F93.
+    func testAFileThatCannotBeDeletedIsNotCountedAsFreed() async throws {
+        let cache = ISOCache(locations: locations)
+        try await cache.adopt(fileAt: try scratchFile("a.iso", size: 8192), key: "sha256-aa", fileName: "a.iso",
+                              sha256: "aa", sourceURL: nil)
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locations.isos.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locations.isos.path) }
+        var freed = await cache.clear()
+        XCTAssertEqual(freed, 0)
+        let total = await cache.totalBytes
+        XCTAssertEqual(total, 8192, "it is still there, so it still counts")
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locations.isos.path)
+        freed = await cache.clear()
+        XCTAssertEqual(freed, 8192)
+    }
+
+    func testClearingTakesFilesTheIndexDoesNotKnow() async throws {
+        let cache = ISOCache(locations: locations)
+        try TestFiles.write(locations.isos.appendingPathComponent("url-1-lost.iso"), size: 4096)
+        let freed = await cache.clear()
+        XCTAssertEqual(freed, 4096)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: locations.isos.path), [])
+    }
+
+    func testAnArchiveThatVanishedTakesItsISOWithItUnlessACopyReadsIt() async throws {
+        for isHeld in [false, true] {
+            let cache = ISOCache(locations: locations)
+            let zip = try await cache.adopt(fileAt: try scratchFile("m.zip"), key: "zip", fileName: "m.iso.zip",
+                                            sha256: "aa", sourceURL: nil)
+            let iso = try await cache.adopt(fileAt: try scratchFile("m.iso"), key: "zip-iso", fileName: "m.iso",
+                                            sha256: nil, sourceURL: nil, derivedFromKey: "zip", version: "1",
+                                            holds: isHeld ? 1 : 0)
+            try FileManager.default.removeItem(at: await cache.fileURL(zip))
+            let hit = await cache.hit(sourceURL: nil, sha256: "aa")
+            XCTAssertNil(hit)
+            let url = await cache.fileURL(iso)
+            XCTAssertEqual(FileManager.default.fileExists(atPath: url.path), isHeld)
+        }
+    }
+
     // MARK: - ISOCache.discardIfUnused
 
     func testDiscardDeletesTheFileAndReclaimsItsBytes() async throws {

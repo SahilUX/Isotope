@@ -127,6 +127,11 @@ final class AppStore {
     /// Drives whose flash just finished, so the detail view can offer the eject
     /// (PRD F23). Cleared when the offer is taken or dismissed.
     var flashEjectOffers: Set<UUID> = []
+    /// Why the last eject of a flashed drive did not work, for its page.
+    var flashEjectFailures: [UUID: String] = [:]
+    @ObservationIgnored var ejectDevice: @Sendable (_ bsdName: String) throws -> Void = {
+        try DiskUtil.run(["eject", "/dev/\($0)"])
+    }
 
     /// Volume metadata + bookmark creation, injectable so tests can register
     /// drives without a real USB stick.

@@ -128,14 +128,14 @@ final class StagedISOProvider: ISOProviding, @unchecked Sendable {
         return 0
     }
 
-    func pause(cacheKey: String) async -> Bool {
+    func pause(cacheKey: String, operationID: UUID) async -> Bool {
         lock.withLock { _paused.append(cacheKey) }
         return false
     }
 
-    func resume(cacheKey: String) async {}
+    func resume(cacheKey: String, operationID: UUID) async {}
 
-    func cancel(cacheKey: String) async {
+    func cancel(cacheKey: String, operationID: UUID) async {
         let name = lock.withLock {
             cancelled.insert(cacheKey)
             return names[cacheKey]

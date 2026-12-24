@@ -140,12 +140,12 @@ final class FakeISOProvider: ISOProviding, @unchecked Sendable {
         }
         return discard ? 1_234 : 0
     }
-    func pause(cacheKey: String) async -> Bool {
+    func pause(cacheKey: String, operationID: UUID) async -> Bool {
         lock.withLock { _pausedKeys.append(cacheKey) }
         return true
     }
-    func resume(cacheKey: String) async {}
-    func cancel(cacheKey: String) async { lock.withLock { _cancelledKeys.append(cacheKey) } }
+    func resume(cacheKey: String, operationID: UUID) async {}
+    func cancel(cacheKey: String, operationID: UUID) async { lock.withLock { _cancelledKeys.append(cacheKey) } }
 }
 
 /// Holds every download open until the test releases it or it is cancelled:
@@ -196,9 +196,9 @@ final class GatedISOProvider: ISOProviding, @unchecked Sendable {
 
     @discardableResult
     func endUse(cacheKey: String, discard: Bool) async -> Int64 { 0 }
-    func pause(cacheKey: String) async -> Bool { lock.withLock { waiters[cacheKey] != nil } }
-    func resume(cacheKey: String) async { lock.withLock { _resumedKeys.append(cacheKey) } }
-    func cancel(cacheKey: String) async {
+    func pause(cacheKey: String, operationID: UUID) async -> Bool { lock.withLock { waiters[cacheKey] != nil } }
+    func resume(cacheKey: String, operationID: UUID) async { lock.withLock { _resumedKeys.append(cacheKey) } }
+    func cancel(cacheKey: String, operationID: UUID) async {
         let waiter = lock.withLock {
             _cancelledKeys.append(cacheKey)
             return waiters.removeValue(forKey: cacheKey)

@@ -843,13 +843,17 @@ extension AppStore {
         }
     }
 
-    func markOperationPaused(id: UUID, paused: Bool) {
+    /// False for a pause that lost the race with the end of the download.
+    @discardableResult
+    func markOperationPaused(id: UUID, paused: Bool) -> Bool {
+        var isMarked = false
         mutateOperation(id: id) {
-            // A pause that lost the race with the end of the download.
             if paused, !$0.phase.isPausable { return }
             $0.isPaused = paused
             $0.serverHost = nil
+            isMarked = true
         }
+        return isMarked
     }
 
     /// PRD F25: whether a copy to the drive has a `.part` file open, which the
@@ -888,7 +892,7 @@ extension AppStore {
             }
             // An older release's, at the same address, may have gone with it.
             refreshInterruptedDownloads()
-            let replaced = placed.removedFileName.map { " (replaced \($0))" } ?? ""
+            let replaced = placed.removedFileName.map { " (replaced \($0))" } ?? placed.removalFailure.map { " · \($0)" } ?? ""
             // PRD F47: say so when the download was deleted again, so the
             // reclaimed space is visible rather than mysterious.
             let reclaimed = placed.reclaimedCacheBytes > 0

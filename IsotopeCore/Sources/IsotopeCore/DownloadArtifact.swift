@@ -45,15 +45,20 @@ public enum DownloadArtifact {
     }
 
     /// True for the leftovers of an interrupted copy, cleaned up on the next
-    /// connect (DESIGN §6).
+    /// connect (DESIGN §6). Only for images a Ventoy stick can start: other
+    /// programs name their own unfinished files `.name.part` too.
     public static func isPartFileName(_ name: String) -> Bool {
-        name.hasPrefix(".") && name.hasSuffix(".part")
+        guard name.hasPrefix("."), name.hasSuffix(".part") else { return false }
+        let final = name.dropFirst().dropLast(5).split(separator: ".", omittingEmptySubsequences: false)
+        guard final.count > 1, let kind = final.last, final.dropLast().contains(where: { !$0.isEmpty })
+        else { return false }
+        return ["iso", "img", "wim", "vhd", "vhdx", "efi"].contains(kind.lowercased())
     }
 
     /// The final name a `.part` file was heading for, so cleanup can tell a
     /// stale leftover apart from an unrelated dotfile.
     public static func finalName(ofPartFile name: String) -> String? {
-        guard isPartFileName(name), name.count > 6 else { return nil }
+        guard isPartFileName(name) else { return nil }
         return String(name.dropFirst().dropLast(5))
     }
 

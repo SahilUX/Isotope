@@ -29,6 +29,9 @@ enum FlashError: LocalizedError, Equatable {
     case writeFailed(String)
     case verificationMismatch
     case verificationFailed(String)
+    /// Cancelled before the first byte: the device is as it was.
+    case cancelledBeforeWriting
+    /// Cancelled once writing had begun, or while it was being read back.
     case cancelled
 
     var errorDescription: String? {
@@ -65,10 +68,14 @@ enum FlashError: LocalizedError, Equatable {
             return "The data read back from the device does not match the ISO. The device is in an undefined state. Flash it again, and replace the stick if it keeps failing."
         case .verificationFailed(let message):
             return "The device could not be read back for verification: \(message). Flash it again to be sure of its contents."
+        case .cancelledBeforeWriting:
+            return "The flash was cancelled. Nothing was written to the device."
         case .cancelled:
             return "The flash was cancelled. The device is in an undefined state. Flash it again before using it."
         }
     }
+
+    var isCancellation: Bool { self == .cancelled || self == .cancelledBeforeWriting }
 
     /// True when the failure happened after the first byte was written, so the
     /// stick is half-old, half-new and must be reflashed (DESIGN §9).
@@ -78,7 +85,7 @@ enum FlashError: LocalizedError, Equatable {
             return true
         case .gate, .deviceNotFound, .confirmationExpired, .deviceChanged, .deviceReconnected, .offerWithdrawn,
              .notFlashable, .noDownloadURL,
-             .downloadFailed, .checksumMismatch, .unmountFailed, .authorization:
+             .downloadFailed, .checksumMismatch, .unmountFailed, .authorization, .cancelledBeforeWriting:
             return false
         }
     }
@@ -150,12 +157,11 @@ actor FlashEngine {
 
     private var chains: [UUID: Task<Void, Never>] = [:]
     private var cancellations: [UUID: CancellationFlag] = [:]
-    /// Set only while `DownloadManager` is working for the flash. Operations that
-    /// want the same image share one download, so Pause and Cancel act on all of
-    /// them until it has arrived, and on none after that.
+    /// Set only while `DownloadManager` is working for the flash: Pause and
+    /// Cancel have nothing to act on there afterwards.
     private var cacheKeys: [UUID: String] = [:]
-    /// Flashes the user paused. Another operation can resume the download they
-    /// share, so a paused flash also waits here before it touches the device.
+    /// Flashes the user paused. The device is not touched while one is in here,
+    /// whatever became of its download.
     private var paused: Set<UUID> = []
     private var pauseWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     /// Queued behind another flash of the same drive and not started yet, so a
@@ -196,26 +202,27 @@ actor FlashEngine {
         guard let flag = cancellations[operationID] else { return }
         flag.set()
         if let request = waiting.removeValue(forKey: operationID) {
-            await store.finishFlashOperation(request: request, result: .failure(.cancelled))
+            await store.finishFlashOperation(request: request, result: .failure(.cancelledBeforeWriting))
             return
         }
         pauseWaiters.removeValue(forKey: operationID)?.resume()
-        if let key = cacheKeys[operationID] { await downloads.cancel(cacheKey: key) }
+        if let key = cacheKeys[operationID] { await downloads.cancel(cacheKey: key, operationID: operationID) }
     }
 
     /// Only the download can be paused: once it is over there is no key, and a
     /// write that has begun is never held half done.
     func pause(operationID: UUID) async {
-        guard let key = cacheKeys[operationID], await downloads.pause(cacheKey: key),
+        guard let key = cacheKeys[operationID], await downloads.pause(cacheKey: key, operationID: operationID),
               cacheKeys[operationID] != nil else { return }
         paused.insert(operationID)
-        await store.markOperationPaused(id: operationID, paused: true)
+        // Without a paused row there would be no Resume button.
+        if await !store.markOperationPaused(id: operationID, paused: true) { await resume(operationID: operationID) }
     }
 
     func resume(operationID: UUID) async {
         let key = cacheKeys[operationID]
         guard paused.remove(operationID) != nil || key != nil else { return }
-        if let key { await downloads.resume(cacheKey: key) }
+        if let key { await downloads.resume(cacheKey: key, operationID: operationID) }
         await store.markOperationPaused(id: operationID, paused: false)
         pauseWaiters.removeValue(forKey: operationID)?.resume()
     }
@@ -248,7 +255,8 @@ actor FlashEngine {
         } catch let error as DownloadError {
             await store.finishFlashOperation(request: request, result: .failure(Self.map(error)))
         } catch is CancellationError {
-            await store.finishFlashOperation(request: request, result: .failure(.cancelled))
+            // Only the download throws it.
+            await store.finishFlashOperation(request: request, result: .failure(.cancelledBeforeWriting))
         } catch {
             await store.finishFlashOperation(request: request,
                                              result: .failure(.writeFailed(error.localizedDescription)))
@@ -258,7 +266,7 @@ actor FlashEngine {
     private static func map(_ error: DownloadError) -> FlashError {
         switch error {
         case .checksumMismatch(let fileName): return .checksumMismatch(fileName: fileName)
-        case .cancelled: return .cancelled
+        case .cancelled: return .cancelledBeforeWriting
         case .transport, .nothingKept, .sizeMismatch, .httpStatus: return .downloadFailed(error.localizedDescription)
         }
     }
@@ -310,10 +318,11 @@ actor FlashEngine {
                                          version: request.release.version.raw),
                 alternateURLs: await store.mirrorAlternates(entryID: request.entryID,
                                                             channelID: request.channelID,
-                                                            for: sourceURL))
+                                                            for: sourceURL),
+                operationID: request.id)
             cacheKeys[request.id] = isoRequest.cacheKey
             await store.setOperationCacheKey(id: request.id, key: isoRequest.cacheKey)
-            if flag.isSet { throw FlashError.cancelled }
+            if flag.isSet { throw FlashError.cancelledBeforeWriting }
             let operationID = request.id
             let store = self.store
             local = try await downloads.ensureLocalISO(isoRequest) { stage, progress in
@@ -333,7 +342,7 @@ actor FlashEngine {
             }
         }
         await waitWhilePaused(request.id, flag: flag)
-        if flag.isSet { throw FlashError.cancelled }
+        if flag.isSet { throw FlashError.cancelledBeforeWriting }
 
         // 3 — gates again, now that the real image size is known and the
         //     download has given the user time to unplug things, swap sticks or
@@ -370,6 +379,7 @@ actor FlashEngine {
         // at the device once more before the first byte goes anywhere (PRD F74).
         do {
             try await checkDevice(request, isoSizeBytes: local.sizeBytes)
+            if flag.isSet { throw FlashError.cancelledBeforeWriting }
         } catch {
             handle.abort()
             // The device was unmounted for the write. If it is still the stick the
@@ -466,7 +476,7 @@ actor FlashEngine {
                 let throttle = ProgressThrottle()
                 var written: Int64 = 0
                 while true {
-                    if flag.isSet { throw FlashError.cancelled }
+                    if flag.isSet { throw written == 0 ? FlashError.cancelledBeforeWriting : .cancelled }
                     // Per-chunk pool: see `withChunkScope`.
                     let count = try withChunkScope { () throws -> Int in
                         let chunk = try input.read(upToCount: chunkSize) ?? Data()

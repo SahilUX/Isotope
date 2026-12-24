@@ -47,6 +47,24 @@ final class FlashedDriveStoreTests: XCTestCase {
 
     // MARK: - Registration (PRD F28)
 
+    /// PRD F93.
+    func testAFailedEjectSaysSoAndOffersItAgain() async throws {
+        let store = await makeStore()
+        store.attachedDevices = [device()]
+        let drive = try store.registerFlashedDrive(device: device(), entryID: "arch", channelID: "default")
+        store.flashEjectOffers = [drive.id]
+        store.ejectDevice = { _ in throw FlashIOError.io("Volume is in use.") }
+        store.ejectFlashedDrive(driveID: drive.id)
+        await waitUntil { store.flashEjectFailures[drive.id] != nil }
+        XCTAssertEqual(store.flashEjectFailures[drive.id]?.contains("in use"), true)
+        XCTAssertEqual(store.flashEjectOffers, [drive.id])
+
+        store.ejectDevice = { XCTAssertEqual($0, "disk4") }
+        store.ejectFlashedDrive(driveID: drive.id)
+        XCTAssertNil(store.flashEjectFailures[drive.id])
+        XCTAssertEqual(store.flashEjectOffers, [])
+    }
+
     /// PRD F91: the image is in an APFS container on the stick, or on a volume
     /// whose disk is not known.
     func testAnImageThatMayBeOnTheTargetIsNotASafeSource() async throws {

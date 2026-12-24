@@ -17,12 +17,16 @@ protocol ISOProviding: Sendable {
     /// that freed.
     @discardableResult
     func endUse(cacheKey: String, discard: Bool) async -> Int64
+    /// Operations that want the same file share one download, and these act for
+    /// one of them. The transfer itself stops only when none of the others needs
+    /// it. A paused operation gets its file when it is resumed, not before.
+    ///
     /// False when there was no transfer to pause: still queued for a slot, or
     /// already finished.
     @discardableResult
-    func pause(cacheKey: String) async -> Bool
-    func resume(cacheKey: String) async
-    func cancel(cacheKey: String) async
+    func pause(cacheKey: String, operationID: UUID) async -> Bool
+    func resume(cacheKey: String, operationID: UUID) async
+    func cancel(cacheKey: String, operationID: UUID) async
 }
 
 struct ISORequest: Sendable, Hashable {
@@ -38,16 +42,19 @@ struct ISORequest: Sendable, Hashable {
     /// rules. Never part of `cacheKey`: which server delivered the bytes does
     /// not change what they are, and the checksum is what proves that.
     var alternateURLs: [URL]
+    /// Who is asking, for `pause`, `resume` and `cancel`.
+    var operationID: UUID?
 
     init(sourceURL: URL, fileName: String, sha256: String? = nil,
          expectedSizeBytes: Int64? = nil, context: DownloadContext? = nil,
-         alternateURLs: [URL] = []) {
+         alternateURLs: [URL] = [], operationID: UUID? = nil) {
         self.sourceURL = sourceURL
         self.fileName = fileName
         self.sha256 = sha256
         self.expectedSizeBytes = expectedSizeBytes
         self.context = context
         self.alternateURLs = alternateURLs
+        self.operationID = operationID
     }
 
     var version: String? { context?.version }
@@ -169,7 +176,24 @@ actor DownloadManager: ISOProviding {
     private var inFlight: [String: Task<LocalISO, Error>] = [:]
     /// How many `ensureLocalISO` calls share each run; every one is owed a hold.
     private(set) var callers: [String: Int] = [:]
-    private var observers: [String: [UUID: @Sendable (DownloadStage, TransferProgress) -> Void]] = [:]
+    /// The `ensureLocalISO` calls that have not returned yet, by operation.
+    private var waiters: [UUID: Waiter] = [:]
+    /// Operations cancelled before their call got as far as waiting.
+    private var cancelledEarly: Set<UUID> = []
+    /// Operations cancelled between the end of their run and its delivery.
+    private var leftAfterTheEnd: Set<UUID> = []
+
+    private struct Waiter {
+        let request: ISORequest
+        let run: Task<LocalISO, Error>
+        let number: Int
+        let progress: @Sendable (DownloadStage, TransferProgress) -> Void
+        var isPaused = false
+        /// The finished download, while its operation is paused.
+        var ready: LocalISO?
+        var continuation: CheckedContinuation<LocalISO, Error>?
+    }
+    private var lastWaiterNumber = 0
     private var activeTasks: [String: ActiveTransfer] = [:]
     /// Tells a report from the running transfer from a late one of the attempt before.
     private var attempts: [String: UUID] = [:]
@@ -274,6 +298,8 @@ actor DownloadManager: ISOProviding {
 
     /// Interrupted downloads with resume data still on disk, newest first. A
     /// paused or reconnecting one has a record too, but is not over.
+    var interruptedDriveNames: [String] { interrupted.values.compactMap(\.driveName).sorted() }
+
     func resumableDownloads() -> [InterruptedDownload] {
         interrupted.values
             .filter { inFlight[$0.id] == nil && FileManager.default.fileExists(atPath: resumeFileURL(key: $0.id).path) }
@@ -382,6 +408,7 @@ actor DownloadManager: ISOProviding {
         async throws -> LocalISO {
         let key = request.cacheKey
 
+        let operationID = request.operationID ?? UUID()
         // Fast path: already cached and verified (PRD F20).
         if inFlight[key] == nil, let ready = await cachedISO(for: request) {
             progress(.cached, TransferProgress(completedBytes: ready.sizeBytes,
@@ -389,14 +416,14 @@ actor DownloadManager: ISOProviding {
             return ready
         }
 
-        let observerID = UUID()
-        observers[key, default: [:]][observerID] = progress
-        defer { observers[key]?[observerID] = nil }
+        if cancelledEarly.remove(operationID) != nil { throw DownloadError.cancelled }
 
         // Coalesce: a second drive needing the same ISO joins the existing run.
         let task: Task<LocalISO, Error>
         if let existing = inFlight[key] {
             task = existing
+            // The others paused it. This one did not.
+            if !isQuitting, pausedKeys.contains(key) { resume(cacheKey: key) }
             if reconnecting.contains(key) {
                 progress(.reconnecting, TransferProgress(completedBytes: lastKnownBytes[key] ?? 0,
                                                          totalBytes: request.expectedSizeBytes))
@@ -411,7 +438,33 @@ actor DownloadManager: ISOProviding {
         }
         // `run` takes this caller's hold before it returns.
         callers[key, default: 0] += 1
-        return try await task.value
+        lastWaiterNumber += 1
+        waiters[operationID] = Waiter(request: request, run: task, number: lastWaiterNumber, progress: progress)
+        Task { await self.deliver(await task.result, to: operationID, from: task) }
+        return try await withCheckedThrowingContinuation { waiters[operationID]?.continuation = $0 }
+    }
+
+    /// Ends the wait of one operation. A paused one keeps waiting for its resume.
+    private func deliver(_ result: Result<LocalISO, Error>, to operationID: UUID,
+                         from run: Task<LocalISO, Error>) async {
+        guard let waiter = waiters[operationID], waiter.run == run else {
+            // It left after the run had counted it, so its hold is nobody's.
+            if leftAfterTheEnd.remove(operationID) != nil, case .success(let local) = result {
+                await cache.release(key: local.cacheKey)
+            }
+            return
+        }
+        if waiter.isPaused, case .success(let local) = result {
+            waiters[operationID]?.ready = local
+            return
+        }
+        waiters[operationID] = nil
+        waiter.continuation?.resume(with: result)
+    }
+
+    /// The others that still need the run `waiter` waits for.
+    private func others(sharing waiter: Waiter, besides operationID: UUID) -> [Waiter] {
+        waiters.filter { $0.key != operationID && $0.value.run == waiter.run }.map(\.value)
     }
 
     /// PRD F47: releasing the hold is the moment the file becomes deletable, so
@@ -426,6 +479,53 @@ actor DownloadManager: ISOProviding {
     }
 
     // MARK: - Pause / resume / cancel
+
+    @discardableResult
+    func pause(cacheKey: String, operationID: UUID) -> Bool {
+        guard let waiter = waiters[operationID], waiter.ready == nil else { return false }
+        if waiter.isPaused { return true }
+        let isPaused = others(sharing: waiter, besides: operationID).contains { !$0.isPaused }
+            ? isTransferring(cacheKey) : pause(cacheKey: cacheKey)
+        if isPaused { waiters[operationID]?.isPaused = true }
+        return isPaused
+    }
+
+    private func isTransferring(_ key: String) -> Bool {
+        probeTasks[key] != nil || activeTasks[key] != nil || reconnecting.contains(key)
+    }
+
+    func resume(cacheKey: String, operationID: UUID) {
+        guard let waiter = waiters[operationID] else { return }
+        waiters[operationID]?.isPaused = false
+        if let ready = waiter.ready {
+            waiters[operationID] = nil
+            waiter.continuation?.resume(returning: ready)
+        } else {
+            resume(cacheKey: cacheKey)
+        }
+    }
+
+    func cancel(cacheKey: String, operationID: UUID) async {
+        guard let waiter = waiters[operationID] else {
+            cancelledEarly.insert(operationID)
+            return
+        }
+        let others = others(sharing: waiter, besides: operationID)
+        let isRunning = inFlight[cacheKey] == waiter.run
+        if isRunning, others.isEmpty { return cancel(cacheKey: cacheKey) }
+        waiters[operationID] = nil
+        waiter.continuation?.resume(throwing: DownloadError.cancelled)
+        if let ready = waiter.ready {
+            await cache.release(key: ready.cacheKey)
+        } else if isRunning {
+            callers[cacheKey, default: 1] -= 1
+            if others.allSatisfy(\.isPaused) { pause(cacheKey: cacheKey) }
+        } else {
+            leftAfterTheEnd.insert(operationID)
+        }
+    }
+
+    // The transfer itself, whoever waits for it.
 
     @discardableResult
     func pause(cacheKey: String) -> Bool {
@@ -496,7 +596,6 @@ actor DownloadManager: ISOProviding {
         defer {
             inFlight[key] = nil
             callers[key] = nil
-            observers[key] = nil
             activeTasks[key] = nil
             attempts[key] = nil
             sourcesInUse[key] = nil
@@ -542,12 +641,16 @@ actor DownloadManager: ISOProviding {
         }
         local.mirrorHost = source.flatMap { $0 == request.sourceURL ? nil : $0.host }
 
-        // One hold exists; each caller is owed one. Callers can join during the
+        // One hold exists; each caller is owed one. Callers can join and leave during the
         // `await`, so this repeats until none did. Nothing may suspend between
         // the last check and the return, which closes the run to new callers.
         var held = 1
-        while let owed = callers[key], owed > held {
-            await cache.retain(key: local.cacheKey, count: owed - held)
+        while let owed = callers[key], owed != held {
+            if owed > held {
+                await cache.retain(key: local.cacheKey, count: owed - held)
+            } else {
+                for _ in owed..<held { await cache.release(key: local.cacheKey) }
+            }
             held = owed
         }
         return local
@@ -1005,7 +1108,10 @@ actor DownloadManager: ISOProviding {
 
     private func interruptedRecord(request: ISORequest, bytes: Int64,
                                    paused: Bool) -> InterruptedDownload {
-        let context = request.context
+        // The operation that started it may have been cancelled since.
+        let sharing = waiters.values.filter { $0.request.cacheKey == request.cacheKey && $0.ready == nil }
+        let starter = sharing.first { $0.request == request } ?? sharing.min { $0.number < $1.number }
+        let context = starter?.request.context ?? request.context
         return InterruptedDownload(
             id: request.cacheKey, sourceURL: request.sourceURL, fileName: request.fileName,
             sha256: request.sha256, expectedSizeBytes: request.expectedSizeBytes,
@@ -1026,8 +1132,9 @@ actor DownloadManager: ISOProviding {
     }
 
     private func emit(_ key: String, _ stage: DownloadStage, _ progress: TransferProgress) {
-        guard let registered = observers[key] else { return }
-        for observer in registered.values { observer(stage, progress) }
+        for waiter in waiters.values where waiter.request.cacheKey == key && !waiter.isPaused {
+            waiter.progress(stage, progress)
+        }
     }
 }
 

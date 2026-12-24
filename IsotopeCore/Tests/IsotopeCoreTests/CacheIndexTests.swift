@@ -155,8 +155,17 @@ final class CacheIndexTests: XCTestCase {
         index.insert(artifact("zip", size: 10, used: 0))
         index.insert(artifact("zip-iso", size: 10, used: 0, parent: "zip"))
 
-        XCTAssertEqual(index.remove(key: "zip")?.key, "zip")
+        XCTAssertEqual(index.remove(key: "zip").map(\.key), ["zip", "zip-iso"])
         XCTAssertTrue(index.isEmpty)
+        XCTAssertEqual(index.remove(key: "zip"), [])
+    }
+
+    func testRemovingAnArchiveLeavesItsISOWhileACopyReadsIt() {
+        var index = CacheIndex(capacityBytes: 0)
+        index.insert(artifact("zip", size: 10, used: 0))
+        index.insert(artifact("zip-iso", size: 10, used: 0, parent: "zip"))
+        XCTAssertEqual(index.remove(key: "zip", protecting: ["zip-iso"]).map(\.key), ["zip"])
+        XCTAssertEqual(index.artifacts.map(\.key), ["zip-iso"])
     }
 
     func testOnlyFilesNothingIdentifiesAreRemovedAsUnidentified() {
