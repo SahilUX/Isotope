@@ -269,15 +269,16 @@ final class SettingsChangedMidUpdateTests: XCTestCase {
         }
     }
 
-    /// The old ISO is gone, so the new one stays in the folder it was copied to.
+    /// The old ISO is gone, so the new one is placed beside the file that has its name.
     func testTheOnlyCopyIsKeptWhenTheNewFolderHasItsName() async throws {
         let a = try await update(changedDuring: .copying, tight: true) { fixture, _ in
             try TestFiles.write(fixture.volume.appendingPathComponent("ISOs/a-2.iso"), size: 16)
             fixture.store.setISOFolder("ISOs", for: fixture.driveID)
         }
         assertCompleted(a, "copying, tight")
-        XCTAssertEqual(try files(), ["a-2.iso"])
+        XCTAssertEqual(try files(), [])
         XCTAssertEqual(fixture.size("ISOs/a-2.iso"), 16)
+        XCTAssertEqual(fixture.size("ISOs/a-2 (2).iso"), Int64(MidUpdateDrive.isoSize))
     }
 
     // MARK: - The drive
