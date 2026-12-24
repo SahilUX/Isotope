@@ -474,8 +474,6 @@ The hold is **not** released by an unplug, unmount or unregister. Those forget t
 
 **Part files.** A mount runs `PartFileCleanup` in the same main-actor step that marks the drive connected, so an operation that finds the drive connected in its turn starts after the clean-up. The gap was a turn that read its snapshot just before an unplug and replug. `DriveMonitor` now skips the clean-up while an operation on that drive is copying or finishing, a phase the engine enters before it creates the file, and while a Ventoy read holds the disk (§23); a leftover it skips is removed at the next connect or Rescan. Rescan therefore stays enabled during an update. A scan can record the new ISO between its rename and `finishOperation`, so `PlacedISO.retained` carries the old ISO's record from the turn's snapshot instead of leaving `applyPlacement` to read it back.
 
-**Part files.** A mount runs `PartFileCleanup` in the same main-actor step that marks the drive connected, so an operation that finds the drive connected in its turn starts after the clean-up. The gap was a turn that read its snapshot just before an unplug and replug. `DriveMonitor` now skips the clean-up while an operation on that drive is copying or finishing, a phase the engine enters before it creates the file; a leftover it skips is removed at the next connect.
-
 ## 30. Drive names and sticks (implements PRD F87, F88)
 
 `ManagedDrive.volumeName` holds the volume's name under the old JSON key `displayName`, so older files load and an older build still reads a name. `customName` is a new optional key. `displayName` is computed from the two, which is why no view had to change.
