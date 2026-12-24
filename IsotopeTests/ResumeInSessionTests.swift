@@ -125,6 +125,36 @@ final class ResumeInSessionTests: XCTestCase {
         XCTAssertFalse(onDrive(oldName), "as confirmed")
     }
 
+    /// Resuming takes the offer off the list; the drive then turns out to be gone.
+    func testAnOfferComesBackWhenItsResumeFailsBeforeTheDownload() async throws {
+        for fromOperation in [true, false] {
+            let fixture = try await makeFixture()
+            let store = fixture.store
+            let failed = try await failedDownload(in: fixture, then: [.deliver])
+            let offer = try XCTUnwrap(store.interruptedDownloads.first)
+            fixture.writer.resolveError = CocoaError(.fileNoSuchFile)
+            if fromOperation {
+                XCTAssertTrue(store.resumeFailedOperation(failed))
+            } else {
+                store.clearFinishedOperations()
+                XCTAssertTrue(store.resumeInterruptedDownload(offer))
+                XCTAssertTrue(store.interruptedDownloads.isEmpty)
+            }
+            await waitUntil { store.operations.first.map { $0.id != failed.id && !$0.isActive } == true }
+            XCTAssertNotNil(store.operations.first?.errorMessage)
+            XCTAssertNil(store.operations.first?.failedDownload)
+            await waitUntil { !store.interruptedDownloads.isEmpty }
+            XCTAssertEqual(store.listedInterruptedDownloads.map(\.id), [offer.id])
+
+            fixture.writer.resolveError = nil
+            XCTAssertTrue(store.resumeInterruptedDownload(try XCTUnwrap(store.interruptedDownloads.first)))
+            await waitUntil { store.operations.contains { $0.phase == .completed } }
+            XCTAssertEqual(transport.starts(newName).last, "resume \(kept)")
+            try tearDownWithError()
+            try setUpWithError()
+        }
+    }
+
     func testTheOfferIsListedOnceItsOperationIsCleared() async throws {
         let fixture = try await makeFixture()
         let store = fixture.store
@@ -251,8 +281,9 @@ final class ResumeInSessionTests: XCTestCase {
         guard case .confirm(let plan, let reason)? = store.resumeAnswer(for: failed) else {
             return XCTFail("nobody was asked")
         }
-        XCTAssertEqual(plan.nameHolders, [.init(fileName: newName.uppercased(), title: "Ubuntu · HWE",
-                                                isKeptAsIs: false)])
+        XCTAssertEqual(plan.nameHolders.map(\.fileName), [newName.uppercased()])
+        XCTAssertEqual(plan.nameHolders.map(\.title), ["Ubuntu · HWE"])
+        XCTAssertEqual(plan.nameHolders.map(\.isKeptAsIs), [false])
         XCTAssertTrue(reason.contains("Ubuntu · HWE"), reason)
         XCTAssertFalse(store.resumeFailedOperation(failed))
         XCTAssertEqual(sizeOnDrive(), 2048)
@@ -288,7 +319,9 @@ final class ResumeInSessionTests: XCTestCase {
 
         let second = try addSecondChannel(to: fixture, holding: InstalledISO(
             fileName: newName, version: fixture.release.version, placedByApp: false))
-        XCTAssertEqual(holders(), [.init(fileName: newName, title: "Ubuntu · HWE", isKeptAsIs: false)])
+        XCTAssertEqual(holders().map(\.held.first?.assignmentID), [second])
+        XCTAssertEqual(holders().map(\.title), ["Ubuntu · HWE"])
+        XCTAssertEqual(holders().map(\.isKeptAsIs), [false])
 
         var drive = try XCTUnwrap(store.drive(id: fixture.driveID))
         drive.assignments[1].installed?.placedByApp = true

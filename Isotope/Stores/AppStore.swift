@@ -103,11 +103,17 @@ final class AppStore {
     var attachedDevices: [FlashDevice] = [] {
         // PRD F76: a held stick that drops out of the device list is remembered as
         // having gone, even if another stick later takes its BSD name.
-        didSet { noteDeviceListChangeForVentoyHolds() }
+        didSet {
+            noteDeviceListChangeForVentoyHolds()
+            noteDeviceListChangeForFlashes()
+        }
     }
     /// The whole disk each flash in flight is writing to, by operation id: the
     /// real target the user picked, not a registration's guess at its device.
     var flashTargetDisks: [UUID: String] = [:]
+    /// Flashes whose disk has dropped out of the device list since they were
+    /// confirmed, even if one is back under the same BSD name (PRD F74).
+    var flashTargetsDetached: Set<UUID> = []
     /// Drives whose flash just finished, so the detail view can offer the eject
     /// (PRD F23). Cleared when the offer is taken or dismissed.
     var flashEjectOffers: Set<UUID> = []
@@ -171,6 +177,7 @@ final class AppStore {
         let downloads = DownloadManager(cache: cache, locations: cacheLocations, hashing: hashing,
                                         maxConcurrent: settings.maxConcurrentDownloads,
                                         probesMirrors: settings.probeMirrors)
+        reportReclaimed(downloads.reclaimedAtLaunch)
         isoCache = cache
         downloadManager = downloads
         updateEngine = UpdateEngine(store: self, downloads: downloads,
@@ -191,6 +198,16 @@ final class AppStore {
                 for download in resumable { self.resumeInterruptedDownload(download) }
             }
         }
+    }
+
+    /// PRD F89. Not over a history that could not be read: this would save an
+    /// empty one in its place.
+    private func reportReclaimed(_ bytes: Int64) {
+        guard bytes > 0, lastLoadError == nil else { return }
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        appendHistory(HistoryEvent(driveName: "This Mac", entryID: "", channelID: "", fileName: "",
+                                   outcome: .succeeded,
+                                   message: "Deleted what an interrupted download had left on this Mac · freed \(size)"))
     }
 
     /// Clean quit (PRD F19): start no further copy, and park in-flight downloads with resume data so a

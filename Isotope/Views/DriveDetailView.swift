@@ -149,9 +149,11 @@ struct DriveDetailView: View {
             if work.total > 1 {
                 HStack {
                     Spacer()
+                    let isAllUnderWay = store.updatePlanForAllStale(driveID: drive.id).isEmpty
                     Button("\(work.verb) All") { requestUpdateAll() }
                         .buttonStyle(.primary)
-                        .disabled(!store.isConnected(drive))
+                        .disabled(!store.isConnected(drive) || isAllUnderWay)
+                        .help(isAllUnderWay ? "Every one of them is already under way" : "")
                 }
             }
         } content: {

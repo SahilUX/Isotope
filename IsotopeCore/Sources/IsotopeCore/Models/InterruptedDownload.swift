@@ -77,6 +77,20 @@ public struct InterruptedDownload: Codable, Identifiable, Hashable, Sendable {
                                keepsReplacedAsPinned: keepsReplacedAsPinned, isoFolder: isoFolder)
     }
 
+    /// The key today's build gives this download. Earlier builds left the version
+    /// out of the key of one without a checksum.
+    public var currentID: String {
+        sha256?.isEmpty == false ? id
+            : DownloadArtifact.cacheKey(sha256: nil, sourceURL: sourceURL, fileName: fileName,
+                                        version: confirmedVersion)
+    }
+
+    /// Whether a request without a checksum, for `version` at this address, makes
+    /// this download useless: it is of another version, or of an unknown one.
+    public func isSuperseded(bySourceURL url: URL, fileName name: String, version: String) -> Bool {
+        sha256?.isEmpty != false && sourceURL == url && fileName == name && confirmedVersion != version
+    }
+
     /// Progress to show next to the resume offer, when the size is known.
     public var fractionCompleted: Double? {
         guard let expectedSizeBytes, expectedSizeBytes > 0 else { return nil }

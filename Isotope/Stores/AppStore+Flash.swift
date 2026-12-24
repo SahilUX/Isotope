@@ -541,7 +541,27 @@ extension AppStore {
         return flashOfferHold(for: drive, ignoringFlashInFlight: true)?.reason
     }
 
+    func noteDeviceListChangeForFlashes() {
+        for (id, disk) in flashTargetDisks where !attachedDevices.contains(where: { $0.bsdName == disk }) {
+            flashTargetsDetached.insert(id)
+        }
+    }
+
     // MARK: Engine callbacks
+
+    /// The image of a paused flash has arrived, because another operation
+    /// resumed the download they share. Its row stays "Paused", with Resume.
+    func holdPausedFlash(id: UUID) {
+        mutateFlashOperation(id: id) { operation in
+            operation.isHeldAfterDownload = true
+            operation.phase = .downloading
+            operation.isPaused = true
+            operation.completedBytes = operation.totalBytes ?? operation.completedBytes
+            operation.bytesPerSecond = nil
+            operation.eta = nil
+            operation.serverHost = nil
+        }
+    }
 
     func beginFlashOperation(for request: FlashRequest) {
         let state = UpdateOperationState(
@@ -565,6 +585,7 @@ extension AppStore {
     /// notification, eject offer (DESIGN §9 steps 7–8).
     func finishFlashOperation(request: FlashRequest, result: FlashOutcome) {
         flashTargetDisks[request.id] = nil
+        flashTargetsDetached.remove(request.id)
         // Read before `applyFlashResult` records the image.
         let isFirstFlash = drive(id: request.driveID)?.singleAssignment?.installed == nil
         var event: HistoryEvent
@@ -583,6 +604,7 @@ extension AppStore {
             if request.localFile == nil, let key = UpdateEngine.cacheKey(for: request.release) {
                 interruptedDownloads.removeAll { $0.id == key }
             }
+            refreshInterruptedDownloads()
             let verified = flashed.verified ? " (verified)" : ""
             // PRD F73: name the mirror when one was used.
             let mirror = flashed.mirrorHost.map { " · downloaded from \($0)" } ?? ""

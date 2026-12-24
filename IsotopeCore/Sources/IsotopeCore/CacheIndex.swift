@@ -16,13 +16,15 @@ public struct CachedArtifact: Codable, Hashable, Sendable, Identifiable {
     public var sourceURL: URL?
     /// The artifact this one was extracted from, if any (Memtest86+ ships a zip).
     public var derivedFromKey: String?
+    /// The release it was downloaded for. Nil in entries earlier builds wrote.
+    public var version: String?
     public var addedAt: Date
     public var lastUsedAt: Date
 
     public var id: String { key }
 
     public init(key: String, fileName: String, sizeBytes: Int64, sha256: String? = nil,
-                sourceURL: URL? = nil, derivedFromKey: String? = nil,
+                sourceURL: URL? = nil, derivedFromKey: String? = nil, version: String? = nil,
                 addedAt: Date = Date(), lastUsedAt: Date = Date()) {
         self.key = key
         self.fileName = fileName
@@ -30,6 +32,7 @@ public struct CachedArtifact: Codable, Hashable, Sendable, Identifiable {
         self.sha256 = sha256
         self.sourceURL = sourceURL
         self.derivedFromKey = derivedFromKey
+        self.version = version
         self.addedAt = addedAt
         self.lastUsedAt = lastUsedAt
     }
@@ -63,22 +66,15 @@ public struct CacheIndex: Codable, Sendable, Equatable {
         artifacts.first { $0.key == key }
     }
 
-    /// PRD F20 cache-hit test. A published checksum is the stronger identity —
-    /// the same ISO served from two mirrors is one cache entry — so it is tried
-    /// first; unverified sources fall back to matching the download URL.
-    public func lookup(sourceURL: URL?, sha256: String?) -> CachedArtifact? {
-        if let sha256, !sha256.isEmpty {
-            let wanted = sha256.lowercased()
-            if let hit = artifacts.first(where: { $0.sha256?.lowercased() == wanted }) { return hit }
+    /// PRD F20 cache-hit test. A published checksum is the file's identity,
+    /// whichever server or version it came with. Without one, the address can
+    /// serve another release later, so the version has to match too.
+    public func lookup(sourceURL: URL?, sha256: String?, version: String?) -> CachedArtifact? {
+        if let wanted = sha256?.lowercased(), !wanted.isEmpty {
+            return artifacts.first { $0.sha256?.lowercased() == wanted }
         }
-        guard let sourceURL else { return nil }
-        // Only trust a URL match when neither side claims a conflicting hash.
-        return artifacts.first { candidate in
-            guard candidate.sourceURL == sourceURL else { return false }
-            guard let want = sha256?.lowercased(), let have = candidate.sha256?.lowercased()
-            else { return true }
-            return want == have
-        }
+        guard let sourceURL, let version, !version.isEmpty else { return nil }
+        return artifacts.first { $0.sourceURL == sourceURL && $0.version == version }
     }
 
     /// The extracted child of `key`, e.g. the `.iso` unpacked from a `.iso.zip`.
@@ -112,6 +108,18 @@ public struct CacheIndex: Codable, Sendable, Equatable {
         // Dropping a parent archive orphans its extracted child; drop both.
         let removed = artifacts.remove(at: index)
         artifacts.removeAll { $0.derivedFromKey == key }
+        return removed
+    }
+
+    /// Removes what `lookup` can never return: downloads with neither a checksum
+    /// nor a version, as earlier builds wrote them, and the ISOs unpacked from
+    /// them. Returns them so the caller can delete the files.
+    public mutating func removeUnidentified() -> [CachedArtifact] {
+        let keys = Set(artifacts.filter {
+            $0.derivedFromKey == nil && $0.sha256?.isEmpty != false && $0.version?.isEmpty != false
+        }.map(\.key))
+        let removed = artifacts.filter { keys.contains($0.key) || $0.derivedFromKey.map(keys.contains) == true }
+        artifacts.removeAll { removed.contains($0) }
         return removed
     }
 

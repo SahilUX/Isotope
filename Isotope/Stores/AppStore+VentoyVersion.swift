@@ -24,6 +24,8 @@ struct VentoyReadHold: Equatable, Sendable {
 struct OperationAdmission: Equatable, Sendable {
     var driveID: UUID
     var wholeDisk: String?
+    /// Nil for a flash.
+    var assignmentID: UUID?
 }
 
 /// PRD F76: the Ventoy release on a registered Ventoy drive, read only when
@@ -165,8 +167,13 @@ extension AppStore {
     func resumeBlocker(driveID: UUID?, assignmentID: UUID?) -> String? {
         guard let driveID, let drive = drive(id: driveID) else { return nil }
         if isVentoyReadHolding(drive) { return Self.ventoyReadHoldReason }
-        let updating = operations.contains { $0.isActive && $0.assignmentID == assignmentID }
-        return updating ? "This ISO is already being updated" : nil
+        return assignmentID.map(isUpdating) == true ? "This ISO is already being updated" : nil
+    }
+
+    /// Whether an update of this assignment runs, waits or is about to start.
+    func isUpdating(_ assignmentID: UUID) -> Bool {
+        operations.contains { $0.isActive && $0.assignmentID == assignmentID }
+            || admittedOperations.values.contains { $0.assignmentID == assignmentID }
     }
 
     // MARK: Admission (from the start check until the engine marks it in flight)
@@ -188,7 +195,7 @@ extension AppStore {
     /// exists, and an operation cannot be admitted while a hold exists, so the
     /// engine's own `begin…` never has to re-check.
     func admitStart(operationID: UUID, driveID: UUID, wholeDisk: String?, hardwareID: HardwareID? = nil,
-                    sizeBytes: Int64? = nil) -> String? {
+                    sizeBytes: Int64? = nil, assignmentID: UUID? = nil) -> String? {
         let registered = drive(id: driveID)
         let disk = wholeDisk ?? registered.flatMap { wholeDiskName(for: $0) }
         if let registered, isVentoyReadHolding(registered) { return Self.ventoyReadHoldReason }
@@ -196,7 +203,8 @@ extension AppStore {
            isVentoyReadHolding(wholeDisk: wholeDisk, hardwareID: hardwareID, sizeBytes: sizeBytes) {
             return Self.ventoyReadHoldReason
         }
-        admittedOperations[operationID] = OperationAdmission(driveID: driveID, wholeDisk: disk)
+        admittedOperations[operationID] = OperationAdmission(driveID: driveID, wholeDisk: disk,
+                                                             assignmentID: assignmentID)
         return nil
     }
 
@@ -212,7 +220,8 @@ extension AppStore {
     /// Admits an update request; on refusal records it in Activity. True when
     /// it may be enqueued (and must be released afterwards).
     func admitUpdate(_ request: UpdateRequest, recordRefusal: Bool = true) -> Bool {
-        guard let refusal = admitStart(operationID: request.id, driveID: request.driveID, wholeDisk: nil) else {
+        guard let refusal = admitStart(operationID: request.id, driveID: request.driveID, wholeDisk: nil,
+                                       assignmentID: request.assignmentID) else {
             return true
         }
         if recordRefusal { recordRefusedStart(request.driveID, request.driveName, request.entryID, request.channelID,

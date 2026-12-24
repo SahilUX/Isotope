@@ -54,7 +54,7 @@ Your original file stays in place, regardless of the download cleanup settings. 
 - Only the specific old ISO being replaced is ever deleted. Nothing else on the drive is touched.
 - The free-space pre-flight counts the ISO being replaced, including one that shares the incoming file's name, and fails with the exact shortfall rather than running out mid-copy.
 - Updates always require explicit confirmation. Nothing is ever flashed or replaced automatically.
-- Downloaded ISOs are deleted as soon as they are on the drive (on by default). The cache is there to save a second download, not to keep a second copy of what you are already carrying on a stick. An image another queued drive still needs is kept until that drive has it too, and a failed copy keeps its download for the retry.
+- Downloaded ISOs are deleted as soon as they are on the drive (on by default). The cache is there to save a second download, not to keep a second copy of what you are already carrying on a stick. An image another queued drive still needs is kept until that drive has it too, and a failed copy keeps its download for the retry. Cancelling or discarding a download deletes the part that had arrived.
 
 ![The Activity page with the current download as its hero, an interrupted download and the history below](docs/screenshots/activity.png)
 
@@ -96,6 +96,8 @@ Register a mounted Ventoy volume, assign the ISOs you want tracked, and Isotope 
 
 When you register a volume, Isotope looks for Ventoy on its device, using only what macOS already says about the partitions (no password, nothing read from or written to the stick). If it does not find Ventoy, it says so before registering, because ISOs copied to such a drive will not boot; if it cannot tell, it says that instead. Either way you can **Register Anyway** or cancel. The check can miss a Ventoy install that reserved space at the end of the disk and whose data volume was renamed. Drives already registered are not re-checked.
 
+Ventoy names every stick "Ventoy". When two registered drives share a name, Isotope shows their size, and when each was last connected if the size is the same. You can give a drive your own name in its settings (the gear by its name); the stick itself is not renamed. If you install Ventoy again on a stick Isotope knows, registering it offers to keep the earlier entry with its list of ISOs and settings. Some cheap sticks share a serial number, so check that it really is the same stick first. That needs a stick with a serial number that Isotope has seen connected since it started recording this.
+
 ISOs already sitting on the drive are matched against the catalog and listed under **Files on drive**; open one to choose **Track Latest** or **Pin as Is**. Files it can't identify are listed, and Isotope never changes them on its own. Every ISO shows its size, so it is clear where a full stick went.
 
 To get rid of an ISO, open its row, choose **Remove…** and then **Delete ISO**, or **Stop Tracking** to leave it on the stick. Untracked and unrecognised files are listed under **Files on drive**, where each one has **Delete from Drive…**. Every delete asks first, and deletes are permanent rather than to the Trash, because on a USB stick the Trash keeps the space in use. **Eject** is on the drive's page, and in its sidebar row's right-click menu. To stop managing a drive, right-click its sidebar row and choose **Unregister…**, or use **Unregister Drive…** in the drive's settings (the gear by its name); nothing on the drive is deleted. While the drive has a download, update or flash in progress, Unregister is unavailable and says so, including when a paused download is still holding it.
@@ -116,7 +118,7 @@ If a registered stick later holds something else (it was re-imaged elsewhere, or
 
 ## Adding and updating
 
-An ISO you have assigned but that is not on the drive yet is something to **add**, not an update. Its button says **Add**, the counts read "1 to add", "2 updates available" or both, and the button for a whole drive reads **Add All**, **Update All** or **Add and Update All**. History and the finished notice say "added to" or "updated on" to match, and the notice about a plugged-in drive lists only ISOs that were already on it. While an ISO is downloading, its own sheet and its row's right-click menu have the same **Pause**, **Resume** and **Cancel** as Activity.
+An ISO you have assigned but that is not on the drive yet is something to **add**, not an update. Its button says **Add**, the counts read "1 to add", "2 updates available" or both, and the button for a whole drive reads **Add All**, **Update All** or **Add and Update All**. History and the finished notice say "added to" or "updated on" to match, and the notice about a plugged-in drive lists only ISOs that were already on it. While an ISO is downloading, its own sheet and its row's right-click menu have the same **Pause**, **Resume** and **Cancel** as Activity. The download for a flash can be paused too; once the drive is being written, it can only be cancelled.
 
 ---
 
@@ -212,7 +214,7 @@ Isotope/              macOS app
   Views/              SwiftUI
   Resources/          catalog.json, the built-in OS catalog, the Archivo font
 IsotopeTests/         App-layer tests
-Scripts/              verify-catalog.sh, make-app-icon.swift, icon/ (approved artwork)
+Scripts/              verify-catalog.sh, check-cancelled-download.swift, make-app-icon.swift, icon/ (approved artwork)
 docs/                 BRD, PRD, technical design
 ```
 
@@ -249,7 +251,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 473 unit tests in `IsotopeCore`, 593 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 496 unit tests in `IsotopeCore`, 677 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

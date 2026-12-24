@@ -17,6 +17,10 @@ struct UpdateConfirmationSheet: View {
 
     var body: some View {
         BrandSheet(title, subtitle: subtitle, width: 460) {
+            if let id = plan.items.first?.driveID, let drive = store.drive(id: id),
+               let which = store.distinction(of: drive) {
+                HelpText("Another drive is called “\(plan.driveName)” too. This is the one with: \(which).")
+            }
             VStack(alignment: .leading, spacing: Space.l) {
                 ForEach(plan.items) { item in
                     PlanRow(item: item, keepAsPinnedCopy: keepBinding(for: item))
@@ -24,9 +28,10 @@ struct UpdateConfirmationSheet: View {
             }
             .padding(.top, Space.s)
             ForEach(plan.nameHolders, id: \.self) { holder in
-                Callout(kind: .warning,
-                        title: holder.isKeptAsIs ? "File name already taken" : "Replaces another ISO",
-                        message: holder.message)
+                NameHolderCallout(holder: holder)
+            }
+            ForEach(plan.nameRivals, id: \.self) { rival in
+                Callout(kind: .warning, title: "Two ISOs with one file name", message: rival.message)
             }
             if plan.hasUnverified { unverifiedWarning }
             if !plan.manualItems.isEmpty { manualNotice }
@@ -120,6 +125,16 @@ struct UpdateConfirmationSheet: View {
     }
 }
 
+struct NameHolderCallout: View {
+    let holder: UpdatePlanItem.NameHolder
+
+    var body: some View {
+        Callout(kind: .warning,
+                title: holder.isKeptAsIs ? "File name already taken" : "Replaces another ISO",
+                message: holder.message)
+    }
+}
+
 private struct PlanRow: View {
     let item: UpdatePlanItem
     @Binding var keepAsPinnedCopy: Bool
@@ -148,6 +163,10 @@ private struct PlanRow: View {
                 .font(.meta)
                 .foregroundStyle(Brand.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            if let shared = item.sharedOldISO, !item.needsManualDownload, !keepAsPinnedCopy,
+               !DriveUpdateSnapshot.sameFile(shared.fileName, item.fileName) {
+                HelpText(shared.message)
+            }
             // PRD F35: the one place several versions of an OS start living
             // side by side on purpose.
             if item.canKeepReplacedAsPinned {
@@ -180,7 +199,8 @@ private struct PlanRow: View {
         if keepAsPinnedCopy {
             parts.append("old version pinned")
         } else if let replaced = item.replacesFileName, replaced != item.fileName {
-            parts.append("replaces \(replaced)")
+            // The sentence below the line says why it stays.
+            if item.sharedOldISO == nil { parts.append("replaces \(replaced)") }
         } else if item.replacesFileName == nil, item.fromVersion != nil {
             parts.append("old version kept")
         }

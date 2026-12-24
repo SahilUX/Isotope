@@ -67,6 +67,8 @@ enum DriveStatus: Equatable {
 
 enum DriveRegistrationError: LocalizedError, Equatable {
     case alreadyRegistered(String)
+    /// PRD F88: the entry to carry over is gone, connected, busy or another stick's.
+    case cannotCarryOver
     case noVolumeUUID(String)
     case unreadable(String)
 
@@ -74,6 +76,8 @@ enum DriveRegistrationError: LocalizedError, Equatable {
         switch self {
         case .alreadyRegistered(let name):
             return "“\(name)” is already registered. Select it in the sidebar to change its assignments."
+        case .cannotCarryOver:
+            return "The earlier entry can't be carried over any more. Choose the volume again."
         case .noVolumeUUID(let name):
             return DriveAccessError.noVolumeUUID(name).errorDescription
         case .unreadable(let detail):
@@ -173,7 +177,7 @@ extension AppStore {
     /// Registers a mounted volume. `url` must come from the open panel so the
     /// sandbox grants a security-scoped bookmark (PRD N2).
     @discardableResult
-    func registerDrive(at url: URL) throws -> ManagedDrive {
+    func registerDrive(at url: URL, carryingOver earlierID: UUID? = nil) throws -> ManagedDrive {
         let (info, volumeUUID) = try registrableVolume(at: url)
         let bookmark: Data
         do {
@@ -181,11 +185,16 @@ extension AppStore {
         } catch {
             throw DriveRegistrationError.unreadable(error.localizedDescription)
         }
+        let stick = stickIdentity(forVolumeUUID: volumeUUID)
+        if let earlierID {
+            return try carryOver(earlierID, to: info, volumeUUID: volumeUUID, bookmark: bookmark, stick: stick)
+        }
         let drive = ManagedDrive(volumeUUID: volumeUUID,
                                  displayName: info.name,
                                  bookmark: bookmark,
                                  lastSeenAt: Date(),
-                                 capacityBytes: info.capacityBytes)
+                                 capacityBytes: info.capacityBytes,
+                                 stick: stick)
         addDrive(drive)
         connectedVolumes[volumeUUID] = info
         return drive
@@ -284,7 +293,10 @@ extension AppStore {
         updated.lastSeenAt = date
         updated.capacityBytes = info.capacityBytes ?? drive.capacityBytes
         // A renamed stick keeps its identity (the UUID) but shows its new name.
-        if !info.name.isEmpty { updated.displayName = info.name }
+        if !info.name.isEmpty { updated.volumeName = info.name }
+        if let stick = stickIdentity(forVolumeUUID: drive.volumeUUID), mayReplace(drive.stick, with: stick) {
+            updated.stick = stick
+        }
         updateDrive(updated)
     }
 

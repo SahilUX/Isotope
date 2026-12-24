@@ -470,16 +470,47 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var steps: [String: [Step]] = [:]
     private var log: [String: [String]] = [:]
+    private var partials: [String: [String]] = [:]
+    private var _discarded: [String] = []
+    private var _beforeHandingOver: (@Sendable () async -> Void)?
 
     init(folder: URL) { self.folder = folder }
+
+    /// Runs after a transfer was stopped and before it hands over its resume data.
+    func set(beforeHandingOver: @escaping @Sendable () async -> Void) {
+        lock.withLock { _beforeHandingOver = beforeHandingOver }
+    }
 
     func script(_ name: String, _ steps: [Step]) { lock.withLock { self.steps[name] = steps } }
 
     /// "host" for a fresh request, "resume <bytes>" for a resumed one.
     func starts(_ name: String) -> [String] { lock.withLock { log[name] ?? [] } }
 
-    /// Resume data here is "name|bytes".
-    private static func data(_ name: String, _ bytes: Int64) -> Data { Data("\(name)|\(bytes)".utf8) }
+    /// The partial file each transfer of `name` writes to, in order; the last
+    /// one repeats. Resume data then names it as URLSession's does.
+    func setPartialFiles(_ files: [String], for name: String) { lock.withLock { partials[name] = files } }
+
+    /// What it was asked to let go of, as "name|bytes".
+    var discarded: [String] { lock.withLock { _discarded } }
+
+    func discard(_ resumeData: Data) {
+        let text = Self.text(of: resumeData)
+        lock.withLock { _discarded.append(text) }
+    }
+
+    /// Resume data here is "name|bytes", or a property list with that in it.
+    static func resumeData(_ name: String, _ bytes: Int64, partial: String?) -> Data {
+        let text = "\(name)|\(bytes)"
+        guard let partial, let data = try? PropertyListSerialization.data(
+            fromPropertyList: ["NSURLSessionResumeInfoTempFileName": partial, "script": text],
+            format: .binary, options: 0) else { return Data(text.utf8) }
+        return data
+    }
+
+    private static func text(of data: Data) -> String {
+        let plist = try? PropertyListSerialization.propertyList(from: data, format: nil)
+        return (plist as? [String: Any])?["script"] as? String ?? String(decoding: data, as: UTF8.self)
+    }
 
     func start(_ start: TransferStart, handlers: TransferHandlers) -> ActiveTransfer {
         let name: String, entry: String
@@ -489,7 +520,7 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
             name = url.lastPathComponent
             entry = url.host ?? ""
         case .resuming(let data):
-            let parts = String(decoding: data, as: UTF8.self).split(separator: "|")
+            let parts = Self.text(of: data).split(separator: "|")
             name = String(parts[0])
             kept = Int64(parts[1]) ?? 0
             entry = "resume \(kept)"
@@ -500,12 +531,17 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
             defer { steps[name] = left }
             return left.removeFirst()
         }
+        let partial: String? = lock.withLock {
+            guard let files = partials[name], let last = files.last else { return nil }
+            let index = (log[name]?.count ?? 1) - 1
+            return index < files.count ? files[index] : last
+        }
         var held: Int64 = kept
         switch step {
         case .lose(let bytes, let keepsData, let code):
             if kept > 0 { handlers.resumed(kept) }
             handlers.progress(bytes, 0, "origin.test")
-            handlers.finish(.failure(Self.lost(code, keepsData ? Self.data(name, bytes) : nil)))
+            handlers.finish(.failure(Self.lost(code, keepsData ? Self.resumeData(name, bytes, partial: partial) : nil)))
         case .drop:
             handlers.finish(.failure(Self.lost(NSURLErrorNetworkConnectionLost, nil)))
         case .refuse(let status):
@@ -524,7 +560,8 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
             XCTFail("\(name) was asked for more often than the test expects")
             handlers.finish(.failure(DownloadError.httpStatus(500, host: "origin.test")))
         }
-        return Transfer(resumeData: Self.data(name, held), handlers: handlers)
+        return Transfer(resumeData: Self.resumeData(name, held, partial: partial), handlers: handlers,
+                        beforeHandingOver: lock.withLock { _beforeHandingOver })
     }
 
     private static func lost(_ code: Int, _ data: Data?) -> NSError {
@@ -533,15 +570,35 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
         return NSError(domain: NSURLErrorDomain, code: code, userInfo: info)
     }
 
-    private struct Transfer: ActiveTransfer {
-        let resumeData: Data
-        let handlers: TransferHandlers
+    /// Like a URLSession task, it ends once: a second stop gets no data.
+    private final class Transfer: ActiveTransfer, @unchecked Sendable {
+        private let lock = NSLock()
+        private var resumeData: Data?
+        private let handlers: TransferHandlers
 
-        func stop() { handlers.finish(.failure(URLError(.cancelled))) }
+        private let beforeHandingOver: (@Sendable () async -> Void)?
+
+        init(resumeData: Data, handlers: TransferHandlers, beforeHandingOver: (@Sendable () async -> Void)?) {
+            self.beforeHandingOver = beforeHandingOver
+            self.resumeData = resumeData
+            self.handlers = handlers
+        }
 
         func stopKeepingData(_ completion: @escaping @Sendable (Data?) -> Void) {
-            completion(resumeData)
-            handlers.finish(.failure(URLError(.cancelled)))
+            let data: Data? = lock.withLock {
+                defer { resumeData = nil }
+                return resumeData
+            }
+            guard let data else { return completion(nil) }
+            let handOver: @Sendable () -> Void = { [handlers] in
+                completion(data)
+                handlers.finish(.failure(URLError(.cancelled)))
+            }
+            guard let beforeHandingOver else { return handOver() }
+            Task {
+                await beforeHandingOver()
+                handOver()
+            }
         }
     }
 }

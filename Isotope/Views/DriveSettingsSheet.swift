@@ -59,6 +59,7 @@ struct DriveSettingsSheet: View {
                 Callout(kind: .failure, title: "Action failed", message: error)
             }
             VStack(alignment: .leading, spacing: Space.l) {
+                DriveNameField(drive: drive)
                 DetailLine(label: "Volume UUID", value: drive.volumeUUID, monospaced: true)
                 folderRow(for: drive)
                 Toggle("Keep old versions after an update", isOn: Binding(

@@ -31,7 +31,8 @@ struct ISORequest: Sendable, Hashable {
     var fileName: String
     var sha256: String?
     var expectedSizeBytes: Int64?
-    /// Only used to describe the download if it has to be resumed after a quit.
+    /// Describes the download if it has to be resumed after a quit. Its version
+    /// is part of `cacheKey` when there is no checksum.
     var context: DownloadContext?
     /// PRD F73: the same file on other servers, from the catalog's mirror
     /// rules. Never part of `cacheKey`: which server delivered the bytes does
@@ -49,8 +50,10 @@ struct ISORequest: Sendable, Hashable {
         self.alternateURLs = alternateURLs
     }
 
+    var version: String? { context?.version }
+
     var cacheKey: String {
-        DownloadArtifact.cacheKey(sha256: sha256, sourceURL: sourceURL, fileName: fileName)
+        DownloadArtifact.cacheKey(sha256: sha256, sourceURL: sourceURL, fileName: fileName, version: version)
     }
 
     /// The name the ISO takes once any archive is unwrapped.
@@ -134,6 +137,10 @@ actor DownloadManager: ISOProviding {
     private let extractor: ArchiveExtracting
     private let locations: CacheLocations
     private let transport: DownloadTransport
+    private let partialFiles: PartialFiles
+    /// Bytes of finished downloads that were never checked, because the app
+    /// quit first. Deleted when this was created.
+    nonisolated let reclaimedAtLaunch: Int64
     private let prober: MirrorProbing
     /// PRD F73: the Settings toggle. Read when a download starts.
     private var probesMirrors: Bool
@@ -193,6 +200,7 @@ actor DownloadManager: ISOProviding {
          maxConcurrent: Int = 2,
          sessionConfiguration: URLSessionConfiguration = .default,
          transport: DownloadTransport? = nil,
+         partialFiles: PartialFiles = PartialFiles(),
          reconnectWait: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
              try? await Task.sleep(for: .seconds(seconds))
          },
@@ -205,12 +213,47 @@ actor DownloadManager: ISOProviding {
         self.maxConcurrent = max(1, maxConcurrent)
         self.prober = prober
         self.probesMirrors = probesMirrors
+        self.partialFiles = partialFiles
         try? locations.ensureDirectoriesExist()
+        // Before the first transfer, so none of them can be in use.
+        self.reclaimedAtLaunch = Self.removeStagedFiles(in: locations.resume)
         self.reconnectWait = reconnectWait
         self.transport = transport ?? URLSessionTransport(configuration: sessionConfiguration,
                                                           staging: locations.resume)
         let stored = (try? JSONStore.load([InterruptedDownload].self, from: locations.resumeManifest)) ?? nil
-        self.interrupted = Dictionary(uniqueKeysWithValues: (stored ?? []).map { ($0.id, $0) })
+        self.interrupted = Self.withCurrentKeys(stored ?? [], in: locations, partialFiles: partialFiles)
+    }
+
+    private static func removeStagedFiles(in folder: URL) -> Int64 {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.filter(DownloadArtifact.isStagedFileName)
+            .compactMap { PartialFiles.removeRegularFile(folder.appendingPathComponent($0)) }
+            .reduce(0, +)
+    }
+
+    /// Moves what earlier builds kept under other keys to today's, file first: a
+    /// launch cut short in between finds the same record and finishes the move.
+    private static func withCurrentKeys(_ stored: [InterruptedDownload],
+                                        in locations: CacheLocations,
+                                        partialFiles: PartialFiles) -> [String: InterruptedDownload] {
+        var records = Dictionary(stored.filter { $0.id == $0.currentID }.map { ($0.id, $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        let moved = stored.filter { $0.id != $0.currentID }
+        for var record in moved {
+            let key = record.currentID
+            let old = resumeFileURL(key: record.id, in: locations)
+            if records[key] == nil {
+                try? FileManager.default.moveItem(at: old, to: resumeFileURL(key: key, in: locations))
+                record.id = key
+                records[key] = record
+            } else {
+                partialFiles.remove(namedIn: try? Data(contentsOf: old),
+                                    replacedBy: try? Data(contentsOf: resumeFileURL(key: key, in: locations)))
+                try? FileManager.default.removeItem(at: old)
+            }
+        }
+        if !moved.isEmpty { try? JSONStore.save(Array(records.values), to: locations.resumeManifest) }
+        return records
     }
 
     func setMaxConcurrent(_ value: Int) {
@@ -237,10 +280,45 @@ actor DownloadManager: ISOProviding {
             .sorted { $0.interruptedAt > $1.interruptedAt }
     }
 
+    /// The user gave up on an offer. A download in flight is not one: its
+    /// partial file is in use.
     func discardResumable(key: String) {
+        guard inFlight[key] == nil else { return }
+        dropResumable(key: key)
+    }
+
+    /// Only for a download without a running transfer. `isConsumed`: URLSession
+    /// has moved the partial file away, as the finished one or as an error page.
+    private func dropResumable(key: String, isConsumed: Bool = false) {
+        let resumeData = loadResumeData(key: key)
         interrupted[key] = nil
         try? FileManager.default.removeItem(at: resumeFileURL(key: key))
         persistInterrupted()
+        guard let resumeData else { return }
+        if isConsumed {
+            // One is left if the server sent the whole file again into a new one.
+            partialFiles.remove(namedIn: resumeData)
+        } else {
+            discardPartial(resumeData)
+        }
+    }
+
+    /// Deletes the partial file behind resume data that nothing will use. When
+    /// Isotope can't tell which file that is, URLSession is asked to clean up.
+    private func discardPartial(_ resumeData: Data?) {
+        guard let resumeData, !partialFiles.remove(namedIn: resumeData) else { return }
+        transport.discard(resumeData)
+    }
+
+    /// Without a checksum, bytes of another release at this address, or of an
+    /// unknown one, can't be carried on with once a newer release is asked for.
+    private func discardSuperseded(by request: ISORequest) {
+        guard request.sha256?.isEmpty != false, let version = request.version else { return }
+        let superseded = interrupted.values.filter {
+            inFlight[$0.id] == nil && $0.isSuperseded(bySourceURL: request.sourceURL,
+                                                      fileName: request.fileName, version: version)
+        }
+        for record in superseded { dropResumable(key: record.id) }
     }
 
     // MARK: - Clean quit (PRD F19)
@@ -265,7 +343,10 @@ actor DownloadManager: ISOProviding {
             pausedKeys.insert(key)
             reconnectWaits[key]?.cancel()
         }
-        let keys = activeTasks.keys.sorted()
+        // Cancelled, but its transfer has not ended yet and may not before the
+        // app is gone: nothing of it may be offered again.
+        for key in activeTasks.keys where cancelledKeys.contains(key) { dropResumable(key: key) }
+        let keys = activeTasks.keys.filter { !cancelledKeys.contains($0) }.sorted()
         guard !keys.isEmpty else { return [] }
         var collected: [(key: String, data: Data?)] = []
         for key in keys {
@@ -278,6 +359,12 @@ actor DownloadManager: ISOProviding {
             collected.append((key, data))
         }
         for (key, data) in collected {
+            // Cancelled while its resume data was on the way.
+            if cancelledKeys.contains(key) {
+                dropResumable(key: key)
+                discardPartial(data)
+                continue
+            }
             if let data { storeResumeDataSync(data, key: key) }
             guard let request = activeRequests[key] else { continue }
             interrupted[key] = interruptedRecord(request: request,
@@ -285,7 +372,7 @@ actor DownloadManager: ISOProviding {
                                                  paused: true)
         }
         persistInterrupted()
-        return collected.map(\.key)
+        return collected.map(\.key).filter { !cancelledKeys.contains($0) }
     }
 
     // MARK: - Main entry point
@@ -378,7 +465,11 @@ actor DownloadManager: ISOProviding {
         cancelledKeys.insert(cacheKey)
         pausedKeys.remove(cacheKey)
         pauseRequested.remove(cacheKey)
-        activeTasks[cacheKey]?.stop()
+        // Asking for the resume data is the only way to learn which file to delete.
+        activeTasks[cacheKey]?.stopKeepingData { [weak self] data in
+            guard let self else { return }
+            Task { await self.discardPartial(data) }
+        }
         probeTasks[cacheKey]?.cancel()
         reconnectWaits[cacheKey]?.cancel()
         verifyFlags[cacheKey]?.set()
@@ -393,7 +484,7 @@ actor DownloadManager: ISOProviding {
     private func cachedISO(for request: ISORequest) async -> LocalISO? {
         // An archive's cache entry is the zip; the usable ISO is its child.
         guard let artifact = await cache.holdHit(
-            sourceURL: request.sourceURL, sha256: request.sha256,
+            sourceURL: request.sourceURL, sha256: request.sha256, version: request.version,
             isArchive: DownloadArtifact.isZipArchive(request.fileName))
         else { return nil }
         return LocalISO(url: await cache.fileURL(artifact), fileName: request.isoFileName,
@@ -418,7 +509,7 @@ actor DownloadManager: ISOProviding {
         let (downloaded, source) = try await download(request)
         // The partial file is now the whole one, so its resume data is void
         // whether or not the file passes.
-        discardResumable(key: key)
+        dropResumable(key: key, isConsumed: true)
         do {
             try await verify(downloaded, request: request)
         } catch {
@@ -434,7 +525,7 @@ actor DownloadManager: ISOProviding {
         // cache lookup — which only knows that URL — still finds it.
         let artifact = try await cache.adopt(fileAt: downloaded, key: key, fileName: request.fileName,
                                              sha256: request.sha256, sourceURL: request.sourceURL,
-                                             holds: 1)
+                                             version: request.version, holds: 1)
         var local: LocalISO
         if DownloadArtifact.isZipArchive(request.fileName) {
             // The archive's hold only has to last until the ISO is out of it.
@@ -478,7 +569,7 @@ actor DownloadManager: ISOProviding {
         let child = try await cache.adopt(fileAt: extracted, key: childKey,
                                           fileName: request.isoFileName,
                                           sha256: nil, sourceURL: nil,
-                                          derivedFromKey: archive.key, holds: 1)
+                                          derivedFromKey: archive.key, version: request.version, holds: 1)
         return LocalISO(url: await cache.fileURL(child), fileName: request.isoFileName,
                         sizeBytes: child.sizeBytes, cacheKey: child.key)
     }
@@ -501,14 +592,8 @@ actor DownloadManager: ISOProviding {
     /// the partial file gets one fresh start, from the ranked sources.
     private func download(_ request: ISORequest) async throws -> (file: URL, source: URL?) {
         let key = request.cacheKey
+        discardSuperseded(by: request)
         var resumeData = loadResumeData(key: key)
-        // Without a checksum the key is only the address, so bytes not known to
-        // be of this release must not be continued.
-        if resumeData != nil, request.sha256?.isEmpty != false, let version = request.context?.version,
-           interrupted[key]?.confirmedVersion != version {
-            discardResumable(key: key)
-            resumeData = nil
-        }
         // After a relaunch the in-memory source is gone; the manifest kept it.
         // The URL may no longer be among the entry's candidates — it is only
         // used to name the host, never to fetch, so that does not matter.
@@ -521,7 +606,7 @@ actor DownloadManager: ISOProviding {
         while true {
             if cancelledKeys.contains(key) {
                 // As for a running transfer: a cancelled download leaves nothing.
-                if reconnecting.contains(key) { discardResumable(key: key) }
+                if reconnecting.contains(key) { dropResumable(key: key) }
                 throw DownloadError.cancelled
             }
             guard await acquireSlot(key: key) else {
@@ -533,7 +618,7 @@ actor DownloadManager: ISOProviding {
             // Cancelled while it waited for the slot it has just been given.
             if cancelledKeys.contains(key) {
                 releaseSlot()
-                if isRetry { discardResumable(key: key) }
+                if isRetry { dropResumable(key: key) }
                 throw DownloadError.cancelled
             }
             // Paused with the slot already on its way to this retry.
@@ -569,7 +654,7 @@ actor DownloadManager: ISOProviding {
                 resumeData = error.resumeData ?? loadResumeData(key: key)
                 await parkUntilResumed(key: key)
                 if cancelledKeys.contains(key) {
-                    discardResumable(key: key)
+                    dropResumable(key: key)
                     throw DownloadError.cancelled
                 }
             } catch let refusal as PartialRefused {
@@ -745,7 +830,7 @@ actor DownloadManager: ISOProviding {
         case .failure(let error):
             let nsError = error as NSError
             let data = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
-            if pauseRequested.remove(key) != nil {
+            if pauseRequested.remove(key) != nil, !cancelledKeys.contains(key) {
                 // Deliberate pause: park, keep the bytes. (`pausedKeys` may
                 // already have been cleared by a resume that beat this callback,
                 // which is why the request flag is what decides.)
@@ -754,13 +839,14 @@ actor DownloadManager: ISOProviding {
                 return
             }
             if cancelledKeys.contains(key) || nsError.code == NSURLErrorCancelled {
-                discardResumable(key: key)
+                dropResumable(key: key)
+                discardPartial(data)
                 continuation.resume(throwing: DownloadError.cancelled)
                 return
             }
             // The server answered with an error page: nothing to resume.
             if let downloadError = error as? DownloadError {
-                discardResumable(key: key)
+                dropResumable(key: key, isConsumed: true)
                 // PRD F85: a fresh request may well be answered. The partial
                 // file is gone either way: URLSession has put the error page in
                 // its place.
@@ -781,6 +867,7 @@ actor DownloadManager: ISOProviding {
             // PRD F73: nothing arrived, so there is nothing to resume and no
             // reason not to try the next source.
             if canFailOver, bytes == 0 {
+                discardPartial(data)
                 continuation.resume(throwing: FailOver())
                 return
             }
@@ -790,7 +877,7 @@ actor DownloadManager: ISOProviding {
             } else if changedPartial {
                 // Resume data from before this attempt describes a partial file
                 // that the attempt has since changed.
-                try? FileManager.default.removeItem(at: resumeFileURL(key: key))
+                dropResumable(key: key)
             }
             record(request: request, bytes: bytes, paused: false)
             if nsError.domain == NSURLErrorDomain,
@@ -887,9 +974,11 @@ actor DownloadManager: ISOProviding {
 
     // MARK: - Resume bookkeeping
 
-    private func resumeFileURL(key: String) -> URL {
+    private static func resumeFileURL(key: String, in locations: CacheLocations) -> URL {
         locations.resume.appendingPathComponent("\(key).resume")
     }
+
+    private func resumeFileURL(key: String) -> URL { Self.resumeFileURL(key: key, in: locations) }
 
     private func loadResumeData(key: String) -> Data? {
         try? Data(contentsOf: resumeFileURL(key: key))
@@ -897,10 +986,13 @@ actor DownloadManager: ISOProviding {
 
     private func storeResumeData(_ data: Data?, key: String) {
         guard let data else { return }
+        // Cancelled before the pause delivered its data.
+        guard !cancelledKeys.contains(key) else { return discardPartial(data) }
         storeResumeDataSync(data, key: key)
     }
 
     private func storeResumeDataSync(_ data: Data, key: String) {
+        partialFiles.remove(namedIn: loadResumeData(key: key), replacedBy: data)
         try? FileManager.default.createDirectory(at: locations.resume, withIntermediateDirectories: true)
         try? data.write(to: resumeFileURL(key: key), options: [.atomic])
     }
@@ -1016,10 +1108,12 @@ struct TransferHandlers: Sendable {
 /// URLSession produce or accept resume data.
 protocol DownloadTransport: Sendable {
     func start(_ start: TransferStart, handlers: TransferHandlers) -> ActiveTransfer
+    /// Lets go of the partial file behind resume data that won't be resumed.
+    func discard(_ resumeData: Data)
 }
 
 protocol ActiveTransfer: Sendable {
-    func stop()
+    /// Stops the transfer. Nil when it can't be resumed.
     func stopKeepingData(_ completion: @escaping @Sendable (Data?) -> Void)
 }
 
@@ -1044,12 +1138,17 @@ final class URLSessionTransport: DownloadTransport {
         task.resume()
         return URLSessionTransfer(task: task)
     }
+
+    /// A task made from resume data owns its partial file, and cancelling it
+    /// without resume data deletes that file:
+    /// https://developer.apple.com/forums/thread/792482
+    func discard(_ resumeData: Data) {
+        session.downloadTask(withResumeData: resumeData).cancel()
+    }
 }
 
 private struct URLSessionTransfer: ActiveTransfer {
     let task: URLSessionDownloadTask
-
-    func stop() { task.cancel() }
 
     func stopKeepingData(_ completion: @escaping @Sendable (Data?) -> Void) {
         task.cancel(byProducingResumeData: completion)
@@ -1115,7 +1214,7 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
                      .failure(DownloadError.httpStatus(http.statusCode, host: host)))
             return
         }
-        let destination = staging.appendingPathComponent("download-\(UUID().uuidString)")
+        let destination = staging.appendingPathComponent(DownloadArtifact.stagedFileName())
         do {
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: location, to: destination)
