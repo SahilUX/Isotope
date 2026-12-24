@@ -472,8 +472,14 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
     private var log: [String: [String]] = [:]
     private var partials: [String: [String]] = [:]
     private var _discarded: [String] = []
+    private var _beforeHandingOver: (@Sendable () async -> Void)?
 
     init(folder: URL) { self.folder = folder }
+
+    /// Runs after a transfer was stopped and before it hands over its resume data.
+    func set(beforeHandingOver: @escaping @Sendable () async -> Void) {
+        lock.withLock { _beforeHandingOver = beforeHandingOver }
+    }
 
     func script(_ name: String, _ steps: [Step]) { lock.withLock { self.steps[name] = steps } }
 
@@ -554,7 +560,8 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
             XCTFail("\(name) was asked for more often than the test expects")
             handlers.finish(.failure(DownloadError.httpStatus(500, host: "origin.test")))
         }
-        return Transfer(resumeData: Self.resumeData(name, held, partial: partial), handlers: handlers)
+        return Transfer(resumeData: Self.resumeData(name, held, partial: partial), handlers: handlers,
+                        beforeHandingOver: lock.withLock { _beforeHandingOver })
     }
 
     private static func lost(_ code: Int, _ data: Data?) -> NSError {
@@ -569,7 +576,10 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
         private var resumeData: Data?
         private let handlers: TransferHandlers
 
-        init(resumeData: Data, handlers: TransferHandlers) {
+        private let beforeHandingOver: (@Sendable () async -> Void)?
+
+        init(resumeData: Data, handlers: TransferHandlers, beforeHandingOver: (@Sendable () async -> Void)?) {
+            self.beforeHandingOver = beforeHandingOver
             self.resumeData = resumeData
             self.handlers = handlers
         }
@@ -579,8 +589,16 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
                 defer { resumeData = nil }
                 return resumeData
             }
-            completion(data)
-            if data != nil { handlers.finish(.failure(URLError(.cancelled))) }
+            guard let data else { return completion(nil) }
+            let handOver: @Sendable () -> Void = { [handlers] in
+                completion(data)
+                handlers.finish(.failure(URLError(.cancelled)))
+            }
+            guard let beforeHandingOver else { return handOver() }
+            Task {
+                await beforeHandingOver()
+                handOver()
+            }
         }
     }
 }
