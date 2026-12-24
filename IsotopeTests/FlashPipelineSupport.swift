@@ -18,6 +18,7 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
     /// swapped at a chosen moment. Overrides the plain description when set.
     private var _descriptionByCall: (@Sendable (Int) -> FlashDeviceDescription?)?
     private var _openBehaviour: OpenBehaviour = .succeed
+    private var _beforeOpen: (@Sendable () async -> Void)?
     /// Fails the write once this many bytes have landed (device pulled out).
     private var _vanishAfterBytes: Int64?
     /// Flips one byte of what is read back, so verification must fail.
@@ -45,6 +46,8 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
         lock.withLock { _descriptionByCall = descriptionByCall }
     }
     func set(openBehaviour: OpenBehaviour) { lock.withLock { _openBehaviour = openBehaviour } }
+    /// Runs while the authorisation prompt would be up.
+    func set(beforeOpen: @escaping @Sendable () async -> Void) { lock.withLock { _beforeOpen = beforeOpen } }
     func vanish(afterBytes: Int64) { lock.withLock { _vanishAfterBytes = afterBytes } }
     func corruptReadBack() { lock.withLock { _corruptReadBack = true } }
     func set(remounted: RemountedVolume) { lock.withLock { _remounted = remounted } }
@@ -64,6 +67,7 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
     }
 
     func openForWriting(bsdName: String) async throws -> FlashDeviceWriting {
+        await lock.withLock { _beforeOpen }?()
         let behaviour: OpenBehaviour = lock.withLock {
             writeOpenCount += 1
             return _openBehaviour
