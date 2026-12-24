@@ -266,7 +266,7 @@ Each phase compiles and is demoable on its own; Opus 5 agents execute phases seq
 ### App-layer components
 - **DeviceEnumerator** (app): lists candidate physical devices via DiskArbitration/IOKit — BSD name (`diskN`), whole-disk only, `deviceInternal == false`, removable/USB protocol, size, vendor/product/serial, current volume label(s). Also maps a `HardwareID` → currently attached `diskN`, and detects attach/detach (feeds DriveMonitor for flashed drives, which have no mounted-volume requirement).
 - **FlashEngine** (actor, app): pipeline per PRD F29 —
-  1. Safety gates (re-run at flash time, not just registration): external, removable, USB, not boot disk (`diskN` of `/`), attached, `deviceSize ≥ isoSize`. Typed `FlashError` per gate.
+  1. Safety gates (re-run at flash time, not just registration): external, removable, USB, not a disk macOS runs from (§32), attached, `deviceSize ≥ isoSize`. Typed `FlashError` per gate.
   2. Confirmation is collected by UI beforehand; engine asserts a fresh confirmation token.
   3. `diskutil unmountDisk force? no — plain unmountDisk` via `Process`, parse exit.
   4. Acquire fd: spawn `/usr/libexec/authopen -stdoutpipe -o <O_WRONLY> /dev/rdiskN` style invocation — receive the file descriptor over the socketpair (SCM_RIGHTS). macOS shows the admin auth prompt. Wrap in `AuthopenClient` with a small C-shim-free Swift implementation (CMSG parsing via `recvmsg`).
@@ -481,3 +481,19 @@ The hold is **not** released by an unplug, unmount or unregister. Those forget t
 `ManagedDrive.stick` (`StickIdentity`, optional) is separate from `hardwareID` on purpose. `DeviceEnumerator.device(matching:)` finds the device to flash by `hardwareID`, and some of its callers do not ask for the drive's kind, so filling that field for Ventoy drives would change what may be registered and flashed. `StickIdentity.isSameStick` is stricter than `HardwareID.matches`: it needs a serial number and the device's capacity. The stick is taken from the attached device that reports the volume's UUID, and from none if two do. A volume can mount before its device is listed, so `DriveMonitor.applyDevices` records it as well as `markConnected`. Usually it is the other way round, the device is listed before it has a volume, so `connect` sweeps the devices again when no listed one reports the volume. A reading without a serial number never replaces one that has it.
 
 Carrying over changes the entry's volume UUID and bookmark and checks again that the entry is on this stick, not connected and not busy.
+
+## 31. Unreadable state files (implements PRD F90)
+
+`AppStore.loadAtLaunch` loads each file through `loadState`, which records a failure in `unreadableFiles` and `fileProblems` instead of throwing. `persist` calls `JSONStore.keepUnreadable` before the first save over such a file. It copies rather than moves, so a save that then fails still leaves the original where it was, and a copy that fails stops the save. Nothing is copied at launch: a file that only a newer build can read stays in place until something has to be saved. The release cache is saved at the first check, so its copy appears soon.
+
+`fileProblems` is keyed by file name, and `lastLoadError` joins it. A later successful save clears a failed save's message, but not the message about a file that was unreadable.
+
+`ISOCache` and `DownloadManager` use `loadKeepingUnreadable`, which copies at once and goes on even if that fails: both files describe what can be downloaded again. The ISOs that a lost cache index named are not tracked any more.
+
+## 32. Tracing disks to their hardware (implements PRD F91)
+
+`StorageTree.wholeDisks` (IsotopeCore, pure) walks from a disk's registry entry through all parents and collects every whole disk on the way. A path is complete when it reaches an `IOBlockStorageDriver`, which every disk with hardware of its own hangs off. An APFS container's disk hangs off its container, and that off the partitions that store it, more than one for a Fusion Drive. A path that ends earlier or an entry that can't be read gives nil, which means "can't tell".
+
+`DeviceEnumerator.bootDiskNames` starts from the disks of `/` and `/System/Volumes/Data`, and gives nil if either has no disk or an incomplete path. nil becomes `isBootDiskKnown == false` on every device. `FlashSafetyGate.evaluate` refuses that with `.bootDiskUnknown`; `isEligibleForRegistration` ignores it, like a Ventoy layout (§21), so the device is listed and the refusal is read. `groupByWholeDisk` lists a mounted volume under every disk of its trace. A volume without a complete trace goes to `untracedMountPoints` of every device, which only `localFlashSourceIsSafe` reads.
+
+The walk itself can't be tested without a Mac. `testBootVolumeResolvesToAWholeDiskOnThisMachine` runs it read-only on the Mac that runs the tests.

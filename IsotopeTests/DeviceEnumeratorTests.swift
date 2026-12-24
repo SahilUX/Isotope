@@ -347,6 +347,34 @@ final class DeviceEnumeratorTests: XCTestCase {
         XCTAssertEqual(device.allVolumeLabels, ["Ventoy"])
     }
 
+    /// PRD F91: macOS booted from an APFS container (disk5) on a USB SSD (disk4).
+    func testAMacBootedFromAUSBDiskRefusesThatDisk() {
+        let storedOn: (String) -> Set<String>? = { $0 == "disk5" ? ["disk5", "disk4"] : [$0] }
+        let boot = DeviceEnumerator.bootDiskNames(of: [["disk5"], ["disk5"]], storedOn: storedOn)
+        XCTAssertEqual(boot, ["disk4", "disk5"])
+        func usb(_ name: String, boot: Set<String>?) -> FlashDevice {
+            DeviceEnumerator.makeDevice(bsdName: name, description: description(), hardwareID: nil,
+                                        bootDiskNames: boot, volumes: [])
+        }
+        XCTAssertFalse(usb("disk4", boot: boot).isEligibleForRegistration)
+        XCTAssertNil(FlashSafetyGate.evaluate(device: usb("disk6", boot: boot).gateDescription(), isoSizeBytes: nil))
+        // It can't tell: no disk is written to.
+        for unknown in [DeviceEnumerator.bootDiskNames(of: [["disk5"], []], storedOn: storedOn),
+                        DeviceEnumerator.bootDiskNames(of: [["disk5"]], storedOn: { _ in nil })] {
+            XCTAssertNil(unknown)
+            XCTAssertEqual(FlashSafetyGate.evaluate(device: usb("disk6", boot: unknown).gateDescription(),
+                                                    isoSizeBytes: nil),
+                           .bootDiskUnknown(deviceName: "SanDisk Cruzer Blade"))
+        }
+    }
+
+    func testAVolumeInAContainerIsListedOnTheDiskThatStoresIt() {
+        let volume = DeviceEnumerator.MountedVolume(name: "Backup", uuid: "B", deviceNode: "/dev/disk5s1")
+        let groups = DeviceEnumerator.groupByWholeDisk([volume]) { $0 == "disk5" ? ["disk5", "disk4"] : nil }
+        XCTAssertEqual(groups, ["disk4": [volume], "disk5": [volume]])
+        XCTAssertEqual(DeviceEnumerator.groupByWholeDisk([volume]) { _ in nil }, ["disk5": [volume]])
+    }
+
     func testTheBootDiskAndInternalDisksAreNeverEligible() {
         let boot = DeviceEnumerator.makeDevice(bsdName: "disk3", description: description(),
                                                hardwareID: nil, bootDiskNames: ["disk3"], volumes: [])
@@ -422,6 +450,10 @@ final class DeviceEnumeratorTests: XCTestCase {
         XCTAssertTrue(node.hasPrefix("/dev/disk"), node)
         let whole = try XCTUnwrap(DeviceEnumerator.wholeDiskName(forDeviceNode: node))
         let session = try XCTUnwrap(DASessionCreate(kCFAllocatorDefault))
-        XCTAssertTrue(DeviceEnumerator.bootDiskNames(session: session).contains(whole))
+        let boot = try XCTUnwrap(DeviceEnumerator.bootDiskNames(session: session),
+                                 "the registry walk did not reach the hardware, so every flash would be refused")
+        XCTAssertTrue(boot.contains(whole))
+        // macOS starts from an APFS container, which is stored on another disk.
+        XCTAssertGreaterThan(boot.count, 1, "\(boot)")
     }
 }

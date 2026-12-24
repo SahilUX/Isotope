@@ -22,6 +22,8 @@ final class FlashSafetyTests: XCTestCase {
         let cases: [(name: String, device: FlashDeviceDescription, expected: FlashGateFailure)] = [
             ("boot disk", device { $0.isBootDisk = true },
              .bootDisk(deviceName: "SanDisk Cruzer Blade")),
+            ("boot disk unknown", device { $0.isBootDiskKnown = false },
+             .bootDiskUnknown(deviceName: "SanDisk Cruzer Blade")),
             ("detached", device { $0.isAttached = false },
              .notAttached(deviceName: "SanDisk Cruzer Blade")),
             ("slice", device { $0.isWholeDisk = false; $0.bsdName = "disk4s1" },
@@ -55,6 +57,13 @@ final class FlashSafetyTests: XCTestCase {
         XCTAssertEqual(FlashSafetyGate.evaluate(device: worst, isoSizeBytes: 4 << 30),
                        .bootDisk(deviceName: "SanDisk Cruzer Blade"))
         XCTAssertFalse(FlashSafetyGate.isEligibleForRegistration(worst))
+    }
+
+    /// Listed, so the refusal can give the reason instead of the stick vanishing.
+    func testAnUnknownBootDiskHidesNothingAndRefusesEveryWrite() {
+        let device = device { $0.isBootDiskKnown = false }
+        XCTAssertTrue(FlashSafetyGate.isEligibleForRegistration(device))
+        XCTAssertNotNil(FlashSafetyGate.evaluate(device: device, isoSizeBytes: nil))
     }
 
     func testExactlyISOSizedDevicePasses() {

@@ -108,7 +108,7 @@ The drive's page has a **Check Ventoy version** button, which shows which Ventoy
 
 Register a physical USB device (identified by USB vendor/product/serial, since flashing destroys the volume identity), assign one image, and Isotope re-images the whole device when a new release ships.
 
-Flashing runs a safety gate every time. The device must be external, removable, USB-attached, not the boot disk, and large enough. It then requires a confirmation naming the exact device before macOS prompts for your administrator password via Apple's `authopen`. No root daemon is installed and no privileges are stored; every flash re-prompts. Before the first byte, and again after the password prompt, Isotope checks that the device at that address is still the one you confirmed, and refuses if the stick was swapped. After writing, the device is read back and hash-compared by default.
+Flashing runs a safety gate every time. The device must be external, removable, USB-attached, not a disk macOS runs from (an external startup disk included), and large enough. If Isotope can’t tell which disk that is, it writes to none. It then requires a confirmation naming the exact device before macOS prompts for your administrator password via Apple's `authopen`. No root daemon is installed and no privileges are stored; every flash re-prompts. Before the first byte, and again after the password prompt, Isotope checks that the device at that address is still the one you confirmed, and refuses if the stick was swapped. After writing, the device is read back and hash-compared by default.
 
 To identify what's already on a flashed stick, Isotope reads its volume label and, where available, a small marker file such as `/.disk/info`. No admin rights, no raw reads.
 
@@ -228,7 +228,7 @@ The catalog is data, not code. Distros change their URL layouts; when that happe
 
 | Path | Contents |
 |---|---|
-| `~/Library/Application Support/Isotope/` | `drives.json`, `custom-sources.json`, `release-cache.json`, `history.json` |
+| `~/Library/Application Support/Isotope/` | `drives.json`, `custom-sources.json`, `release-cache.json`, `history.json`. A file that can’t be read is copied to `<name>.unreadable.json` before a new one is saved |
 | `~/Library/Caches/Isotope/` | Downloaded ISOs in `isos/`, plus `cache-index.json` and interrupted-download resume data |
 
 All state is human-readable JSON.
@@ -251,7 +251,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 496 unit tests in `IsotopeCore`, 677 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 501 unit tests in `IsotopeCore`, 687 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 
