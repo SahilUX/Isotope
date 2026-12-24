@@ -183,8 +183,9 @@ final class DriveMonitor {
     func connect(drive: ManagedDrive, info: VolumeInfo) {
         store.markConnected(drive, info: info)
         // DESIGN §6: `.part` leftovers from a copy that was cut short are
-        // cleaned up the next time the drive shows up.
-        if !store.isWritingToDrive(id: drive.id) { removePartFiles(drive) }
+        // cleaned up the next time the drive shows up. Not under a running copy,
+        // and not while a Ventoy read has the disk (PRD F76).
+        if !store.isWritingToDrive(id: drive.id), !store.isVentoyReadHolding(drive) { removePartFiles(drive) }
         let result = store.scanAndReconcile(driveID: drive.id)
 
         // DESIGN §4.3: a targeted catalog check for this drive's entries, and

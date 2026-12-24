@@ -662,7 +662,7 @@ extension AppStore {
                                    bookmark: drive.bookmark,
                                    isoFolder: drive.isoFolder,
                                    keepOldVersions: drive.keepOldVersions,
-                                   installedFileName: assignment?.installed?.fileName,
+                                   installed: assignment?.installed,
                                    assignmentIsPinned: assignment?.isPinned ?? false,
                                    otherFileNames: others.compactMap(\.installed?.fileName),
                                    otherPinnedFileNames: others.filter(\.isPinned)
@@ -752,8 +752,11 @@ extension AppStore {
     /// PRD F25: whether a copy to the drive has a `.part` file open, which the
     /// clean-up on connect must leave alone. The engine enters `.copying` before
     /// it creates the file.
-    func isWritingToDrive(id driveID: UUID) -> Bool {
-        operations.contains { $0.driveID == driveID && ($0.phase == .copying || $0.phase == .finishing) }
+    func isWritingToDrive(id driveID: UUID, for assignmentID: UUID? = nil) -> Bool {
+        operations.contains {
+            $0.driveID == driveID && ($0.phase == .copying || $0.phase == .finishing)
+                && (assignmentID == nil || $0.assignmentID == assignmentID)
+        }
     }
 
     /// Terminal step: write the assignment back, log history, release the
@@ -822,7 +825,6 @@ extension AppStore {
         guard var drive = drive(id: request.driveID),
               let index = drive.assignments.firstIndex(where: { $0.id == request.assignmentID })
         else { return }
-        let previous = drive.assignments[index].installed
         drive.assignments[index].installed = InstalledISO(fileName: placed.fileName,
                                                           version: placed.version,
                                                           placedByApp: true,
@@ -830,11 +832,10 @@ extension AppStore {
         // PRD F35: the old ISO was deliberately left on the drive, so it becomes
         // a pinned assignment of its own rather than an untracked stray file.
         // Never on a flashed drive — one image per device is unchanged (F26/F37).
-        if let retained = placed.retainedFileName, !drive.isFlashed,
-           let carried = previous, carried.fileName == retained {
+        if let retained = placed.retained, !drive.isFlashed {
             drive.assignments.insert(Assignment(entryID: request.entryID,
                                                 channelID: request.channelID,
-                                                installed: carried,
+                                                installed: retained,
                                                 updatePolicy: .keepAsIs),
                                      at: index + 1)
         }
@@ -844,8 +845,9 @@ extension AppStore {
         refreshWindowsBuilds(driveID: request.driveID)
         // The replaced file is no longer on the drive, so drop it from the
         // informational "other ISOs" list if it was ever listed there.
-        if let removed = placed.removedFileName {
-            unknownISOFiles[request.driveID]?.removeAll { $0 == removed }
+        // A kept one that a rescan listed there is tracked again.
+        if let settled = placed.removedFileName ?? placed.retained?.fileName {
+            unknownISOFiles[request.driveID]?.removeAll { $0 == settled }
             refreshDetectedISOs(driveID: request.driveID)
         }
     }
@@ -983,6 +985,8 @@ extension AppStore {
     func recordReconcileHistory(_ result: ReconcileResult, driveID: UUID) {
         guard let drive = drive(id: driveID) else { return }
         for outcome in result.changes where outcome.change == .missing {
+            // The update deletes the old ISO first when there is no room for both.
+            guard !isWritingToDrive(id: driveID, for: outcome.assignmentID) else { continue }
             guard let previous = outcome.previousFileName,
                   let assignment = drive.assignments.first(where: { $0.id == outcome.assignmentID })
             else { continue }

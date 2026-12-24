@@ -105,7 +105,7 @@ struct DriveUpdateSnapshot: Sendable {
     var bookmark: Data
     var isoFolder: String
     var keepOldVersions: Bool
-    var installedFileName: String?
+    var installed: InstalledISO?
     /// This one is set to "Keep as is".
     var assignmentIsPinned: Bool
     /// Files the drive's other assignments hold, pinned ones included.
@@ -113,6 +113,8 @@ struct DriveUpdateSnapshot: Sendable {
     /// Those of them set to "Keep as is", which no update may touch (PRD F33).
     var otherPinnedFileNames: [String] = []
     var isConnected: Bool
+
+    var installedFileName: String? { installed?.fileName }
 
     func isHeldByAnother(_ name: String) -> Bool { Self.holds(otherFileNames, name) }
 
@@ -136,8 +138,9 @@ struct PlacedISO: Sendable {
     var removedFileName: String?
     var sizeBytes: Int64
     /// PRD F35: the old ISO that was kept instead of deleted, for the store to
-    /// turn into a pinned assignment.
-    var retainedFileName: String?
+    /// turn into a pinned assignment. The assignment's own record can already
+    /// name the new ISO, if the drive was rescanned meanwhile.
+    var retained: InstalledISO?
     /// PRD F47: cache bytes freed by deleting the download once it was placed.
     /// Zero when the setting is off, or when something else still needs the file.
     var reclaimedCacheBytes: Int64 = 0
@@ -1013,14 +1016,13 @@ actor UpdateEngine {
         // Only what the user asked to pin: a drive-level "keep old versions"
         // leaves the file alone as before, untracked. A file that another
         // assignment holds needs no pin of its own.
-        let retainedName = request.keepReplacedAsPinned && !snapshot.keepOldVersions
-            ? oldName.flatMap { name in
-                (current ?? snapshot).isHeldByAnother(name)
-                    || !manager.fileExists(atPath: folder.appendingPathComponent(name).path) ? nil : name
-            } : nil
+        let isRetained = request.keepReplacedAsPinned && !snapshot.keepOldVersions && oldName.map { name in
+            !(current ?? snapshot).isHeldByAnother(name)
+                && manager.fileExists(atPath: folder.appendingPathComponent(name).path)
+        } == true
         return PlacedISO(fileName: finalName, version: request.release.version,
                          removedFileName: removedName, sizeBytes: local.sizeBytes,
-                         retainedFileName: retainedName)
+                         retained: isRetained ? snapshot.installed : nil)
     }
 
     /// PRD F68: what to say when the file on the drive is not the size it
