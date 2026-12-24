@@ -484,17 +484,19 @@ Carrying over changes the entry's volume UUID and bookmark and checks again that
 
 ## 31. Unreadable state files (implements PRD F90)
 
-`AppStore.loadAtLaunch` loads each file through `loadState`, which records a failure in `unreadableFiles` and `fileProblems` instead of throwing. `persist` calls `JSONStore.keepUnreadable` before the first save over such a file. It copies rather than moves, so a save that then fails still leaves the original where it was, and a copy that fails stops the save. Nothing is copied at launch: a file that only a newer build can read stays in place until something has to be saved. The release cache is saved at the first check, so its copy appears soon.
+`AppStore.loadAtLaunch` loads each file through `loadState`, which records a failure in `unreadableFiles` and `readProblems` instead of throwing. `persist` calls `JSONStore.keepUnreadable` before the first save over such a file. It copies rather than moves, so a save that then fails still leaves the original where it was, and a copy that fails stops the save. Nothing is copied at launch: a file that only a newer build can read stays in place until something has to be saved. The release cache is saved at the first check, so its copy appears soon.
 
-`fileProblems` is keyed by file name, and `lastLoadError` joins it. A later successful save clears a failed save's message, but not the message about a file that was unreadable.
+`readProblems` and `saveProblems` are keyed by file name, and `lastLoadError` joins them. A successful save clears that file's `saveProblems`. The message about an unreadable file stays until the next launch, because it says where the old file went.
 
-`ISOCache` and `DownloadManager` use `loadKeepingUnreadable`, which copies at once and goes on even if that fails: both files describe what can be downloaded again. The ISOs that a lost cache index named are not tracked any more.
+`ISOCache` and `DownloadManager` use `loadKeepingUnreadable`, which moves the file aside at once and goes on even if that fails: both files describe what can be downloaded again. The ISOs that a lost cache index named are not tracked any more.
 
 ## 32. Tracing disks to their hardware (implements PRD F91)
 
-`StorageTree.wholeDisks` (IsotopeCore, pure) walks from a disk's registry entry through all parents and collects every whole disk on the way. A path is complete when it reaches an `IOBlockStorageDriver`, which every disk with hardware of its own hangs off. An APFS container's disk hangs off its container, and that off the partitions that store it, more than one for a Fusion Drive. A path that ends earlier or an entry that can't be read gives nil, which means "can't tell".
+`StorageTree.wholeDisks` (IsotopeCore, pure) walks from a disk's registry entry through all parents and collects every whole disk on the way. A path is complete when it reaches an `IOBlockStorageDriver`, which every disk with hardware of its own hangs off. An APFS container's disk hangs off the container scheme, and that off the partitions that store it, more than one for a Fusion Drive. A path that ends earlier or an entry that can't be read gives nil, which means "can't tell".
 
 `DeviceEnumerator.bootDiskNames` starts from the disks of `/` and `/System/Volumes/Data`, and gives nil if either has no disk or an incomplete path. nil becomes `isBootDiskKnown == false` on every device. `FlashSafetyGate.evaluate` refuses that with `.bootDiskUnknown`; `isEligibleForRegistration` ignores it, like a Ventoy layout (§21), so the device is listed and the refusal is read. `groupByWholeDisk` lists a mounted volume under every disk of its trace. A volume without a complete trace goes to `untracedMountPoints` of every device, which only `localFlashSourceIsSafe` reads.
+
+A container's own disk is not a device: `makeDevice` reports `isWholeDisk == false` for a disk that is stored on another one, so it is never listed or written to. A mounted disk image ends at its own virtual driver, so an ISO inside a `.dmg` that is itself on the target stick is not recognised as being there.
 
 The walk itself can't be tested without a Mac. `testBootVolumeResolvesToAWholeDiskOnThisMachine` runs it read-only on the Mac that runs the tests.
 

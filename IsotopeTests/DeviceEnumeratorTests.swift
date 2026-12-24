@@ -368,6 +368,16 @@ final class DeviceEnumeratorTests: XCTestCase {
         }
     }
 
+    func testAContainersOwnDiskIsNotADevice() {
+        func device(_ name: String, storedOn: Set<String>?) -> FlashDevice {
+            DeviceEnumerator.makeDevice(bsdName: name, description: description(), hardwareID: nil,
+                                        bootDiskNames: [], volumes: [], storedOn: storedOn)
+        }
+        XCTAssertFalse(device("disk5", storedOn: ["disk5", "disk4"]).isEligibleForRegistration)
+        XCTAssertTrue(device("disk4", storedOn: ["disk4"]).isEligibleForRegistration)
+        XCTAssertTrue(device("disk4", storedOn: nil).isEligibleForRegistration)
+    }
+
     func testAVolumeInAContainerIsListedOnTheDiskThatStoresIt() {
         let volume = DeviceEnumerator.MountedVolume(name: "Backup", uuid: "B", deviceNode: "/dev/disk5s1")
         let groups = DeviceEnumerator.groupByWholeDisk([volume]) { $0 == "disk5" ? ["disk5", "disk4"] : nil }
