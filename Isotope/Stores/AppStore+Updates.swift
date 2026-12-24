@@ -873,6 +873,8 @@ extension AppStore {
             if let key = UpdateEngine.cacheKey(for: request.release) {
                 interruptedDownloads.removeAll { $0.id == key }
             }
+            // An older release's, at the same address, may have gone with it.
+            refreshInterruptedDownloads()
             let replaced = placed.removedFileName.map { " (replaced \($0))" } ?? ""
             // PRD F47: say so when the download was deleted again, so the
             // reclaimed space is visible rather than mysterious.

@@ -148,10 +148,12 @@ final class DownloadConcurrencyTests: XCTestCase {
         let manager = makeManager(maxConcurrent: 2)
         var first = request("quitting.iso")
         first.context = DownloadContext(driveID: UUID(), driveName: "VENTOY", entryID: "a", channelID: "main",
-                                        assignmentID: UUID(), version: "2", confirmed: ConfirmedUpdate(
-                                            cacheKey: first.cacheKey, hasChecksum: false, version: "2",
-                                            installedFileName: "old.iso", keepsOldVersions: false,
-                                            keepsReplacedAsPinned: true, isoFolder: "ISOs"))
+                                        assignmentID: UUID(), version: "2")
+        // The key includes the version, so it is known only now.
+        let key = first.cacheKey
+        first.context?.confirmed = ConfirmedUpdate(cacheKey: key, hasChecksum: false, version: "2",
+                                                   installedFileName: "old.iso", keepsOldVersions: false,
+                                                   keepsReplacedAsPinned: true, isoFolder: "ISOs")
         let iso = first
         let started = expectation(description: "download is transferring")
         let progressed = OneShot(started)

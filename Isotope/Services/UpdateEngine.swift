@@ -777,7 +777,8 @@ actor UpdateEngine {
     static func cacheKey(for release: Release) -> String? {
         guard let sourceURL = release.isoURL else { return nil }
         return DownloadArtifact.cacheKey(sha256: release.sha256, sourceURL: sourceURL,
-                                         fileName: publishedName(of: release))
+                                         fileName: publishedName(of: release),
+                                         version: release.version.raw)
     }
 
     /// The name the download has at its source, which may be an archive's.

@@ -52,7 +52,9 @@ final class MirrorSelectionTests: XCTestCase {
     // MARK: - Choosing
 
     func testDownloadsFromAClearlyFasterMirror() async throws {
-        let request = request(alternates: ["fast.test"])
+        var request = request(alternates: ["fast.test"])
+        request.context = DownloadContext(driveID: UUID(), driveName: "VENTOY", entryID: "a", channelID: "main",
+                                          assignmentID: UUID(), version: "1")
         let prober = FakeProber { urls in
             [self.answered(urls[0], seconds: 1.0), self.answered(urls[1], seconds: 0.1)]
         }

@@ -57,6 +57,19 @@ final class DownloadArtifactTests: XCTestCase {
         XCTAssertNil(DownloadArtifact.finalName(ofPartFile: ".DS_Store"))
     }
 
+    // MARK: - Finished, not yet checked
+
+    func testOnlyAnExactStagedNameCounts() {
+        XCTAssertTrue(DownloadArtifact.isStagedFileName(DownloadArtifact.stagedFileName()))
+        let id = "E621E1F8-C36C-495A-93FC-0C247A3E6E5F"
+        XCTAssertTrue(DownloadArtifact.isStagedFileName("download-\(id)"))
+        for name in ["", "download-", "download-1", id, "download-\(id.lowercased())", "download-\(id).iso",
+                     "Download-\(id)", "download-\(id) ", "download-{\(id)}", "interrupted.json",
+                     "url-1.resume", "../download-\(id)"] {
+            XCTAssertFalse(DownloadArtifact.isStagedFileName(name), name)
+        }
+    }
+
     // MARK: - Cache keys
 
     func testChecksumIsTheCacheKeyWhenPublished() {
@@ -79,6 +92,19 @@ final class DownloadArtifactTests: XCTestCase {
         XCTAssertNotEqual(a, DownloadArtifact.cacheKey(sha256: nil,
                                                        sourceURL: URL(string: "https://host/path/other.iso"),
                                                        fileName: "other.iso"))
+    }
+
+    func testWithoutAChecksumEachVersionHasItsOwnKey() {
+        func key(_ version: String?, sha256: String? = nil) -> String {
+            DownloadArtifact.cacheKey(sha256: sha256, sourceURL: URL(string: "https://host/latest.iso"),
+                                      fileName: "latest.iso", version: version)
+        }
+        XCTAssertNotEqual(key("1"), key("2"))
+        XCTAssertNotEqual(key("1"), key(nil))
+        XCTAssertEqual(key("1"), key("1"))
+        XCTAssertEqual(key(nil), "url-b642fd30dae802d3", "the key earlier builds wrote to disk")
+        XCTAssertEqual(key(""), key(nil))
+        XCTAssertEqual(key("1", sha256: "AA"), "sha256-aa")
     }
 
     func testCacheFileNameIsFilesystemSafeAndBounded() {

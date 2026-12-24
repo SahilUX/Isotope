@@ -493,3 +493,21 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 - **F86 (amended)** A download that is resumed and fails before it starts, because the drive is gone, is offered again.
 - **F86 (amended)** Once a confirmed overwrite is done, the systems whose ISO it replaced no longer count it as installed. Before, a rescan could give the new file to one of them with its old version, and that one's next update deleted it. The confirmation covers every system that recorded the file, and a Windows build number read in the meantime does not void it.
 - **F18, F64 (amended)** **Choose File…** refuses the ISO that the update would replace. On a full drive it was deleted to make room before it could be copied.
+
+## 45. Another release at the same address (2026-12-24)
+
+- **F20 (amended)** **Without a checksum, a download counts only for the version it was made for.** Some sources publish no checksum and put every release at the same address. A cached ISO was found by address alone, so if version 1 was downloaded and its copy failed, the update to version 2 took version 1 from the cache and recorded it as version 2. It could also join a version 1 download that was still running.
+  - The cache now records the version of each download. A file without a checksum is used only for that version. Two versions of one address can be downloaded, paused, cancelled and cached separately.
+  - With a published checksum nothing changes: the checksum says which file it is. A file that was cached without one is not used for a release that has one, because it was never checked.
+  - **From an earlier version of Isotope.** A cached file with neither a checksum nor a recorded version can't be told from another release, so it is never used, and it is deleted at the first launch. An interrupted download without a checksum goes on if its version was recorded.
+  - Starting a newer release still drops what was kept of an older one at the same address (F86).
+  - Not covered: a publisher that replaces the file without changing the version.
+
+## 46. Nothing left of a download that is given up (2026-12-24)
+
+- **F89** **A download that is given up leaves nothing on the Mac.** macOS keeps the part that has arrived in its temporary folder, which can be several GB, and Isotope forgot about it.
+  - **Deleted:** the partial file of a download that is cancelled (running, paused or reconnecting), of an offer ended with Discard Download, of an older release at the same address once the newer one starts, and one that newer resume data replaces.
+  - **Kept:** the partial file of a download that is paused, reconnecting, failed with an offer to resume, or cut short by quitting.
+  - **Nothing else.** Other programs use the same folder. A file is deleted only if this download's own resume data names it for certain and it is a regular file. If the name can't be read, macOS is asked to clean up.
+  - **A finished download that was never checked**, because Isotope quit during the check, is deleted at the next launch. The history says how much space that freed.
+  - Not covered: a partial file for which macOS gives no resume data, and what a crash or a forced quit leaves in the temporary folder. macOS clears that folder itself.
