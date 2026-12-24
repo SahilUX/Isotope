@@ -150,7 +150,8 @@ final class DownloadConcurrencyTests: XCTestCase {
         first.context = DownloadContext(driveID: UUID(), driveName: "VENTOY", entryID: "a", channelID: "main",
                                         assignmentID: UUID(), version: "2")
         // The key includes the version, so it is known only now.
-        first.context?.confirmed = ConfirmedUpdate(cacheKey: first.cacheKey, hasChecksum: false, version: "2",
+        let key = first.cacheKey
+        first.context?.confirmed = ConfirmedUpdate(cacheKey: key, hasChecksum: false, version: "2",
                                                    installedFileName: "old.iso", keepsOldVersions: false,
                                                    keepsReplacedAsPinned: true, isoFolder: "ISOs")
         let iso = first

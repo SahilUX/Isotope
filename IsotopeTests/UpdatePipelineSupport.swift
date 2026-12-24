@@ -229,6 +229,13 @@ extension NSLock {
 }
 
 enum TestFiles {
+    /// What a scan of a fake drive, whose bookmark is its path, finds in its folder.
+    @Sendable static func isoNames(bookmark: Data, isoFolder: String) throws -> [String] {
+        let folder = DriveAccess.isoFolderURL(volume: URL(fileURLWithPath: String(decoding: bookmark, as: UTF8.self)), isoFolder: isoFolder)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        return DriveScan.isoFileNames(in: try FileManager.default.contentsOfDirectory(atPath: folder.path))
+    }
+
     /// A file of `size` bytes of repeatable content — big enough that a chunked
     /// copy really loops, small enough to stay instant.
     @discardableResult
