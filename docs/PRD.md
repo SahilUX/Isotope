@@ -511,3 +511,8 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - **Nothing else.** Other programs use the same folder. A file is deleted only if this download's own resume data names it for certain and it is a regular file. If the name can't be read, macOS is asked to clean up.
   - **A finished download that was never checked**, because Isotope quit during the check, is deleted at the next launch. The history says how much space that freed.
   - Not covered: a partial file for which macOS gives no resume data, and what a crash or a forced quit leaves in the temporary folder. macOS clears that folder itself.
+
+## 47. Pausing a flash's download (2026-12-24)
+
+- **F19, F79 (amended)** Pause and Resume work for a flash's download as well; the buttons were there and did nothing. A paused flash writes nothing until it is resumed, even if another drive's operation resumes the download they share. A write is never paused.
+- **F74 (amended)** If the device was disconnected at any time between the confirmation and the end of the download, the flash ends with nothing written and asks to be confirmed again, even if a stick is back at the same address: sticks of one model can look identical, and a pause has no time limit. The downloaded image is kept.

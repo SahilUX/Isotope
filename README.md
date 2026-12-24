@@ -116,7 +116,7 @@ If a registered stick later holds something else (it was re-imaged elsewhere, or
 
 ## Adding and updating
 
-An ISO you have assigned but that is not on the drive yet is something to **add**, not an update. Its button says **Add**, the counts read "1 to add", "2 updates available" or both, and the button for a whole drive reads **Add All**, **Update All** or **Add and Update All**. History and the finished notice say "added to" or "updated on" to match, and the notice about a plugged-in drive lists only ISOs that were already on it. While an ISO is downloading, its own sheet and its row's right-click menu have the same **Pause**, **Resume** and **Cancel** as Activity.
+An ISO you have assigned but that is not on the drive yet is something to **add**, not an update. Its button says **Add**, the counts read "1 to add", "2 updates available" or both, and the button for a whole drive reads **Add All**, **Update All** or **Add and Update All**. History and the finished notice say "added to" or "updated on" to match, and the notice about a plugged-in drive lists only ISOs that were already on it. While an ISO is downloading, its own sheet and its row's right-click menu have the same **Pause**, **Resume** and **Cancel** as Activity. The download for a flash can be paused too; once the drive is being written, it can only be cancelled.
 
 ---
 
@@ -249,7 +249,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 489 unit tests in `IsotopeCore`, 659 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 489 unit tests in `IsotopeCore`, 664 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 
