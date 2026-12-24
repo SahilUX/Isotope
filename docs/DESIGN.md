@@ -508,6 +508,6 @@ A cancelled waiter leaves its run at once if another one shares it, and gives ba
 
 A paused waiter gets no progress reports, and `deliver` puts the file in `ready` until the operation is resumed. The transfer is paused when no unpaused waiter is left. Pause is refused when there is no transfer to stop, also for a shared one, because a row that is checking or unpacking shows no Resume button. For the same reason the engines resume at once if `markOperationPaused` refuses.
 
-`download` also looks for unpaused waiters before and after it waits for a slot, because a cancel between two transfers finds nothing to pause. When a waiter leaves, the interrupted record of a paused or reconnecting run passes to the oldest one left.
+`download` also looks for unpaused waiters before and after it waits for a slot, and before it turns to the next mirror, because a cancel between two transfers finds nothing to pause. When a waiter leaves, the interrupted record of a paused or reconnecting run passes to the oldest one left. A call that comes while a cancelled run is still ending waits for its end and starts a new one.
 
 Known limit: a paused operation whose file is in `ready` still counts as one that will download, so the free-space check reserves its size twice until it is resumed. That can only make another download wait longer.

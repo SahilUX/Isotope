@@ -407,12 +407,16 @@ actor DownloadManager: ISOProviding {
         let key = request.cacheKey
 
         let operationID = request.operationID ?? UUID()
-        // Fast path: already cached and verified (PRD F20).
-        if inFlight[key] == nil, let ready = await cachedISO(for: request) {
-            progress(.cached, TransferProgress(completedBytes: ready.sizeBytes,
-                                               totalBytes: ready.sizeBytes))
-            return ready
-        }
+        repeat {
+            // A cancelled run is no use to a new caller. Wait until it is gone.
+            while cancelledKeys.contains(key), let dying = inFlight[key] { _ = await dying.result }
+            // Fast path: already cached and verified (PRD F20).
+            if inFlight[key] == nil, let ready = await cachedISO(for: request) {
+                progress(.cached, TransferProgress(completedBytes: ready.sizeBytes,
+                                                   totalBytes: ready.sizeBytes))
+                return ready
+            }
+        } while cancelledKeys.contains(key) && inFlight[key] != nil
 
         if cancelledEarly.remove(operationID) != nil { throw DownloadError.cancelled }
 
@@ -880,6 +884,10 @@ actor DownloadManager: ISOProviding {
                 return (file, url)
             } catch is FailOver {
                 if cancelledKeys.contains(key) { throw DownloadError.cancelled }
+                if isWantedOnlyByPaused(key) {
+                    pausedKeys.insert(key)
+                    throw DownloadPause(resumeData: nil)
+                }
             }
         }
         throw DownloadError.transport("No download source was available.")

@@ -985,6 +985,28 @@ final class DownloadHoldTests: XCTestCase {
         await fulfillment(of: [ended], timeout: 5)
     }
 
+    func testADriveThatJoinsWhileTheLastOneIsBeingCancelledGetsItsOwnDownload() async throws {
+        let transport = ScriptedTransport(folder: root)
+        let stopping = TestGate()
+        transport.set(beforeHandingOver: { await stopping.wait() })
+        transport.script("shared.iso", [.hold(at: 5), .deliver])
+        let manager = DownloadManager(cache: ISOCache(locations: locations), locations: locations,
+                                      hashing: CryptoKitHashing(), transport: transport, probesMirrors: false)
+        var iso = request("shared.iso")
+        let first = UUID()
+        iso.operationID = first
+        let cancelled = Task { [iso] in try await manager.ensureLocalISO(iso) { _, _ in } }
+        await waitUntil { transport.starts("shared.iso").count == 1 }
+        await manager.cancel(cacheKey: iso.cacheKey, operationID: first)
+        iso.operationID = UUID()
+        let joined = Task { [iso] in try await manager.ensureLocalISO(iso) { _, _ in } }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        stopping.open()
+        await assertCancelled(cancelled)
+        _ = try await joined.value
+        XCTAssertEqual(transport.starts("shared.iso").count, 2)
+    }
+
     func testAQueuedDownloadThatOnlyPausedOnesWantDoesNotStart() async throws {
         // The server refuses the partial file, so the download queues for a fresh start.
         let transport = RefusingTransport()
