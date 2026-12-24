@@ -62,7 +62,7 @@ final class UpdateEngineTests: XCTestCase {
                            isReadOnly: false, isRemovable: true)
             },
             bookmark: { _ in Data(volumePath.utf8) },
-            listISOs: { _, _ in [] })
+            listISOs: TestFiles.isoNames)
 
         await store.loadAtLaunch()
         store.addCustomEntry(CatalogEntry(

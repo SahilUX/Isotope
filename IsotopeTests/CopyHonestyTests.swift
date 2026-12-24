@@ -49,6 +49,15 @@ final class CopyHonestyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: destination), try Data(contentsOf: source))
     }
 
+    /// Pulled out between creating the partial file and opening it.
+    func testADriveGoneBeforeTheFirstByteIsReportedAsDisconnected() {
+        XCTAssertThrowsError(try ChunkedCopy.run(from: root.appendingPathComponent("missing.iso"),
+                                                 to: root.appendingPathComponent("dest.iso"),
+                                                 control: { .driveGone }, progress: { _ in })) { error in
+            XCTAssertEqual(error as? ChunkedCopy.Failure, .driveGone)
+        }
+    }
+
     // MARK: - The flush is part of the copy
 
     func testTheFlushIsAnnouncedBeforeItHappens() throws {

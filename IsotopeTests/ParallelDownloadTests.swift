@@ -50,7 +50,7 @@ final class ParallelDownloadTests: XCTestCase {
                            isReadOnly: false, isRemovable: true)
             },
             bookmark: { url in Data(url.path.utf8) },
-            listISOs: { _, _ in [] })
+            listISOs: TestFiles.isoNames)
         store.notifications = RecordingNotificationService()
         await store.loadAtLaunch()
         var drives: [UUID] = []
