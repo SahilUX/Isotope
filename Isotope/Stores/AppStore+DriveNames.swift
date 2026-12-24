@@ -22,6 +22,14 @@ extension AppStore {
         return [size, seen].compactMap { $0 }.joined(separator: " · ")
     }
 
+    func unregisterMessage(for drive: ManagedDrive) -> String {
+        // The title's name fits another drive as well, so say which this is.
+        let which = distinction(of: drive).map { "Another drive has the same name. This is the one with: \($0). " } ?? ""
+        return which + (drive.isFlashed
+            ? "Isotope forgets this device. Nothing on it is erased or changed."
+            : "Isotope forgets this drive and its assignments. Nothing on the drive is deleted or changed.")
+    }
+
     static func sizeText(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }

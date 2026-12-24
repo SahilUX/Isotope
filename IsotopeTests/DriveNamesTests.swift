@@ -81,8 +81,7 @@ final class DriveNamesTests: XCTestCase {
         store.updateDrive(other)
         XCTAssertEqual(store.distinction(of: mine), "\(AppStore.sizeText(63_900_000_000)) · connected")
         XCTAssertEqual(store.distinction(of: other), "\(AppStore.sizeText(63_900_000_000)) · never seen")
-        XCTAssertTrue(UnregisterDriveConfirm.message(for: other, distinction: store.distinction(of: other))
-            .contains("never seen"))
+        XCTAssertTrue(store.unregisterMessage(for: other).contains("never seen"))
     }
 
     /// The hardware ID the flash code matches on stays empty for a Ventoy drive.

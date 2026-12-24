@@ -11,17 +11,9 @@ struct UnregisterDriveConfirm: View {
 
     var body: some View {
         ConfirmSheet(title: "Stop managing “\(drive.displayName)”?",
-                     message: Self.message(for: drive, distinction: store.distinction(of: drive)),
+                     message: store.unregisterMessage(for: drive),
                      confirmTitle: "Unregister",
                      onConfirm: onConfirm)
-    }
-
-    static func message(for drive: ManagedDrive, distinction: String? = nil) -> String {
-        // PRD F87: the title's name fits another drive as well, so say which.
-        let which = distinction.map { "Another drive has the same name. This is the one with: \($0). " } ?? ""
-        return which + (drive.isFlashed
-            ? "Isotope forgets this device. Nothing on it is erased or changed."
-            : "Isotope forgets this drive and its assignments. Nothing on the drive is deleted or changed.")
     }
 }
 
