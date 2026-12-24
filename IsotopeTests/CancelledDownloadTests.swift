@@ -92,6 +92,27 @@ final class CancelledDownloadTests: XCTestCase {
         XCTAssertEqual(files(in: locations.resume), ["interrupted.json"])
     }
 
+    /// The quit comes before the cancelled transfer has reported its end.
+    func testADownloadCancelledJustBeforeQuittingIsNotOfferedAgain() async throws {
+        transport.script("a.iso", [.hold(at: mb), .hold(at: 2 * mb)])
+        let manager = makeManager(), iso = request()
+        let run = await start(manager, iso)
+        await manager.pause(cacheKey: iso.cacheKey)
+        await waitUntil { self.files(in: self.locations.resume).contains("\(iso.cacheKey).resume") }
+        await manager.resume(cacheKey: iso.cacheKey)
+        await waitUntil { self.transport.starts("a.iso").count == 2 }
+
+        await manager.cancel(cacheKey: iso.cacheKey)
+        let suspended = await manager.suspendForQuit()
+        _ = await run.result
+
+        XCTAssertEqual(suspended, [])
+        await waitUntil { self.files(in: self.temporary) == self.withoutOwn }
+        XCTAssertEqual(files(in: locations.resume), ["interrupted.json"])
+        let offers = await manager.resumableDownloads()
+        XCTAssertEqual(offers.map(\.id), [])
+    }
+
     /// The pause hands over its resume data after the cancel.
     func testCancellingRightAfterAPauseLeavesNothing() async throws {
         transport.script("a.iso", [.hold(at: mb)])

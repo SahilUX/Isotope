@@ -343,7 +343,10 @@ actor DownloadManager: ISOProviding {
             pausedKeys.insert(key)
             reconnectWaits[key]?.cancel()
         }
-        let keys = activeTasks.keys.sorted()
+        // Cancelled, but its transfer has not ended yet and may not before the
+        // app is gone: nothing of it may be offered again.
+        for key in activeTasks.keys where cancelledKeys.contains(key) { dropResumable(key: key) }
+        let keys = activeTasks.keys.filter { !cancelledKeys.contains($0) }.sorted()
         guard !keys.isEmpty else { return [] }
         var collected: [(key: String, data: Data?)] = []
         for key in keys {
@@ -821,7 +824,7 @@ actor DownloadManager: ISOProviding {
         case .failure(let error):
             let nsError = error as NSError
             let data = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
-            if pauseRequested.remove(key) != nil {
+            if pauseRequested.remove(key) != nil, !cancelledKeys.contains(key) {
                 // Deliberate pause: park, keep the bytes. (`pausedKeys` may
                 // already have been cleared by a resume that beat this callback,
                 // which is why the request flag is what decides.)
