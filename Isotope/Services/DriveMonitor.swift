@@ -182,6 +182,9 @@ final class DriveMonitor {
 
     func connect(drive: ManagedDrive, info: VolumeInfo) {
         store.markConnected(drive, info: info)
+        // PRD F88: the device is usually listed before its volume mounts, so the
+        // list may not know yet which stick this volume is on.
+        if store.stickIdentity(forVolumeUUID: drive.volumeUUID) == nil { refreshDevices() }
         // DESIGN §6: `.part` leftovers from a copy that was cut short are
         // cleaned up the next time the drive shows up. Not under a running copy,
         // and not while a Ventoy read has the disk (PRD F76).
@@ -257,6 +260,7 @@ final class DriveMonitor {
     /// from fake devices.
     func applyDevices(_ attached: [FlashDevice]) {
         store.attachedDevices = attached
+        store.recordSticks()
         var attachedNow: Set<UUID> = []
         for drive in store.drives where drive.isFlashed {
             guard let device = store.attachedDevice(for: drive) else { continue }
@@ -373,7 +377,7 @@ final class DriveMonitor {
         updated.lastSeenAt = Date()
         updated.lastBSDName = device.bsdName
         updated.capacityBytes = device.sizeBytes
-        if !device.displayName.isEmpty { updated.displayName = device.displayName }
+        if !device.displayName.isEmpty { updated.volumeName = device.displayName }
         if let uuid = device.volumeUUIDs.first { updated.volumeUUID = uuid }
         if updated != drive { store.updateDrive(updated) }
         // PRD F40/F44: the stick may have been re-flashed somewhere else since

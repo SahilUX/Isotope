@@ -516,3 +516,13 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 
 - **F19, F79 (amended)** Pause and Resume work for a flash's download as well; the buttons were there and did nothing. A paused flash writes nothing until it is resumed, even if another drive's operation resumes the download they share. A write is never paused.
 - **F74 (amended)** If the device was disconnected at any time between the confirmation and the end of the download, the flash ends with nothing written and asks to be confirmed again, even if a stick is back at the same address: sticks of one model can look identical, and a pause has no time limit. The downloaded image is kept.
+
+## 48. Telling drives apart (2026-12-24)
+
+- **F87** **Drives with the same name can be told apart.** Every stick Ventoy sets up is called "Ventoy".
+  - When two registered drives show the same name, the sidebar and All Drives add the size. If the size reads the same too, the sidebar adds when each was last connected (All Drives always shows that), and then where it is mounted or its volume ID. The Unregister and update confirmations say which one they mean.
+  - Drive settings has a **Name**: a name of the user's own inside Isotope. The drive is not renamed. An empty name goes back to the drive's own, which is still followed when it changes. The flash confirmation keeps naming the device itself.
+- **F88** **A stick that was set up again can keep its entry.** Installing Ventoy again gives the volume a new UUID, so registering it used to add a second entry and leave the old one behind.
+  - Isotope remembers which stick a Ventoy drive was last seen on: USB vendor, product, serial number and capacity. It is recorded when the drive connects.
+  - When the volume being registered is on a stick another Ventoy entry was last seen on, the sheet offers **Keep Entry** (its ISOs, name and settings continue on the new volume) and **Add as New**. With several such entries, it offers the one seen last. The sheet says it *may* be the same stick, because cheap sticks of one model can share a serial number, and neither button answers to Return. Add as New checks again that the same volume is there. Nothing on the drive changes, and the next scan settles which ISOs are still there.
+  - No offer for a stick without a serial number, an entry that is connected or busy, or an entry that has not been connected since this version.
