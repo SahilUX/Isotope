@@ -138,6 +138,7 @@ enum ChunkedCopy {
             output = try FileHandle(forWritingTo: destination)
         } catch {
             try? manager.removeItem(at: destination)
+            if control() == .driveGone { throw Failure.driveGone }
             throw Failure.io(error.localizedDescription)
         }
         // PRD F65: honest progress starts here.

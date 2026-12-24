@@ -138,7 +138,7 @@ struct LiveVentoyPartitionOpener: VentoyPartitionOpening {
     /// "disk4s2" and nothing else: a whole disk, a different slice shape or a
     /// path never reaches `authopen`.
     static func devicePath(forPartition name: String) -> String? {
-        guard name.range(of: #"^disk[0-9]{1,4}s[0-9]{1,3}$"#, options: .regularExpression) != nil else { return nil }
+        guard name.range(of: #"^disk[0-9]{1,4}s[0-9]{1,3}\z"#, options: .regularExpression) != nil else { return nil }
         return "/dev/r\(name)"
     }
 
