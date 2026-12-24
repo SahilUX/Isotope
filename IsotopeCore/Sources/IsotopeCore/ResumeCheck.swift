@@ -4,8 +4,7 @@ import Foundation
 public struct ConfirmedUpdate: Hashable, Sendable {
     /// The cache key of the file to download.
     public var cacheKey: String
-    /// Without a checksum the key is only the address, which can later serve
-    /// another file.
+    /// Without one, only the address and the version say which file it is.
     public var hasChecksum: Bool
     public var version: String
     /// The ISO that was on the drive for this assignment. Nil for an addition.

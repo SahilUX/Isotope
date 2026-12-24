@@ -15,8 +15,14 @@ actor ISOCache {
         var loaded = (try? JSONStore.load(CacheIndex.self, from: locations.index)) ?? nil
             ?? CacheIndex(capacityBytes: capacityBytes)
         loaded.capacityBytes = capacityBytes
+        let unidentified = loaded.removeUnidentified()
         self.index = loaded
         try? locations.ensureDirectoriesExist()
+        guard !unidentified.isEmpty else { return }
+        for artifact in unidentified {
+            try? FileManager.default.removeItem(at: locations.isos.appendingPathComponent(artifact.fileName))
+        }
+        try? JSONStore.save(loaded, to: locations.index)
     }
 
     // MARK: - Reads
@@ -34,8 +40,9 @@ actor ISOCache {
 
     /// PRD F20 cache-hit test. A hit whose file has vanished (user emptied
     /// `~/Library/Caches`, macOS purged it) self-heals into a miss.
-    func hit(sourceURL: URL?, sha256: String?, at date: Date = Date()) -> CachedArtifact? {
-        guard let candidate = index.lookup(sourceURL: sourceURL, sha256: sha256) else { return nil }
+    func hit(sourceURL: URL?, sha256: String?, version: String? = nil,
+             at date: Date = Date()) -> CachedArtifact? {
+        guard let candidate = index.lookup(sourceURL: sourceURL, sha256: sha256, version: version) else { return nil }
         guard FileManager.default.fileExists(atPath: fileURL(candidate).path) else {
             index.remove(key: candidate.key)
             persist()
@@ -49,8 +56,9 @@ actor ISOCache {
     /// `hit`, narrowed to the ISO a copy can read (for an archive, the ISO
     /// unpacked from it) and held in the same step, so nothing can evict it
     /// before its user has it. The caller owes one `release`.
-    func holdHit(sourceURL: URL?, sha256: String?, isArchive: Bool) -> CachedArtifact? {
-        guard let found = hit(sourceURL: sourceURL, sha256: sha256) else { return nil }
+    func holdHit(sourceURL: URL?, sha256: String?, version: String? = nil,
+                 isArchive: Bool) -> CachedArtifact? {
+        guard let found = hit(sourceURL: sourceURL, sha256: sha256, version: version) else { return nil }
         let unpacked = isArchive || DownloadArtifact.isZipArchive(found.fileName)
         guard let usable = unpacked ? extracted(fromKey: found.key) : found else { return nil }
         retain(key: usable.key)
@@ -76,7 +84,7 @@ actor ISOCache {
     /// `adopt` or `release` can evict this file.
     @discardableResult
     func adopt(fileAt source: URL, key: String, fileName: String,
-               sha256: String?, sourceURL: URL?, derivedFromKey: String? = nil,
+               sha256: String?, sourceURL: URL?, derivedFromKey: String? = nil, version: String? = nil,
                holds taken: Int = 0, at date: Date = Date()) throws -> CachedArtifact {
         try locations.ensureDirectoriesExist()
         let storedName = DownloadArtifact.cacheFileName(key: key, fileName: fileName)
@@ -95,7 +103,7 @@ actor ISOCache {
         let size = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
         let artifact = CachedArtifact(key: key, fileName: storedName, sizeBytes: size,
                                       sha256: sha256, sourceURL: sourceURL,
-                                      derivedFromKey: derivedFromKey,
+                                      derivedFromKey: derivedFromKey, version: version,
                                       addedAt: date, lastUsedAt: date)
         retain(key: key, count: taken)
         let evicted = index.insert(artifact, protecting: Set(holds.keys))

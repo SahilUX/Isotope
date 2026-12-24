@@ -82,4 +82,36 @@ final class InterruptedDownloadTests: XCTestCase {
         XCTAssertNil(loaded[0].startedFromURL)
         XCTAssertEqual(loaded[0].id, "abc")
     }
+
+    // MARK: - Keys
+
+    func testOnlyARecordWithAVersionAndNoChecksumGetsANewKey() {
+        var download = record(startedFrom: nil)
+        let earlierKey = DownloadArtifact.cacheKey(sha256: nil, sourceURL: download.sourceURL, fileName: "a.iso")
+        download.id = earlierKey
+        XCTAssertEqual(download.currentID, DownloadArtifact.cacheKey(
+            sha256: nil, sourceURL: download.sourceURL, fileName: "a.iso", version: "2"))
+        XCTAssertNotEqual(download.currentID, earlierKey)
+
+        download.confirmedVersion = nil
+        XCTAssertEqual(download.currentID, earlierKey)
+        download.confirmedVersion = "2"
+        download.sha256 = "aa"
+        download.id = "sha256-aa"
+        XCTAssertEqual(download.currentID, "sha256-aa")
+    }
+
+    func testAnotherVersionAtTheSameAddressSupersedesADownloadWithoutAChecksum() {
+        var download = record(startedFrom: nil)
+        func isSuperseded(by version: String, at address: String = "https://origin.test/a.iso") -> Bool {
+            download.isSuperseded(bySourceURL: URL(string: address)!, fileName: "a.iso", version: version)
+        }
+        XCTAssertFalse(isSuperseded(by: "2"))
+        XCTAssertTrue(isSuperseded(by: "3"))
+        XCTAssertFalse(isSuperseded(by: "3", at: "https://origin.test/b.iso"))
+        download.confirmedVersion = nil
+        XCTAssertTrue(isSuperseded(by: "2"))
+        download.sha256 = "aa"
+        XCTAssertFalse(isSuperseded(by: "3"))
+    }
 }

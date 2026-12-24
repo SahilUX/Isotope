@@ -583,6 +583,7 @@ extension AppStore {
             if request.localFile == nil, let key = UpdateEngine.cacheKey(for: request.release) {
                 interruptedDownloads.removeAll { $0.id == key }
             }
+            refreshInterruptedDownloads()
             let verified = flashed.verified ? " (verified)" : ""
             // PRD F73: name the mirror when one was used.
             let mirror = flashed.mirrorHost.map { " · downloaded from \($0)" } ?? ""
