@@ -359,6 +359,12 @@ actor DownloadManager: ISOProviding {
             collected.append((key, data))
         }
         for (key, data) in collected {
+            // Cancelled while its resume data was on the way.
+            if cancelledKeys.contains(key) {
+                dropResumable(key: key)
+                discardPartial(data)
+                continue
+            }
             if let data { storeResumeDataSync(data, key: key) }
             guard let request = activeRequests[key] else { continue }
             interrupted[key] = interruptedRecord(request: request,
@@ -366,7 +372,7 @@ actor DownloadManager: ISOProviding {
                                                  paused: true)
         }
         persistInterrupted()
-        return collected.map(\.key)
+        return collected.map(\.key).filter { !cancelledKeys.contains($0) }
     }
 
     // MARK: - Main entry point
