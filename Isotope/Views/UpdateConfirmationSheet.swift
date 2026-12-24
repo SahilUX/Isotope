@@ -17,7 +17,8 @@ struct UpdateConfirmationSheet: View {
 
     var body: some View {
         BrandSheet(title, subtitle: subtitle, width: 460) {
-            if let which = store.drive(id: plan.driveID).flatMap({ store.distinction(of: $0) }) {
+            if let id = plan.items.first?.driveID, let drive = store.drive(id: id),
+               let which = store.distinction(of: drive) {
                 HelpText("Another drive is called “\(plan.driveName)” too. This is the one with: \(which).")
             }
             VStack(alignment: .leading, spacing: Space.l) {
