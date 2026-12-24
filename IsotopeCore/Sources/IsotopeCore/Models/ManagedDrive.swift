@@ -9,7 +9,13 @@ import Foundation
 public struct ManagedDrive: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID
     public var volumeUUID: String
-    public var displayName: String
+    /// The volume's (or, for a flashed drive, the device's) own name, taken
+    /// over each time the drive connects. Stored as `displayName`, the key every
+    /// `drives.json` has.
+    public var volumeName: String
+    /// PRD F87: the name the user gave the drive inside Isotope. Never written
+    /// to the drive.
+    public var customName: String?
     /// Security-scoped bookmark granting access to the volume (PRD F1).
     /// Empty for flashed drives: they are written through the raw device, and
     /// no folder is ever chosen for them (PRD F28).
@@ -36,16 +42,23 @@ public struct ManagedDrive: Codable, Identifiable, Hashable, Sendable {
     /// (`UpdateAnnouncement.id`), so each is announced once. Nil in files
     /// written before it existed.
     public var announcedReleases: [String]?
+    /// PRD F88: the stick a Ventoy drive was last seen on, to recognise it after
+    /// Ventoy is installed again. Kept apart from `hardwareID`, by which the
+    /// flash code finds the device to erase.
+    public var stick: StickIdentity?
 
     public init(id: UUID = UUID(), volumeUUID: String, displayName: String, bookmark: Data,
                 isoFolder: String = "", keepOldVersions: Bool = false,
                 assignments: [Assignment] = [], lastSeenAt: Date? = nil,
                 capacityBytes: Int64? = nil, kind: DriveKind = .ventoy,
                 hardwareID: HardwareID? = nil, lastBSDName: String? = nil,
-                flashFailure: FlashFailure? = nil) {
+                flashFailure: FlashFailure? = nil, customName: String? = nil,
+                stick: StickIdentity? = nil) {
         self.id = id
         self.volumeUUID = volumeUUID
-        self.displayName = displayName
+        self.volumeName = displayName
+        self.customName = customName
+        self.stick = stick
         self.bookmark = bookmark
         self.isoFolder = isoFolder
         self.keepOldVersions = keepOldVersions
@@ -58,6 +71,13 @@ public struct ManagedDrive: Codable, Identifiable, Hashable, Sendable {
         self.flashFailure = flashFailure
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, volumeUUID
+        case volumeName = "displayName"
+        case customName, bookmark, isoFolder, keepOldVersions, assignments, lastSeenAt, capacityBytes
+        case kind, hardwareID, lastBSDName, flashFailure, announcedReleases, stick
+    }
+
     /// Written by hand rather than synthesised: a synthesised decoder does not
     /// fall back to a property's default value, so every `drives.json` written
     /// before v1.1 — which has no `kind` at all — would fail to load
@@ -66,7 +86,9 @@ public struct ManagedDrive: Codable, Identifiable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         volumeUUID = try c.decode(String.self, forKey: .volumeUUID)
-        displayName = try c.decode(String.self, forKey: .displayName)
+        volumeName = try c.decode(String.self, forKey: .volumeName)
+        customName = try c.decodeIfPresent(String.self, forKey: .customName)
+        stick = try c.decodeIfPresent(StickIdentity.self, forKey: .stick)
         bookmark = try c.decodeIfPresent(Data.self, forKey: .bookmark) ?? Data()
         isoFolder = try c.decodeIfPresent(String.self, forKey: .isoFolder) ?? ""
         keepOldVersions = try c.decodeIfPresent(Bool.self, forKey: .keepOldVersions) ?? false
@@ -82,6 +104,9 @@ public struct ManagedDrive: Codable, Identifiable, Hashable, Sendable {
 }
 
 public extension ManagedDrive {
+    /// The name shown everywhere: the user's own, or the volume's.
+    var displayName: String { customName ?? volumeName }
+
     var isFlashed: Bool { kind == .flashed }
 
     /// PRD F26: the one assignment a flashed drive carries.

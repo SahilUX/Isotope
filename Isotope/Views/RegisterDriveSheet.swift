@@ -24,6 +24,22 @@ struct RegisterDriveSheet: View {
     /// check, waiting for "Register Anyway" or "Cancel".
     @State private var doubtfulVolume: DoubtfulVolume?
 
+    /// PRD F88: the chosen volume is on a stick that is already in the list
+    /// under its volume from before, waiting for the user's choice.
+    @State private var reinstalled: ReinstalledVolume?
+
+    private struct ReinstalledVolume: Equatable {
+        var url: URL
+        var volumeName: String
+        var earlier: ManagedDrive
+
+        var message: String {
+            let count = earlier.assignments.count
+            let seen = earlier.lastSeenAt.map { ", last seen \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
+            return "“\(volumeName)” is on the same stick as “\(earlier.displayName)” (\(count) ISO\(count == 1 ? "" : "s")\(seen)), which was probably set up again. Keep that entry with its ISOs and settings, or add a new one. Nothing on the drive is changed."
+        }
+    }
+
     private struct DoubtfulVolume: Equatable {
         var url: URL
         var volumeUUID: String
@@ -66,6 +82,10 @@ struct RegisterDriveSheet: View {
                 Callout(kind: .warning, title: doubtfulVolume.title, message: doubtfulVolume.message)
             }
 
+            if kind == .ventoy, let reinstalled {
+                Callout(kind: .warning, title: "You registered this stick before", message: reinstalled.message)
+            }
+
             if let error {
                 Callout(kind: .failure, title: error)
             }
@@ -74,7 +94,15 @@ struct RegisterDriveSheet: View {
                 .buttonStyle(.plainAction)
                 .keyboardShortcut(.cancelAction)
             Spacer()
-            if kind == .ventoy, let doubtfulVolume {
+            if kind == .ventoy, let reinstalled {
+                Button("Add as New") { registerVentoyVolume(at: reinstalled.url) }
+                    .buttonStyle(.plainAction)
+                Button("Keep Entry") {
+                    registerVentoyVolume(at: reinstalled.url, carryingOver: reinstalled.earlier.id)
+                }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.primary)
+            } else if kind == .ventoy, let doubtfulVolume {
                 // No default shortcut: Return must not register past a warning.
                 Button("Register Anyway") {
                     checkAndRegister(doubtfulVolume.url, warnedAbout: doubtfulVolume.volumeUUID)
@@ -90,6 +118,7 @@ struct RegisterDriveSheet: View {
         .onAppear { monitor.refreshDevices() }
         .onChange(of: kind) { _, _ in
             doubtfulVolume = nil
+            reinstalled = nil
             error = nil
         }
         .onChange(of: selectedDevice) { _, deviceID in preselectDetectedImage(deviceID: deviceID) }
@@ -329,6 +358,13 @@ struct RegisterDriveSheet: View {
                 AccessibilityNotification.Announcement("\(doubtful.title). \(doubtful.message)").post()
                 return
             }
+            doubtfulVolume = nil
+            if let earlier = store.earlierRegistration(forVolumeUUID: check.volumeUUID) {
+                let found = ReinstalledVolume(url: url, volumeName: check.volumeName, earlier: earlier)
+                reinstalled = found
+                AccessibilityNotification.Announcement(found.message).post()
+                return
+            }
             registerVentoyVolume(at: url)
         } catch {
             doubtfulVolume = nil
@@ -336,15 +372,16 @@ struct RegisterDriveSheet: View {
         }
     }
 
-    private func registerVentoyVolume(at url: URL) {
+    private func registerVentoyVolume(at url: URL, carryingOver earlierID: UUID? = nil) {
         error = nil
         do {
-            let drive = try store.registerDrive(at: url)
+            let drive = try store.registerDrive(at: url, carryingOver: earlierID)
             requestNotificationPermission()
             monitor.rescan(driveID: drive.id)
             store.selection = .drive(drive.id)
             dismiss()
         } catch {
+            reinstalled = nil
             self.error = error.localizedDescription
         }
     }

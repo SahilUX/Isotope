@@ -181,7 +181,11 @@ private struct DriveRow: View {
     private var subtitle: String {
         let kind = drive.isFlashed ? "Flashed" : "Ventoy"
         let count = drive.assignments.count
-        let assignments = drive.isFlashed ? kind : "\(kind) · \(count) ISO\(count == 1 ? "" : "s")"
+        var assignments = drive.isFlashed ? kind : "\(kind) · \(count) ISO\(count == 1 ? "" : "s")"
+        // PRD F87: the date is on every row; a name used twice needs the size as well.
+        if store.distinction(of: drive) != nil, let bytes = drive.capacityBytes {
+            assignments = "\(AppStore.sizeText(bytes)) · \(assignments)"
+        }
         if store.isConnected(drive) { return "\(assignments) · Connected" }
         guard let seen = drive.lastSeenAt else { return "\(assignments) · Never seen" }
         return "\(assignments) · Last seen \(seen.formatted(date: .abbreviated, time: .shortened))"

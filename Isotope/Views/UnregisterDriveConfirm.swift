@@ -5,20 +5,23 @@ import SwiftUI
 /// sheet and from the sidebar row's context menu. Unregistering only forgets
 /// the drive; nothing on it is deleted, erased or changed.
 struct UnregisterDriveConfirm: View {
+    @Environment(AppStore.self) private var store
     let drive: ManagedDrive
     let onConfirm: () -> Void
 
     var body: some View {
         ConfirmSheet(title: "Stop managing “\(drive.displayName)”?",
-                     message: Self.message(for: drive),
+                     message: Self.message(for: drive, distinction: store.distinction(of: drive)),
                      confirmTitle: "Unregister",
                      onConfirm: onConfirm)
     }
 
-    static func message(for drive: ManagedDrive) -> String {
-        drive.isFlashed
+    static func message(for drive: ManagedDrive, distinction: String? = nil) -> String {
+        // PRD F87: the title's name fits another drive as well, so say which.
+        let which = distinction.map { "Another drive has the same name. This is the one with: \($0). " } ?? ""
+        return which + (drive.isFlashed
             ? "Isotope forgets this device. Nothing on it is erased or changed."
-            : "Isotope forgets this drive and its assignments. Nothing on the drive is deleted or changed."
+            : "Isotope forgets this drive and its assignments. Nothing on the drive is deleted or changed.")
     }
 }
 

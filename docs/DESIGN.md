@@ -459,3 +459,11 @@ The hold is **not** released by an unplug, unmount or unregister. Those forget t
 **Pause.** `ISOProviding.pause` says whether it paused anything, and the operation is marked paused only then. Progress reports travel on their own tasks and may arrive late: `updateOperationProgress` ignores a download report once the operation is waiting, copying or over, and `updateOperationPhase` ignores any phase once it is over.
 
 **Part files.** A mount runs `PartFileCleanup` in the same main-actor step that marks the drive connected, so an operation that finds the drive connected in its turn starts after the clean-up. The gap was a turn that read its snapshot just before an unplug and replug. `DriveMonitor` now skips the clean-up while an operation on that drive is copying or finishing, a phase the engine enters before it creates the file; a leftover it skips is removed at the next connect.
+
+## 30. Drive names and sticks (implements PRD F87, F88)
+
+`ManagedDrive.volumeName` holds the volume's name under the old JSON key `displayName`, so older files load and an older build still reads a name. `customName` is a new optional key. `displayName` is computed from the two, which is why no view had to change.
+
+`ManagedDrive.stick` (`StickIdentity`, optional) is separate from `hardwareID` on purpose. `DeviceEnumerator.device(matching:)` finds the device to flash by `hardwareID`, and some of its callers do not ask for the drive's kind, so filling that field for Ventoy drives would change what may be registered and flashed. `StickIdentity.isSameStick` is stricter than `HardwareID.matches`: it needs a serial number and the device's capacity. The stick is taken from the attached device that reports the volume's UUID, and from none if two do. A volume can mount before its device is listed, so `DriveMonitor.applyDevices` records it as well as `markConnected`.
+
+Carrying over changes the entry's volume UUID and bookmark and checks again that the entry is on this stick, not connected and not busy.
