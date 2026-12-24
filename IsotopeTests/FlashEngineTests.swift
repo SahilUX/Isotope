@@ -89,6 +89,52 @@ final class FlashEngineTests: XCTestCase {
                                             volumeMountPoints: mount.map { [$0] } ?? [])]
     }
 
+    /// The buttons, as Activity presses them: the download is held and carries on,
+    /// and nothing is written meanwhile.
+    func testAFlashsDownloadCanBePausedAndResumed() async throws {
+        let (store, drive) = await makeStore()
+        let provider = GatedISOProvider(file: isoURL)
+        let io = FakeFlashDeviceIO(description: device())
+        let engine = FlashEngine(store: store, downloads: provider, io: io, hashing: store.hashing)
+        store.flashEngine = engine
+        let flash = request(drive: drive)
+        await engine.setChunkSize(64 * 1024)
+        await engine.enqueue(flash)
+        await waitUntil { !provider.started.isEmpty && store.operations.first?.phase == .downloading }
+        XCTAssertEqual(store.operations.first?.canPause, true)
+
+        store.pauseOperation(id: flash.id)
+        await waitUntil { store.operations.first?.isPaused == true }
+        XCTAssertEqual(io.unmountCount, 0)
+        XCTAssertTrue(io.written.isEmpty)
+
+        store.resumeOperation(id: flash.id)
+        await waitUntil { store.operations.first?.isPaused == false }
+        XCTAssertEqual(provider.resumedKeys, provider.started)
+        provider.release()
+        await engine.drain()
+        XCTAssertEqual(store.operations.first?.phase, .completed)
+    }
+
+    /// Once the image is there, the same download may belong to another drive.
+    func testPauseAndCancelDuringTheWriteLeaveTheDownloadAlone() async throws {
+        let (store, drive) = await makeStore()
+        let provider = FakeISOProvider(behaviour: .file(isoURL))
+        let io = FakeFlashDeviceIO(description: device())
+        let engine = FlashEngine(store: store, downloads: provider, io: io, hashing: store.hashing)
+        let flash = request(drive: drive)
+        io.set(beforeOpen: {
+            await engine.pause(operationID: flash.id)
+            await engine.cancel(operationID: flash.id)
+        })
+        await run(engine, flash)
+        XCTAssertEqual(provider.pausedKeys, [])
+        XCTAssertEqual(provider.cancelledKeys, [])
+        XCTAssertEqual(store.operations.first?.isPaused, false)
+        XCTAssertEqual(store.operations.first?.isActive, false)
+        XCTAssertFalse(io.finished)
+    }
+
     func testLocalFlashUsesOwnImageAndPreservesItWithoutCacheAccess() async throws {
         let (store, drive) = await makeStore()
         attachLocalDevice(to: store)

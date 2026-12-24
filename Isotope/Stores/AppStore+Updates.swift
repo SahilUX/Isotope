@@ -477,13 +477,21 @@ extension AppStore {
     }
 
     func pauseOperation(id: UUID) {
-        guard let engine = updateEngine else { return }
-        Task { await engine.pause(operationID: id) }
+        let updates = updateEngine
+        let flashes = flashEngine
+        Task {
+            await updates?.pause(operationID: id)
+            await flashes?.pause(operationID: id)
+        }
     }
 
     func resumeOperation(id: UUID) {
-        guard let engine = updateEngine else { return }
-        Task { await engine.resume(operationID: id) }
+        let updates = updateEngine
+        let flashes = flashEngine
+        Task {
+            await updates?.resume(operationID: id)
+            await flashes?.resume(operationID: id)
+        }
     }
 
     func clearFinishedOperations() {

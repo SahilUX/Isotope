@@ -145,6 +145,8 @@ actor FlashEngine {
 
     private var chains: [UUID: Task<Void, Never>] = [:]
     private var cancellations: [UUID: CancellationFlag] = [:]
+    /// Set only while `DownloadManager` is working for the flash, so Pause and
+    /// Cancel cannot reach another operation's download of the same image.
     private var cacheKeys: [UUID: String] = [:]
     /// Queued behind another flash of the same drive and not started yet, so a
     /// cancel can end it on the spot.
@@ -188,6 +190,20 @@ actor FlashEngine {
             return
         }
         if let key = cacheKeys[operationID] { await downloads.cancel(cacheKey: key) }
+    }
+
+    /// Only the download can be paused: once it is over there is no key, and a
+    /// write that has begun is never held half done.
+    func pause(operationID: UUID) async {
+        guard let key = cacheKeys[operationID], await downloads.pause(cacheKey: key),
+              cacheKeys[operationID] != nil else { return }
+        await store.markOperationPaused(id: operationID, paused: true)
+    }
+
+    func resume(operationID: UUID) async {
+        guard let key = cacheKeys[operationID] else { return }
+        await downloads.resume(cacheKey: key)
+        await store.markOperationPaused(id: operationID, paused: false)
     }
 
     // MARK: One flash
@@ -280,6 +296,7 @@ actor FlashEngine {
                     store.updateOperationProgress(id: operationID, stage: stage, progress: progress)
                 }
             }
+            cacheKeys[request.id] = nil
         }
         var flashed = false
         defer {

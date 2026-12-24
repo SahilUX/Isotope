@@ -157,16 +157,19 @@ final class GatedISOProvider: ISOProviding, @unchecked Sendable {
     private var released = false
     private var _started: [String] = []
     private var _cancelledKeys: [String] = []
+    private var _resumedKeys: [String] = []
 
     init(file: URL) { self.file = file }
 
     /// Cache keys whose download has begun, in order.
     var started: [String] { lock.withLock { _started } }
     var cancelledKeys: [String] { lock.withLock { _cancelledKeys } }
+    var resumedKeys: [String] { lock.withLock { _resumedKeys } }
 
     func ensureLocalISO(_ request: ISORequest,
                         progress: @escaping @Sendable (DownloadStage, TransferProgress) -> Void)
         async throws -> LocalISO {
+        progress(.downloading, TransferProgress(completedBytes: 0, totalBytes: nil))
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let proceed = lock.withLock {
                 _started.append(request.cacheKey)
@@ -194,7 +197,7 @@ final class GatedISOProvider: ISOProviding, @unchecked Sendable {
     @discardableResult
     func endUse(cacheKey: String, discard: Bool) async -> Int64 { 0 }
     func pause(cacheKey: String) async -> Bool { lock.withLock { waiters[cacheKey] != nil } }
-    func resume(cacheKey: String) async {}
+    func resume(cacheKey: String) async { lock.withLock { _resumedKeys.append(cacheKey) } }
     func cancel(cacheKey: String) async {
         let waiter = lock.withLock {
             _cancelledKeys.append(cacheKey)
