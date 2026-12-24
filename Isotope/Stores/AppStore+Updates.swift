@@ -185,6 +185,9 @@ struct UpdatePlanItem: Identifiable, Sendable {
     /// Update rather than in the ISO.
     var isBuildOnlyDifference = false
     var isoFolder = ""
+    /// Another assignment holds a file under the new one's name, whichever ISO
+    /// it is.
+    var newNameIsHeld = false
     /// Another assignment that holds a different ISO under the new one's name.
     var nameHolder: NameHolder?
     /// PRD F78: nothing is installed for this assignment, so this adds an ISO
@@ -283,9 +286,16 @@ extension AppStore {
                 driveKeepsOldVersions: drive.keepOldVersions,
                 isBuildOnlyDifference: staleness(of: assignment, on: drive) == .buildBehind,
                 isoFolder: drive.isoFolder,
+                newNameIsHeld: isHeld(DownloadArtifact.placedFileName(for: release), on: drive.id,
+                                      besides: assignment.id),
                 nameHolder: nameHolder(for: release, on: drive, besides: assignment))
         }
         return UpdatePlan(items: items, driveName: drive.displayName)
+    }
+
+    private func isHeld(_ fileName: String?, on driveID: UUID, besides assignmentID: UUID) -> Bool {
+        guard let fileName else { return false }
+        return updateSnapshot(driveID: driveID, assignmentID: assignmentID)?.isHeldByAnother(fileName) ?? false
     }
 
     /// Nil also when the file is the same ISO, placed by Isotope for a second
@@ -329,6 +339,7 @@ extension AppStore {
                           channelID: item.channelID, title: item.title, release: item.release,
                           installedFileName: item.installedFileName,
                           replacesFileName: item.replacesFileName,
+                          newNameWasHeld: item.newNameIsHeld,
                           keepsOldVersions: item.driveKeepsOldVersions, isoFolder: item.isoFolder,
                           keepReplacedAsPinned: item.keepReplacedAsPinned)
         }
@@ -351,7 +362,9 @@ extension AppStore {
                                     channelID: item.channelID, title: item.title,
                                     release: item.release,
                                     installedFileName: item.installedFileName,
-                                    replacesFileName: item.replacesFileName)
+                                    replacesFileName: item.replacesFileName,
+                                    newNameWasHeld: isHeld(found.fileName, on: item.driveID, besides: item.id),
+                                    isoFolder: item.isoFolder)
         guard admitUpdate(request) else { return false }
         let engine = updateEngine
         launchAdmitted([request.id], work: engine.map { engine in
@@ -454,6 +467,8 @@ extension AppStore {
                                     release: release,
                                     installedFileName: item.installedFileName,
                                     replacesFileName: item.replacesFileName,
+                                    newNameWasHeld: isHeld(DownloadArtifact.placedFileName(for: release),
+                                                           on: item.driveID, besides: item.id),
                                     keepsOldVersions: item.driveKeepsOldVersions, isoFolder: item.isoFolder,
                                     keepReplacedAsPinned: item.keepReplacedAsPinned)
         guard admitUpdate(request) else { return false }
@@ -550,6 +565,7 @@ extension AppStore {
                                           title: title(for: assignment), release: release,
                                           installedFileName: confirmed.installedFileName,
                                           replacesFileName: confirmed.replacesFileName,
+                                          newNameWasHeld: plan.items.first?.newNameIsHeld ?? false,
                                           keepsOldVersions: confirmed.keepsOldVersions,
                                           isoFolder: confirmed.isoFolder,
                                           keepReplacedAsPinned: confirmed.keepsReplacedAsPinned))
@@ -662,6 +678,7 @@ extension AppStore {
                                    bookmark: drive.bookmark,
                                    isoFolder: drive.isoFolder,
                                    keepOldVersions: drive.keepOldVersions,
+                                   hasAssignment: assignment != nil,
                                    installed: assignment?.installed,
                                    assignmentIsPinned: assignment?.isPinned ?? false,
                                    otherFileNames: others.compactMap(\.installed?.fileName),
@@ -824,7 +841,12 @@ extension AppStore {
     private func applyPlacement(_ placed: PlacedISO, request: UpdateRequest) {
         guard var drive = drive(id: request.driveID),
               let index = drive.assignments.firstIndex(where: { $0.id == request.assignmentID })
-        else { return }
+        else {
+            // Removed after the old ISO had to go first: the new one is listed
+            // with the files nobody tracks.
+            if !request.isLocalFile { scanAndReconcile(driveID: request.driveID) }
+            return
+        }
         drive.assignments[index].installed = InstalledISO(fileName: placed.fileName,
                                                           version: placed.version,
                                                           placedByApp: true,
