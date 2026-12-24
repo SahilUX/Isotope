@@ -121,6 +121,8 @@ extension AppStore {
         return DeviceEnumerator.device(matching: drive, in: attachedDevices)
     }
 
+    func isAttached(driveID: UUID) -> Bool { drive(id: driveID).flatMap(attachedDevice(for:)) != nil }
+
     /// Devices that are eligible and not already registered — the registration
     /// picker's list (PRD F28).
     func registrableDevices() -> [FlashDevice] {
@@ -549,8 +551,8 @@ extension AppStore {
 
     // MARK: Engine callbacks
 
-    /// The image of a paused flash has arrived, because another operation
-    /// resumed the download they share. Its row stays "Paused", with Resume.
+    /// The image of a paused flash has arrived, because the pause came as the
+    /// download ended. Its row stays "Paused", with Resume.
     func holdPausedFlash(id: UUID) {
         mutateFlashOperation(id: id) { operation in
             operation.isHeldAfterDownload = true
@@ -682,18 +684,21 @@ extension AppStore {
     /// PRD F23 for flashed drives: `diskutil eject`, since there may be no
     /// mounted volume to unmount at all.
     func ejectFlashedDrive(driveID: UUID) {
-        guard let drive = drive(id: driveID), !hasOperationsInFlight(drive),
+        guard let drive = drive(id: driveID), !hasOperationsInFlight(drive), !ejectingDrives.contains(driveID),
               let device = attachedDevice(for: drive) else { return }
-        let wasOffered = flashEjectOffers.remove(driveID) != nil
+        flashEjectOffers.remove(driveID)
         flashEjectFailures[driveID] = nil
+        ejectingDrives.insert(driveID)
         let eject = ejectDevice
         Task {
             do {
                 try await Task.detached { try eject(device.bsdName) }.value
             } catch {
-                flashEjectFailures[driveID] = "\(error.localizedDescription) Don’t unplug it yet: close what is using it and try again."
-                if wasOffered { flashEjectOffers.insert(driveID) }
+                if isAttached(driveID: driveID) {
+                    flashEjectFailures[driveID] = "\(error.localizedDescription) Don’t unplug it yet: close what is using it and try again."
+                }
             }
+            ejectingDrives.remove(driveID)
         }
     }
 

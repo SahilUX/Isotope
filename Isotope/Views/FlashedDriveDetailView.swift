@@ -78,7 +78,8 @@ struct FlashedDriveDetailView: View {
         } trailing: {
             Button("Eject") { store.ejectFlashedDrive(driveID: drive.id) }
                 .buttonStyle(.plainAction)
-                .disabled(device == nil || store.hasOperationsInFlight(drive))
+                .disabled(device == nil || store.hasOperationsInFlight(drive)
+                          || store.ejectingDrives.contains(drive.id))
                 .help(store.hasOperationsInFlight(drive) ? store.busyReason(for: drive) : "")
             Button("Rescan") {
                 monitor.refreshDevices()

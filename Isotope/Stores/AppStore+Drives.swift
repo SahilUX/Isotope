@@ -277,6 +277,7 @@ extension AppStore {
         isScanning.remove(id)
         pruneVentoyVersions()
         flashEjectOffers.remove(id)
+        flashEjectFailures[id] = nil
         if selection == .drive(id) { selection = .drives }
     }
 

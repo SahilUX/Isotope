@@ -298,8 +298,6 @@ actor DownloadManager: ISOProviding {
 
     /// Interrupted downloads with resume data still on disk, newest first. A
     /// paused or reconnecting one has a record too, but is not over.
-    var interruptedDriveNames: [String] { interrupted.values.compactMap(\.driveName).sorted() }
-
     func resumableDownloads() -> [InterruptedDownload] {
         interrupted.values
             .filter { inFlight[$0.id] == nil && FileManager.default.fileExists(atPath: resumeFileURL(key: $0.id).path) }
@@ -482,7 +480,8 @@ actor DownloadManager: ISOProviding {
 
     @discardableResult
     func pause(cacheKey: String, operationID: UUID) -> Bool {
-        guard let waiter = waiters[operationID], waiter.ready == nil else { return false }
+        guard let waiter = waiters[operationID], waiter.ready == nil,
+              inFlight[cacheKey] == waiter.run else { return false }
         if waiter.isPaused { return true }
         let isPaused = others(sharing: waiter, besides: operationID).contains { !$0.isPaused }
             ? isTransferring(cacheKey) : pause(cacheKey: cacheKey)
@@ -500,7 +499,7 @@ actor DownloadManager: ISOProviding {
         if let ready = waiter.ready {
             waiters[operationID] = nil
             waiter.continuation?.resume(returning: ready)
-        } else {
+        } else if inFlight[cacheKey] == waiter.run {
             resume(cacheKey: cacheKey)
         }
     }
@@ -512,17 +511,41 @@ actor DownloadManager: ISOProviding {
         }
         let others = others(sharing: waiter, besides: operationID)
         let isRunning = inFlight[cacheKey] == waiter.run
-        if isRunning, others.isEmpty { return cancel(cacheKey: cacheKey) }
+        if isRunning, others.isEmpty {
+            // Unpacking can't be stopped, and its file must not wait for a resume.
+            waiters[operationID]?.isPaused = false
+            return cancel(cacheKey: cacheKey)
+        }
         waiters[operationID] = nil
         waiter.continuation?.resume(throwing: DownloadError.cancelled)
         if let ready = waiter.ready {
             await cache.release(key: ready.cacheKey)
         } else if isRunning {
             callers[cacheKey, default: 1] -= 1
+            passOnRecord(key: cacheKey, from: waiter.request)
             if others.allSatisfy(\.isPaused) { pause(cacheKey: cacheKey) }
         } else {
             leftAfterTheEnd.insert(operationID)
         }
+    }
+
+    /// The record of a paused or reconnecting download names one operation. That
+    /// one has gone, so a relaunch would offer the download to the wrong drive.
+    private func passOnRecord(key: String, from request: ISORequest) {
+        guard let old = interrupted[key] else { return }
+        var record = interruptedRecord(request: activeRequests[key] ?? request, bytes: old.bytesDownloaded,
+                                       paused: old.wasPaused)
+        record.startedFromURL = old.startedFromURL
+        record.interruptedAt = old.interruptedAt
+        interrupted[key] = record
+        persistInterrupted()
+    }
+
+    /// True once everyone who still waits for the run has paused it.
+    private func isWantedOnlyByPaused(_ key: String) -> Bool {
+        guard let run = inFlight[key] else { return false }
+        let waiting = waiters.values.filter { $0.run == run }
+        return !waiting.isEmpty && waiting.allSatisfy(\.isPaused)
     }
 
     // The transfer itself, whoever waits for it.
@@ -712,6 +735,12 @@ actor DownloadManager: ISOProviding {
                 if reconnecting.contains(key) { dropResumable(key: key) }
                 throw DownloadError.cancelled
             }
+            // The last one that had not paused it left between two transfers.
+            if isWantedOnlyByPaused(key) {
+                pausedKeys.insert(key)
+                await parkUntilResumed(key: key)
+                continue
+            }
             guard await acquireSlot(key: key) else {
                 // Out of the queue without a slot: a cancel, or a pause between attempts.
                 await parkUntilResumed(key: key)
@@ -724,9 +753,11 @@ actor DownloadManager: ISOProviding {
                 if isRetry { dropResumable(key: key) }
                 throw DownloadError.cancelled
             }
-            // Paused with the slot already on its way to this retry.
-            if isRetry, pausedKeys.contains(key) {
-                reconnecting.insert(key)
+            // Paused with the slot already on its way to this retry, or left to
+            // paused ones while it queued.
+            if isRetry && pausedKeys.contains(key) || isWantedOnlyByPaused(key) {
+                pausedKeys.insert(key)
+                if isRetry { reconnecting.insert(key) }
                 releaseSlot()
                 await parkUntilResumed(key: key)
                 continue

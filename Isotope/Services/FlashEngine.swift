@@ -24,6 +24,8 @@ enum FlashError: LocalizedError, Equatable {
     case downloadFailed(String)
     case checksumMismatch(fileName: String)
     case unmountFailed(String)
+    /// It failed before the first byte went out: the device is as it was.
+    case nothingWritten(String)
     case authorization(AuthopenError)
     case deviceVanished(deviceName: String)
     case writeFailed(String)
@@ -58,6 +60,8 @@ enum FlashError: LocalizedError, Equatable {
             return "Checksum mismatch on “\(fileName)”. The download was corrupted or the source's checksum file is stale. The file was discarded and nothing was written to the device; try again."
         case .unmountFailed(let message):
             return "The device could not be unmounted, so nothing was written: \(message)"
+        case .nothingWritten(let message):
+            return "The flash could not start: \(message)\(message.hasSuffix(".") ? "" : ".") Nothing was written to the device."
         case .authorization(let error):
             return error.errorDescription
         case .deviceVanished(let name):
@@ -85,7 +89,8 @@ enum FlashError: LocalizedError, Equatable {
             return true
         case .gate, .deviceNotFound, .confirmationExpired, .deviceChanged, .deviceReconnected, .offerWithdrawn,
              .notFlashable, .noDownloadURL,
-             .downloadFailed, .checksumMismatch, .unmountFailed, .authorization, .cancelledBeforeWriting:
+             .downloadFailed, .checksumMismatch, .unmountFailed, .nothingWritten, .authorization,
+             .cancelledBeforeWriting:
             return false
         }
     }
@@ -258,8 +263,9 @@ actor FlashEngine {
             // Only the download throws it.
             await store.finishFlashOperation(request: request, result: .failure(.cancelledBeforeWriting))
         } catch {
+            // Writing and reading back only throw `FlashError`s.
             await store.finishFlashOperation(request: request,
-                                             result: .failure(.writeFailed(error.localizedDescription)))
+                                             result: .failure(.nothingWritten(error.localizedDescription)))
         }
     }
 
@@ -352,7 +358,15 @@ actor FlashEngine {
         }
         try await checkGates(request, isoSizeBytes: local.sizeBytes, recheckOffer: true)
 
-        // 4 — unmount, then write.
+        // 4 — unmount, then write. The image is opened first: one that can't be
+        //     read is no reason to touch the device.
+        let input: FileHandle
+        do {
+            input = try FileHandle(forReadingFrom: local.url)
+        } catch {
+            throw FlashError.nothingWritten(error.localizedDescription)
+        }
+        defer { try? input.close() }
         do {
             try await io.unmountDisk(bsdName: request.bsdName)
         } catch {
@@ -391,9 +405,15 @@ actor FlashEngine {
             }
             throw error
         }
-        let digest = try await writeImage(local: local, handle: handle,
+        let digest: String
+        do {
+            digest = try await writeImage(input, byteCount: local.sizeBytes, handle: handle,
                                           operationID: request.id, deviceName: request.deviceName,
                                           flag: flag)
+        } catch let error as FlashError where !error.leavesDeviceUndefined {
+            if await isStillTheConfirmedStick(request) { _ = await io.remount(bsdName: request.bsdName) }
+            throw error
+        }
 
         // 5 — read-back verification (PRD F29, Settings-controlled).
         var verified = false
@@ -460,17 +480,14 @@ actor FlashEngine {
     /// Streams the cached ISO to the device in `chunkSize` slices, hashing as it
     /// goes so verification costs one pass rather than two, and reporting
     /// bytes/speed/ETA per chunk (DESIGN §9 step 5).
-    private func writeImage(local: LocalISO, handle: FlashDeviceWriting, operationID: UUID,
+    private func writeImage(_ input: FileHandle, byteCount total: Int64, handle: FlashDeviceWriting,
+                            operationID: UUID,
                             deviceName: String, flag: CancellationFlag) async throws -> String {
         let store = self.store
         let hashing = self.hashing
         let chunkSize = self.chunkSize
-        let total = local.sizeBytes
-        let source = local.url
         do {
             return try await Task.detached(priority: .userInitiated) { () throws -> String in
-                let input = try FileHandle(forReadingFrom: source)
-                defer { try? input.close() }
                 let hasher = hashing.makeHasher()
                 let rate = FlashRateBox()
                 let throttle = ProgressThrottle()
@@ -479,7 +496,12 @@ actor FlashEngine {
                     if flag.isSet { throw written == 0 ? FlashError.cancelledBeforeWriting : .cancelled }
                     // Per-chunk pool: see `withChunkScope`.
                     let count = try withChunkScope { () throws -> Int in
-                        let chunk = try input.read(upToCount: chunkSize) ?? Data()
+                        let chunk: Data
+                        do {
+                            chunk = try input.read(upToCount: chunkSize) ?? Data()
+                        } catch where written == 0 {
+                            throw FlashError.nothingWritten(error.localizedDescription)
+                        }
                         if chunk.isEmpty { return 0 }
                         try handle.write(chunk)
                         hasher.update(chunk)
@@ -488,7 +510,7 @@ actor FlashEngine {
                     if count == 0 { break }
                     written += Int64(count)
                     guard written <= total else {
-                        throw FlashError.writeFailed("The image changed size during the flash.")
+                        throw FlashError.writeFailed("The image changed size during the flash")
                     }
                     let progress = rate.record(written: written, total: total)
                     guard throttle.shouldEmit(force: written >= total) else { continue }
@@ -496,8 +518,9 @@ actor FlashEngine {
                         store.updateOperationProgress(id: operationID, stage: nil, progress: progress)
                     }
                 }
+                guard written > 0 else { throw FlashError.nothingWritten("The image is empty.") }
                 guard written == total else {
-                    throw FlashError.writeFailed("The image changed size during the flash.")
+                    throw FlashError.writeFailed("The image changed size during the flash")
                 }
                 try handle.finish()
                 return hasher.finalizeHex()
@@ -530,10 +553,15 @@ actor FlashEngine {
         let reader: FlashDeviceReading
         do {
             reader = try await io.openForReading(bsdName: request.bsdName)
-        } catch let error as AuthopenError {
-            throw FlashError.authorization(error)
         } catch {
-            throw FlashError.verificationFailed(error.localizedDescription)
+            if flag.isSet { throw FlashError.cancelled }
+            // `AuthopenError`'s own texts are about the write, which is done.
+            switch error as? AuthopenError {
+            case nil: throw FlashError.verificationFailed(error.localizedDescription)
+            case .authorizationCancelled?:
+                throw FlashError.verificationFailed("the administrator prompt for reading it was not approved")
+            case _?: throw FlashError.verificationFailed("macOS did not let Isotope open it for reading")
+            }
         }
         let store = self.store
         let hashing = self.hashing

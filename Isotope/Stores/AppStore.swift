@@ -117,6 +117,7 @@ final class AppStore {
         didSet {
             noteDeviceListChangeForVentoyHolds()
             noteDeviceListChangeForFlashes()
+            for id in flashEjectFailures.keys where !isAttached(driveID: id) { flashEjectFailures[id] = nil }
         }
     }
     /// The whole disk each flash in flight is writing to, by operation id: the
@@ -130,6 +131,8 @@ final class AppStore {
     var flashEjectOffers: Set<UUID> = []
     /// Why the last eject of a flashed drive did not work, for its page.
     var flashEjectFailures: [UUID: String] = [:]
+    /// Flashed drives being ejected right now.
+    var ejectingDrives: Set<UUID> = []
     @ObservationIgnored var ejectDevice: @Sendable (_ bsdName: String) throws -> Void = {
         try DiskUtil.run(["eject", "/dev/\($0)"])
     }

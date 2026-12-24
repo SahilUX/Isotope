@@ -242,3 +242,49 @@ final class GatedServerProtocol: URLProtocol, @unchecked Sendable {
         return first
     }
 }
+
+/// Unpacks once the test lets it, for what happens to a download meanwhile.
+final class GatedExtractor: ArchiveExtracting, @unchecked Sendable {
+    private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
+    private var started = false
+    var hasStarted: Bool { lock.withLock { started } }
+
+    func release() { gate.signal() }
+
+    func extractISO(from archive: URL, into destination: URL) throws -> URL {
+        lock.withLock { started = true }
+        _ = gate.wait(timeout: .now() + 10)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let iso = destination.appendingPathComponent("unpacked.iso")
+        try Data("iso".utf8).write(to: iso)
+        return iso
+    }
+}
+
+/// Every transfer stays open until it is stopped, or refused by the test.
+final class RefusingTransport: DownloadTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _starts: [Transfer] = []
+    var starts: [Transfer] { lock.withLock { _starts } }
+
+    func start(_ start: TransferStart, handlers: TransferHandlers) -> ActiveTransfer {
+        let transfer = Transfer(handlers: handlers)
+        lock.withLock { _starts.append(transfer) }
+        return transfer
+    }
+
+    func discard(_ resumeData: Data) {}
+
+    func refuseFirst() {
+        starts.first?.handlers.finish(.failure(DownloadError.httpStatus(416, host: "refusing.test")))
+    }
+
+    struct Transfer: ActiveTransfer {
+        let handlers: TransferHandlers
+        func stopKeepingData(_ completion: @escaping @Sendable (Data?) -> Void) {
+            completion(nil)
+            handlers.finish(.failure(URLError(.cancelled)))
+        }
+    }
+}

@@ -507,3 +507,7 @@ The walk itself can't be tested without a Mac. `testBootVolumeResolvesToAWholeDi
 A cancelled waiter leaves its run at once if another one shares it, and gives back its place in `callers`, so that the run ends with one hold per caller that is left. If it is the last one, the transfer is cancelled as before and its error ends the wait. A waiter that leaves between the end of the run and `deliver` is remembered in `leftAfterTheEnd`, because the run has already taken its hold. A cancel that comes before the call is waiting is remembered in `cancelledEarly`.
 
 A paused waiter gets no progress reports, and `deliver` puts the file in `ready` until the operation is resumed. The transfer is paused when no unpaused waiter is left. Pause is refused when there is no transfer to stop, also for a shared one, because a row that is checking or unpacking shows no Resume button. For the same reason the engines resume at once if `markOperationPaused` refuses.
+
+`download` also looks for unpaused waiters before and after it waits for a slot, because a cancel between two transfers finds nothing to pause. When a waiter leaves, the interrupted record of a paused or reconnecting run passes to the oldest one left.
+
+Known limit: a paused operation whose file is in `ready` still counts as one that will download, so the free-space check reserves its size twice until it is resumed. That can only make another download wait longer.

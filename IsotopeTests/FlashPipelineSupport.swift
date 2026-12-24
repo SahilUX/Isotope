@@ -18,6 +18,8 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
     /// swapped at a chosen moment. Overrides the plain description when set.
     private var _descriptionByCall: (@Sendable (Int) -> FlashDeviceDescription?)?
     private var _openBehaviour: OpenBehaviour = .succeed
+    private var _readOpenError: Error?
+    private var _writeOpenError: Error?
     private var _beforeOpen: (@Sendable () async -> Void)?
     private var _afterFirstWrite: (@Sendable () -> Void)?
     /// Fails the write once this many bytes have landed (device pulled out).
@@ -47,6 +49,8 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
         lock.withLock { _descriptionByCall = descriptionByCall }
     }
     func set(openBehaviour: OpenBehaviour) { lock.withLock { _openBehaviour = openBehaviour } }
+    func set(readOpenError: Error) { lock.withLock { _readOpenError = readOpenError } }
+    func set(writeOpenError: Error) { lock.withLock { _writeOpenError = writeOpenError } }
     /// Runs while the authorisation prompt would be up.
     func set(beforeOpen: @escaping @Sendable () async -> Void) { lock.withLock { _beforeOpen = beforeOpen } }
     func set(afterFirstWrite: @escaping @Sendable () -> Void) { lock.withLock { _afterFirstWrite = afterFirstWrite } }
@@ -75,6 +79,7 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
             return _openBehaviour
         }
         if case .authorizationCancelled = behaviour { throw AuthopenError.authorizationCancelled }
+        if let error = lock.withLock({ _writeOpenError }) { throw error }
         return Writer(io: self)
     }
 
@@ -84,6 +89,7 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
             return _openBehaviour
         }
         if case .authorizationCancelled = behaviour { throw AuthopenError.authorizationCancelled }
+        if let error = lock.withLock({ _readOpenError }) { throw error }
         return Reader(bytes: readBackBytes())
     }
 

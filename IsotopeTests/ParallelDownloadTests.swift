@@ -732,9 +732,10 @@ final class DownloadHoldTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func makeManager(maxConcurrent: Int) -> DownloadManager {
+    private func makeManager(maxConcurrent: Int,
+                             extractor: ArchiveExtracting = DittoArchiveExtractor()) -> DownloadManager {
         DownloadManager(cache: ISOCache(locations: locations), locations: locations,
-                        hashing: CryptoKitHashing(), maxConcurrent: maxConcurrent,
+                        hashing: CryptoKitHashing(), extractor: extractor, maxConcurrent: maxConcurrent,
                         sessionConfiguration: GatedServer.configuration, probesMirrors: false)
     }
 
@@ -838,9 +839,10 @@ final class DownloadHoldTests: XCTestCase {
         func resume(_ index: Int) async { await manager.resume(cacheKey: key, operationID: ids[index]) }
     }
 
-    private func shareDownload() async throws -> Shared {
-        let manager = makeManager(maxConcurrent: 2)
-        var iso = request("shared.iso")
+    private func shareDownload(of name: String = "shared.iso", maxConcurrent: Int = 2,
+                               extractor: ArchiveExtracting = DittoArchiveExtractor()) async throws -> Shared {
+        let manager = makeManager(maxConcurrent: maxConcurrent, extractor: extractor)
+        var iso = request(name)
         var shared = Shared(manager: manager, key: iso.cacheKey)
         for (index, id) in shared.ids.enumerated() {
             iso.operationID = id
@@ -946,8 +948,78 @@ final class DownloadHoldTests: XCTestCase {
         let shared = try await shareDownload()
         await shared.cancel(0)
         await shared.manager.suspendForQuit()
-        let kept = await shared.manager.interruptedDriveNames
-        XCTAssertEqual(kept, ["drive 1"])
+        XCTAssertEqual(try offeredDriveNames(), ["drive 1"])
+    }
+
+    /// What a relaunch would offer.
+    private func offeredDriveNames() throws -> [String?] {
+        try XCTUnwrap(JSONStore.load([InterruptedDownload].self, from: locations.resumeManifest)).map(\.driveName)
+    }
+
+    func testTheOfferOfAPausedDownloadPassesToTheDriveThatStillWantsIt() async throws {
+        let shared = try await shareDownload()
+        _ = await shared.pause(0)
+        _ = await shared.pause(1)
+        try await waitUntilIdle(shared.manager)
+        XCTAssertEqual(try offeredDriveNames(), ["drive 0"])
+        await shared.cancel(0)
+        await assertCancelled(shared.runs[0])
+        XCTAssertEqual(try offeredDriveNames(), ["drive 1"])
+        await shared.cancel(1)
+        await assertCancelled(shared.runs[1])
+    }
+
+    func testCancellingThePausedLastOneWhileItUnpacksEndsItsWait() async throws {
+        let extractor = GatedExtractor()
+        let shared = try await shareDownload(of: "shared.iso.zip", extractor: extractor)
+        _ = await shared.pause(0)
+        GatedServer.current.gate.open()
+        await waitUntil { extractor.hasStarted }
+        await shared.cancel(1)
+        await assertCancelled(shared.runs[1])
+        await shared.cancel(0)
+        extractor.release()
+        let ended = expectation(description: "the wait of the cancelled one ends")
+        let run = shared.runs[0]
+        Task { _ = await run.result; ended.fulfill() }
+        await fulfillment(of: [ended], timeout: 5)
+    }
+
+    func testAQueuedDownloadThatOnlyPausedOnesWantDoesNotStart() async throws {
+        // The server refuses the partial file, so the download queues for a fresh start.
+        let transport = RefusingTransport()
+        let manager = DownloadManager(cache: ISOCache(locations: locations), locations: locations,
+                                      hashing: CryptoKitHashing(), maxConcurrent: 1,
+                                      transport: transport, probesMirrors: false)
+        var iso = request("shared.iso")
+        try Data("partial".utf8).write(to: locations.resume.appendingPathComponent("\(iso.cacheKey).resume"))
+        let ids = [UUID(), UUID()]
+        var runs: [Task<LocalISO, Error>] = []
+        for (index, id) in ids.enumerated() {
+            iso.operationID = id
+            runs.append(Task { [iso] in try await manager.ensureLocalISO(iso) { _, _ in } })
+            if index == 0 { await waitUntil { transport.starts.count == 1 } }
+            try await waitForCallers(index + 1, of: iso, in: manager)
+        }
+        let paused = await manager.pause(cacheKey: iso.cacheKey, operationID: ids[0])
+        XCTAssertTrue(paused)
+        let other = Task { [other = request("other.iso")] in try await manager.ensureLocalISO(other) { _, _ in } }
+        try await waitForQueue(1, in: manager)
+        transport.refuseFirst()                      // `other` gets the slot, `shared` queues
+        await waitUntil { transport.starts.count == 2 }
+        try await waitForQueue(1, in: manager)
+        await manager.cancel(cacheKey: iso.cacheKey, operationID: ids[1])
+        await assertCancelled(runs[1])
+        await manager.cancel(cacheKey: request("other.iso").cacheKey)
+        _ = await other.result
+        try await waitUntilIdle(manager)
+        XCTAssertEqual(transport.starts.count, 2, "nobody wants it now")
+
+        await manager.resume(cacheKey: iso.cacheKey, operationID: ids[0])
+        await waitUntil { transport.starts.count == 3 }
+        XCTAssertEqual(transport.starts.count, 3)
+        await manager.cancel(cacheKey: iso.cacheKey, operationID: ids[0])
+        await assertCancelled(runs[0])
     }
 
     func testACancelThatComesBeforeTheCallIsNotLost() async throws {
