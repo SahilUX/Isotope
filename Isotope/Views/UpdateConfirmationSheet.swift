@@ -24,9 +24,10 @@ struct UpdateConfirmationSheet: View {
             }
             .padding(.top, Space.s)
             ForEach(plan.nameHolders, id: \.self) { holder in
-                Callout(kind: .warning,
-                        title: holder.isKeptAsIs ? "File name already taken" : "Replaces another ISO",
-                        message: holder.message)
+                NameHolderCallout(holder: holder)
+            }
+            ForEach(plan.nameRivals, id: \.self) { rival in
+                Callout(kind: .warning, title: "Two ISOs with one file name", message: rival.message)
             }
             if plan.hasUnverified { unverifiedWarning }
             if !plan.manualItems.isEmpty { manualNotice }
@@ -117,6 +118,16 @@ struct UpdateConfirmationSheet: View {
         .buttonStyle(.primary)
         .keyboardShortcut(.defaultAction)
         .disabled(plan.automatableItems.isEmpty)
+    }
+}
+
+struct NameHolderCallout: View {
+    let holder: UpdatePlanItem.NameHolder
+
+    var body: some View {
+        Callout(kind: .warning,
+                title: holder.isKeptAsIs ? "File name already taken" : "Replaces another ISO",
+                message: holder.message)
     }
 }
 

@@ -86,13 +86,14 @@ final class MidUpdateDrive {
     func size(_ path: String) -> Int64 { TestFiles.size(volume.appendingPathComponent(path)) }
 
     /// Tracks `name`, whose old ISO is already on the drive when `old` names one.
-    func track(_ name: String, old: String? = nil, size: Int = 16) throws -> UUID {
+    /// `fileName` is what its release is called, instead of `<name>-2.iso`.
+    func track(_ name: String, old: String? = nil, size: Int = 16, fileName: String? = nil) throws -> UUID {
         store.addCustomEntry(CatalogEntry(id: name, name: name, kind: .linux, channels: [
             Channel(id: "main", name: "main", provider: .checksumFile(
                 url: URL(string: "https://example.test/SHA256SUMS")!, filePattern: name + #"-(\d+)\.iso"#))
         ], isBuiltIn: false))
         store.setRelease(Release(version: .parse("2")!, isoURL: URL(string: "https://example.test/\(name)-2.iso"),
-                                 fileName: "\(name)-2.iso", sha256: nil, sizeBytes: Int64(Self.isoSize)),
+                                 fileName: fileName ?? "\(name)-2.iso", sha256: nil, sizeBytes: Int64(Self.isoSize)),
                          for: ReleaseKey(entryID: name, channelID: "main"))
         if let old { try TestFiles.write(volume.appendingPathComponent(old), size: size) }
         let id = try XCTUnwrap(store.addAssignment(entryID: name, channelID: "main", to: driveID)).id

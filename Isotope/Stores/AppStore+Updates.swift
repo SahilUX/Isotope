@@ -102,6 +102,8 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
     var finishedAt: Date?
     /// Set once the download is identified, so pause/cancel can reach it.
     var cacheKey: String?
+    /// What `cacheKey` will be. Nil for a file the user picked.
+    var releaseCacheKey: String?
     /// Set when the download is what failed, so it can be resumed (PRD F86).
     var failedDownload: FailedDownload?
     /// PRD F78: the drive had nothing for this assignment when the work began,
@@ -185,17 +187,28 @@ struct UpdatePlanItem: Identifiable, Sendable {
     /// Update rather than in the ISO.
     var isBuildOnlyDifference = false
     var isoFolder = ""
-    /// Another assignment holds a file under the new one's name, whichever ISO
-    /// it is.
-    var newNameIsHeld = false
     /// Another assignment that holds a different ISO under the new one's name.
     var nameHolder: NameHolder?
+    /// Another update that brings a different ISO under the new one's name.
+    var nameRival: NameRival?
     /// PRD F78: nothing is installed for this assignment, so this adds an ISO
     /// rather than replacing one.
     var isAddition: Bool { installedFileName == nil }
 
-    struct NameHolder: Hashable, Sendable {
+    struct NameRival: Hashable, Sendable {
         var fileName: String
+        var title: String
+        /// It is under way already, not an item of the same confirmation.
+        var isInProgress: Bool
+
+        var message: String {
+            "\(title)\(isInProgress ? ", whose update is already under way," : "") brings a different ISO that is also called “\(fileName)”. Only the one that is copied first is placed. The other update fails, and nothing is overwritten."
+        }
+    }
+
+    struct NameHolder: Hashable, Sendable {
+        var held: HeldISO
+        var fileName: String { held.installed.fileName }
         /// The system it belongs to.
         var title: String
         /// Set to "Keep as is", so the engine refuses to replace it (PRD F33).
@@ -242,6 +255,10 @@ struct UpdatePlan: Sendable, Identifiable {
         var seen: Set<UpdatePlanItem.NameHolder> = []
         return automatableItems.compactMap(\.nameHolder).filter { seen.insert($0).inserted }
     }
+    var nameRivals: [UpdatePlanItem.NameRival] {
+        var seen: Set<UpdatePlanItem.NameRival> = []
+        return automatableItems.compactMap(\.nameRival).filter { seen.insert($0).inserted }
+    }
     var hasUnverified: Bool { automatableItems.contains { !$0.isVerifiable } }
     var isEmpty: Bool { items.isEmpty }
 }
@@ -258,7 +275,7 @@ extension AppStore {
         }
         let wanted = Set(assignmentIDs)
         // PRD F33: a pinned assignment's file is never touched, whoever asks.
-        let items = drive.assignments.filter {
+        var items = drive.assignments.filter {
             wanted.contains($0.id) && !$0.isPinned
         }.compactMap { assignment -> UpdatePlanItem? in
             guard let release = release(for: assignment) else { return nil }
@@ -286,32 +303,48 @@ extension AppStore {
                 driveKeepsOldVersions: drive.keepOldVersions,
                 isBuildOnlyDifference: staleness(of: assignment, on: drive) == .buildBehind,
                 isoFolder: drive.isoFolder,
-                newNameIsHeld: isHeld(DownloadArtifact.placedFileName(for: release), on: drive.id,
-                                      besides: assignment.id),
-                nameHolder: nameHolder(for: release, on: drive, besides: assignment))
+                nameHolder: nameHolder(of: DownloadArtifact.placedFileName(for: release), for: release,
+                                       on: drive.id, besides: assignment.id))
+        }
+        for index in items.indices where !items[index].needsManualDownload {
+            items[index].nameRival = nameRival(of: items[index], among: items[..<index])
         }
         return UpdatePlan(items: items, driveName: drive.displayName)
     }
 
-    private func isHeld(_ fileName: String?, on driveID: UUID, besides assignmentID: UUID) -> Bool {
-        guard let fileName else { return false }
-        return updateSnapshot(driveID: driveID, assignmentID: assignmentID)?.isHeldByAnother(fileName) ?? false
-    }
-
-    /// Nil also when the file is the same ISO, placed by Isotope for a second
-    /// channel that leads to it: replacing it changes nothing.
-    private func nameHolder(for release: Release, on drive: ManagedDrive,
-                            besides assignment: Assignment) -> UpdatePlanItem.NameHolder? {
-        let newName = DownloadArtifact.placedFileName(for: release)
-        let holders = drive.assignments.compactMap { other -> UpdatePlanItem.NameHolder? in
-            guard other.id != assignment.id, let installed = other.installed,
-                  DriveUpdateSnapshot.sameFile(installed.fileName, newName) else { return nil }
-            let isSameISO = installed.placedByApp && installed.version == release.version
-                && self.release(for: other).flatMap(UpdateEngine.cacheKey) == UpdateEngine.cacheKey(for: release)
-            guard other.isPinned || !isSameISO else { return nil }
-            return .init(fileName: installed.fileName, title: title(for: other), isKeptAsIs: other.isPinned)
+    /// The other assignment whose ISO the new one would replace, because both
+    /// have the name `fileName`. Nil also when that is the same ISO, placed by
+    /// Isotope for a second channel that leads to it: replacing it changes nothing.
+    func nameHolder(of fileName: String?, for release: Release, on driveID: UUID,
+                    besides assignmentID: UUID) -> UpdatePlanItem.NameHolder? {
+        guard let fileName, let drive = drive(id: driveID),
+              let snapshot = updateSnapshot(driveID: driveID, assignmentID: assignmentID) else { return nil }
+        let key = UpdateEngine.cacheKey(for: release)
+        let holders = snapshot.others(holding: fileName).compactMap { other -> UpdatePlanItem.NameHolder? in
+            guard other.isPinned || key == nil || other.cacheKey != key,
+                  let assignment = drive.assignments.first(where: { $0.id == other.held.assignmentID })
+            else { return nil }
+            return .init(held: other.held, title: title(for: assignment), isKeptAsIs: other.isPinned)
         }
         return holders.first(where: \.isKeptAsIs) ?? holders.first
+    }
+
+    /// Two updates under way at once can bring one name too; the engine lets
+    /// only the first have it.
+    private func nameRival(of item: UpdatePlanItem,
+                           among earlier: ArraySlice<UpdatePlanItem>) -> UpdatePlanItem.NameRival? {
+        let key = UpdateEngine.cacheKey(for: item.release)
+        func isRival(_ fileName: String, _ otherKey: String?) -> Bool {
+            DriveUpdateSnapshot.sameFile(fileName, item.fileName) && (key == nil || otherKey != key)
+        }
+        if let running = operations.first(where: {
+            $0.isActive && $0.driveID == item.driveID && $0.assignmentID != item.id
+                && isRival($0.fileName, $0.releaseCacheKey)
+        }) {
+            return .init(fileName: item.fileName, title: running.title, isInProgress: true)
+        }
+        return earlier.first { !$0.needsManualDownload && isRival($0.fileName, UpdateEngine.cacheKey(for: $0.release)) }
+            .map { .init(fileName: item.fileName, title: $0.title, isInProgress: false) }
     }
 
     /// PRD F17 "Update all": every stale assignment on the drive.
@@ -339,7 +372,7 @@ extension AppStore {
                           channelID: item.channelID, title: item.title, release: item.release,
                           installedFileName: item.installedFileName,
                           replacesFileName: item.replacesFileName,
-                          newNameWasHeld: item.newNameIsHeld,
+                          replacesHeld: item.nameHolder?.held,
                           keepsOldVersions: item.driveKeepsOldVersions, isoFolder: item.isoFolder,
                           keepReplacedAsPinned: item.keepReplacedAsPinned)
         }
@@ -354,16 +387,18 @@ extension AppStore {
 
     /// PRD §5.4: the user fetched a Windows ISO by hand; place it with the
     /// normal pre-flight/copy/rename pipeline. False when the start was refused
-    /// because a Ventoy read has the drive (PRD F76).
+    /// because a Ventoy read has the drive (PRD F76). `holder` is the ISO the
+    /// sheet said the file replaces.
     @discardableResult
-    func placeManualISO(_ found: FoundISO, for item: UpdatePlanItem) -> Bool {
+    func placeManualISO(_ found: FoundISO, for item: UpdatePlanItem,
+                        replacing holder: UpdatePlanItem.NameHolder? = nil) -> Bool {
         let request = UpdateRequest(driveID: item.driveID, driveName: item.driveName,
                                     assignmentID: item.id, entryID: item.entryID,
                                     channelID: item.channelID, title: item.title,
                                     release: item.release,
                                     installedFileName: item.installedFileName,
                                     replacesFileName: item.replacesFileName,
-                                    newNameWasHeld: isHeld(found.fileName, on: item.driveID, besides: item.id),
+                                    replacesHeld: holder?.held,
                                     isoFolder: item.isoFolder)
         guard admitUpdate(request) else { return false }
         let engine = updateEngine
@@ -449,6 +484,28 @@ extension AppStore {
         return nil
     }
 
+    /// The other assignment's ISO that a hand-downloaded file would replace.
+    func nameHolder(for found: FoundISO, placedFor item: UpdatePlanItem) -> UpdatePlanItem.NameHolder? {
+        // Isotope can't tell which ISO the file is, so no holder has the same one.
+        var release = item.release
+        release.isoURL = nil
+        return nameHolder(of: found.fileName, for: release, on: item.driveID, besides: item.id)
+    }
+
+    func nameHolder(for resolved: WindowsResolvedDownload, placedFor item: UpdatePlanItem) -> UpdatePlanItem.NameHolder? {
+        let release = Self.release(of: resolved, for: item)
+        return nameHolder(of: DownloadArtifact.placedFileName(for: release), for: release,
+                          on: item.driveID, besides: item.id)
+    }
+
+    private static func release(of resolved: WindowsResolvedDownload, for item: UpdatePlanItem) -> Release {
+        var release = item.release
+        release.isoURL = resolved.url
+        release.fileName = resolved.fileName
+        release.sha256 = resolved.sha256
+        return release
+    }
+
     /// PRD F49: hand a resolved Windows link to the ordinary pipeline —
     /// download, verify against the checksum that came with it (unverified when
     /// none did, PRD F21), place.
@@ -456,19 +513,16 @@ extension AppStore {
     /// True when the download was started; false when a Ventoy read has the disk
     /// (it is recorded in Activity and can be retried).
     @discardableResult
-    func startResolvedWindowsDownload(_ resolved: WindowsResolvedDownload, for item: UpdatePlanItem) -> Bool {
-        var release = item.release
-        release.isoURL = resolved.url
-        release.fileName = resolved.fileName
-        release.sha256 = resolved.sha256
+    func startResolvedWindowsDownload(_ resolved: WindowsResolvedDownload, for item: UpdatePlanItem,
+                                      replacing holder: UpdatePlanItem.NameHolder? = nil) -> Bool {
+        let release = Self.release(of: resolved, for: item)
         let request = UpdateRequest(driveID: item.driveID, driveName: item.driveName,
                                     assignmentID: item.id, entryID: item.entryID,
                                     channelID: item.channelID, title: item.title,
                                     release: release,
                                     installedFileName: item.installedFileName,
                                     replacesFileName: item.replacesFileName,
-                                    newNameWasHeld: isHeld(DownloadArtifact.placedFileName(for: release),
-                                                           on: item.driveID, besides: item.id),
+                                    replacesHeld: holder?.held,
                                     keepsOldVersions: item.driveKeepsOldVersions, isoFolder: item.isoFolder,
                                     keepReplacedAsPinned: item.keepReplacedAsPinned)
         guard admitUpdate(request) else { return false }
@@ -565,7 +619,6 @@ extension AppStore {
                                           title: title(for: assignment), release: release,
                                           installedFileName: confirmed.installedFileName,
                                           replacesFileName: confirmed.replacesFileName,
-                                          newNameWasHeld: plan.items.first?.newNameIsHeld ?? false,
                                           keepsOldVersions: confirmed.keepsOldVersions,
                                           isoFolder: confirmed.isoFolder,
                                           keepReplacedAsPinned: confirmed.keepsReplacedAsPinned))
@@ -681,9 +734,14 @@ extension AppStore {
                                    hasAssignment: assignment != nil,
                                    installed: assignment?.installed,
                                    assignmentIsPinned: assignment?.isPinned ?? false,
-                                   otherFileNames: others.compactMap(\.installed?.fileName),
-                                   otherPinnedFileNames: others.filter(\.isPinned)
-                                       .compactMap(\.installed?.fileName),
+                                   others: others.compactMap { other in
+                                       guard let installed = other.installed else { return nil }
+                                       let release = release(for: other)
+                                       let isRelease = installed.placedByApp && installed.version == release?.version
+                                       return .init(held: HeldISO(assignmentID: other.id, installed: installed),
+                                                    isPinned: other.isPinned,
+                                                    cacheKey: isRelease ? release.flatMap(UpdateEngine.cacheKey) : nil)
+                                   },
                                    isConnected: isConnected(drive))
     }
 
@@ -702,6 +760,7 @@ extension AppStore {
             fileName: DownloadArtifact.placedFileName(for: request.release) ?? request.release.fileName,
             version: request.release.version.raw,
             totalBytes: request.release.sizeBytes)
+        state.releaseCacheKey = UpdateEngine.cacheKey(for: request.release)
         if let assignment = drive(id: request.driveID)?.assignments.first(where: { $0.id == request.assignmentID }) {
             state.isAddition = assignment.installed == nil
         }
