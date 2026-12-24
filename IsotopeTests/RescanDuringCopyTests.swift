@@ -15,22 +15,23 @@ final class RescanDuringCopyTests: XCTestCase {
     private let partFile = ".a-2.iso.part"
 
     /// Rescans in the middle of a copy that is about to happen, then lets it end.
-    private func rescanDuringTheCopy(of assignmentID: UUID, file: StaticString = #filePath,
+    private func rescanDuringTheCopy(file: StaticString = #filePath,
                                      line: UInt = #line) async throws {
-        try await fixture.whileCopying(assignmentID) {
+        let fixture = fixture!
+        try await fixture.whileCopying(nil) {
             let before = try fixture.files()
             fixture.rescan()
             XCTAssertEqual(try fixture.files(), before, file: file, line: line)
         }
         await fixture.finish()
-        XCTAssertEqual(fixture.operation(assignmentID)?.phase, .completed, file: file, line: line)
+        XCTAssertEqual(fixture.store.operations.map(\.phase), [.completed], file: file, line: line)
     }
 
     func testARescanDuringACopyLeavesItsPartFile() async throws {
         let a = try fixture.track("a", old: "a-1.iso")
-        fixture.provider.download("a-2.iso").open()
         await fixture.confirm(a)
-        try await rescanDuringTheCopy(of: a)
+        fixture.provider.download("a-2.iso").open()
+        try await rescanDuringTheCopy()
         XCTAssertEqual(try fixture.files(), ["a-2.iso"])
         XCTAssertEqual(fixture.assignment(a)?.installed?.fileName, "a-2.iso")
     }
@@ -41,15 +42,14 @@ final class RescanDuringCopyTests: XCTestCase {
         let source = try TestFiles.write(fixture.root.appendingPathComponent("a-2.iso"), size: 4096)
         XCTAssertTrue(fixture.store.placeManualISO(
             FoundISO(url: source, fileName: "a-2.iso", sizeBytes: 4096, modifiedAt: Date()), for: item))
-        try await rescanDuringTheCopy(of: a)
+        try await rescanDuringTheCopy()
         XCTAssertEqual(try fixture.files(), ["a-2.iso"])
     }
 
     func testARescanWhileALocalFileIsCopiedLeavesItsPartFile() async throws {
         let source = try TestFiles.write(fixture.root.appendingPathComponent("notes.txt"), size: 4096)
         try fixture.store.copyLocalFile(LocalFile(url: source), to: fixture.driveID)
-        await waitUntil { self.fixture.store.operations.count == 1 }
-        try await rescanDuringTheCopy(of: try XCTUnwrap(fixture.store.operations.first).assignmentID)
+        try await rescanDuringTheCopy()
         XCTAssertEqual(try fixture.files(), ["notes.txt"])
     }
 
@@ -94,10 +94,10 @@ final class RescanDuringCopyTests: XCTestCase {
     /// Without room for both, the update itself deletes the old ISO first.
     func testARescanDoesNotReportTheReplacedISOAsLost() async throws {
         let a = try fixture.track("a", old: "a-1.iso", size: MidUpdateDrive.isoSize)
-        fixture.writer.volumeCapacity = Int64(MidUpdateDrive.isoSize + 1024)
-        fixture.provider.download("a-2.iso").open()
+        fixture.writer.volumeCapacity = Int64(MidUpdateDrive.isoSize + 16 * 1024)
         await fixture.confirm(a)
-        try await rescanDuringTheCopy(of: a)
+        fixture.provider.download("a-2.iso").open()
+        try await rescanDuringTheCopy()
         XCTAssertEqual(try fixture.files(), ["a-2.iso"])
         XCTAssertEqual(fixture.store.history.map(\.outcome), [.succeeded])
     }

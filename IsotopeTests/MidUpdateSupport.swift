@@ -47,7 +47,8 @@ final class MidUpdateDrive {
         await store.loadAtLaunch()
         driveID = try store.registerDrive(at: volume).id
         provider = StagedISOProvider(folder: root.appendingPathComponent("cache"), fileSize: Self.isoSize)
-        engine = UpdateEngine(store: store, downloads: provider, drives: writer)
+        engine = UpdateEngine(store: store, downloads: provider, drives: writer,
+                              headroom: FakeRoom().headroom)
         store.updateEngine = engine
         monitor = DriveMonitor(store: store)
         monitor.removePartFiles = { [weak self] drive in
@@ -78,7 +79,7 @@ final class MidUpdateDrive {
     func files(in folder: String = "") throws -> [String] {
         let url = DriveAccess.isoFolderURL(volume: volume, isoFolder: folder)
         return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])
-            .filter { try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory != true }
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory != true }
             .map(\.lastPathComponent).sorted()
     }
 
@@ -113,22 +114,40 @@ final class MidUpdateDrive {
 
     func finish() async { await engine.drain() }
 
-    /// Runs `body` while the `.part` file of a copy is on the drive.
-    func whileCopying(_ assignmentID: UUID, to folder: String = "", _ body: () throws -> Void) async throws {
-        let deadline = Date().addingTimeInterval(5)
-        while operation(assignmentID)?.phase != .copying {
-            guard Date() < deadline else { return XCTFail("the copy never started") }
-            await Task.yield()
+    /// Runs `body` while the `.part` file of a copy is on the drive. `nil` stands
+    /// for the only operation. Nothing may be awaited between what lets the copy
+    /// start and this call.
+    func whileCopying(_ assignmentID: UUID?, _ body: @escaping () throws -> Void) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            poll(assignmentID, until: Date().addingTimeInterval(5), body, continuation)
         }
-        // The engine needs the main actor to go on after the copy, so from here
-        // the `.part` file stays until `body` is done.
-        let part = DownloadArtifact.partFileName(for: try XCTUnwrap(operation(assignmentID)).fileName)
-        try holdMainActor(until: deadline) { try files(in: folder).contains(part) }
-        try body()
     }
 
-    private func holdMainActor(until deadline: Date, _ condition: () throws -> Bool) throws {
-        while try !condition() {
+    /// Looks again each time the main queue comes round. The engine reports a
+    /// copy's start and its end through that queue, so no copy is too short to
+    /// be seen, and one that is seen can't end before `body` has.
+    private func poll(_ assignmentID: UUID?, until deadline: Date, _ body: @escaping () throws -> Void,
+                      _ continuation: CheckedContinuation<Void, Error>) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                let found = self.store.operations.first { assignmentID == nil || $0.assignmentID == assignmentID }
+                if let found, found.phase == .copying {
+                    self.holdMainActor(until: self.volume.appendingPathComponent(
+                        DownloadArtifact.partFileName(for: found.fileName)))
+                    continuation.resume(with: Result { try body() })
+                } else if Date() > deadline {
+                    XCTFail("the copy never started")
+                    continuation.resume()
+                } else {
+                    self.poll(assignmentID, until: deadline, body, continuation)
+                }
+            }
+        }
+    }
+
+    private func holdMainActor(until file: URL) {
+        let deadline = Date().addingTimeInterval(5)
+        while !FileManager.default.fileExists(atPath: file.path) {
             guard Date() < deadline else { return XCTFail("no part file appeared") }
             Thread.sleep(forTimeInterval: 0.001)
         }
