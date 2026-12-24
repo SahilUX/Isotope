@@ -81,9 +81,9 @@ struct UpdateRequest: Sendable, Identifiable {
     /// The ISO the confirmation said would be replaced. Nothing else on the
     /// drive is ever deleted; nil deletes nothing.
     var replacesFileName: String?
-    /// Another assignment held a file with the new ISO's name at the
-    /// confirmation, so that file may be overwritten (PRD F83, F86).
-    var newNameWasHeld = false
+    /// The other assignment's ISO that the confirmation said this one replaces,
+    /// because it has the new name (PRD F86).
+    var replacesHeld: HeldISO?
     /// The drive's settings at the confirmation. `keepsOldVersions` is nil when
     /// there is nothing to resume, as for a file the user picked.
     var keepsOldVersions: Bool?
@@ -103,6 +103,12 @@ struct UpdateRequest: Sendable, Identifiable {
     }
 }
 
+/// An ISO that an assignment holds on a drive.
+struct HeldISO: Sendable, Hashable {
+    var assignmentID: UUID
+    var installed: InstalledISO
+}
+
 /// Everything the engine needs off the main actor in one read, so drive state
 /// cannot change shape underneath a long copy.
 struct DriveUpdateSnapshot: Sendable {
@@ -116,21 +122,26 @@ struct DriveUpdateSnapshot: Sendable {
     var installed: InstalledISO?
     /// This one is set to "Keep as is".
     var assignmentIsPinned: Bool
-    /// Files the drive's other assignments hold, pinned ones included.
-    var otherFileNames: [String] = []
-    /// Those of them set to "Keep as is", which no update may touch (PRD F33).
-    var otherPinnedFileNames: [String] = []
+    /// What the drive's other assignments hold.
+    var others: [Other] = []
     var isConnected: Bool
 
     var installedFileName: String? { installed?.fileName }
 
-    func isHeldByAnother(_ name: String) -> Bool { Self.holds(otherFileNames, name) }
-
-    func isPinnedByAnother(_ name: String) -> Bool { Self.holds(otherPinnedFileNames, name) }
-
-    private static func holds(_ names: [String], _ name: String) -> Bool {
-        names.contains { sameFile($0, name) }
+    struct Other: Sendable {
+        var held: HeldISO
+        /// Set to "Keep as is", so no update may touch it (PRD F33).
+        var isPinned: Bool
+        /// The download it came from, when Isotope placed it and it is still
+        /// its channel's release.
+        var cacheKey: String?
     }
+
+    func others(holding name: String) -> [Other] {
+        others.filter { Self.sameFile($0.held.installed.fileName, name) }
+    }
+
+    func isHeldByAnother(_ name: String) -> Bool { !others(holding: name).isEmpty }
 
     /// exFAT ignores case, so names that differ only in case are one file.
     static func sameFile(_ one: String?, _ other: String?) -> Bool {
@@ -826,18 +837,22 @@ actor UpdateEngine {
                DriveUpdateSnapshot.sameFile(request.replacesFileName, installed) {
                 deletableName = installed
             }
+            let holders = snapshot.others(holding: finalName)
+            let key = UpdateEngine.cacheKey(for: request.release)
             // Two channels can lead to the same ISO.
-            let mayShare = request.newNameWasHeld && isSameFolder
-            if snapshot.isPinnedByAnother(finalName) {
+            let mayTakeFromHolders = isSameFolder && holders.allSatisfy {
+                $0.held == request.replacesHeld || key != nil && $0.cacheKey == key
+            }
+            if holders.contains(where: \.isPinned) {
                 overwriting = .never
             } else if DriveUpdateSnapshot.sameFile(installed, finalName) {
                 // A drive that was replacing and now keeps old versions.
                 let isKeptNow = snapshot.keepOldVersions && request.replacesFileName != nil
-                if isConfirmed, !isKeptNow, mayShare || !snapshot.isHeldByAnother(finalName),
+                if isConfirmed, !isKeptNow, mayTakeFromHolders,
                    DriveUpdateSnapshot.sameFile(request.installedFileName, installed) {
                     overwriting = .allowed
                 }
-            } else if mayShare, snapshot.isHeldByAnother(finalName) {
+            } else if !holders.isEmpty, mayTakeFromHolders {
                 overwriting = .allowed
             }
         }

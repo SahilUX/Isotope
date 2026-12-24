@@ -112,7 +112,7 @@ final class UpdateEngineTests: XCTestCase {
                                     release: fixture.release,
                                     installedFileName: item?.installedFileName,
                                     replacesFileName: item?.replacesFileName,
-                                    newNameWasHeld: item?.newNameIsHeld ?? false,
+                                    replacesHeld: item?.nameHolder?.held,
                                     keepReplacedAsPinned: keepReplacedAsPinned)
         await fixture.engine.enqueue([request])
         await fixture.engine.drain()

@@ -251,8 +251,9 @@ final class ResumeInSessionTests: XCTestCase {
         guard case .confirm(let plan, let reason)? = store.resumeAnswer(for: failed) else {
             return XCTFail("nobody was asked")
         }
-        XCTAssertEqual(plan.nameHolders, [.init(fileName: newName.uppercased(), title: "Ubuntu · HWE",
-                                                isKeptAsIs: false)])
+        XCTAssertEqual(plan.nameHolders.map(\.fileName), [newName.uppercased()])
+        XCTAssertEqual(plan.nameHolders.map(\.title), ["Ubuntu · HWE"])
+        XCTAssertEqual(plan.nameHolders.map(\.isKeptAsIs), [false])
         XCTAssertTrue(reason.contains("Ubuntu · HWE"), reason)
         XCTAssertFalse(store.resumeFailedOperation(failed))
         XCTAssertEqual(sizeOnDrive(), 2048)
@@ -288,7 +289,9 @@ final class ResumeInSessionTests: XCTestCase {
 
         let second = try addSecondChannel(to: fixture, holding: InstalledISO(
             fileName: newName, version: fixture.release.version, placedByApp: false))
-        XCTAssertEqual(holders(), [.init(fileName: newName, title: "Ubuntu · HWE", isKeptAsIs: false)])
+        XCTAssertEqual(holders().map(\.held.assignmentID), [second])
+        XCTAssertEqual(holders().map(\.title), ["Ubuntu · HWE"])
+        XCTAssertEqual(holders().map(\.isKeptAsIs), [false])
 
         var drive = try XCTUnwrap(store.drive(id: fixture.driveID))
         drive.assignments[1].installed?.placedByApp = true

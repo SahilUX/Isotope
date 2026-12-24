@@ -71,6 +71,9 @@ struct WindowsManualSheet: View {
                     fileChoice(selected)
                 }
             }
+            if let selected, let holder = store.nameHolder(for: selected, placedFor: item) {
+                NameHolderCallout(holder: holder)
+            }
             if selected != nil { checksumSection }
         } footer: {
             Button("Close", role: .cancel) { dismiss() }
@@ -170,6 +173,9 @@ struct WindowsManualSheet: View {
             } else if let installed = item.installedFileName {
                 HelpText("“\(installed)” stays on the drive.")
             }
+            if let holder = store.nameHolder(for: resolved, placedFor: item) {
+                NameHolderCallout(holder: holder)
+            }
             if verified {
                 StatusLabel(.good, "Verified").padding(.top, Space.xs)
                 HelpText("A SHA-256 came with the link. The file is checked against it before it is placed.")
@@ -187,7 +193,9 @@ struct WindowsManualSheet: View {
                     .buttonStyle(.plainAction)
                 Button(verified ? "Download and Place" : "Download Unverified and Place") {
                     flow.confirm {
-                        store.startResolvedWindowsDownload($0, for: item) ? nil : AppStore.ventoyReadHoldReason
+                        store.startResolvedWindowsDownload(
+                            $0, for: item, replacing: store.nameHolder(for: $0, placedFor: item)
+                        ) ? nil : AppStore.ventoyReadHoldReason
                     }
                 }
                 .buttonStyle(.primary)
@@ -393,7 +401,8 @@ struct WindowsManualSheet: View {
 
     private func place() {
         guard let selected else { return }
-        guard store.placeManualISO(selected, for: item) else {
+        guard store.placeManualISO(selected, for: item,
+                                   replacing: store.nameHolder(for: selected, placedFor: item)) else {
             placeRefusal = AppStore.ventoyReadHoldReason + "."
             return
         }
