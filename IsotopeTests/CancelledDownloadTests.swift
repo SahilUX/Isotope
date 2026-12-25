@@ -74,7 +74,6 @@ final class CancelledDownloadTests: XCTestCase {
 
         await waitUntil { self.files(in: self.temporary) == self.withoutOwn }
         XCTAssertEqual(files(in: locations.resume), ["interrupted.json"])
-        XCTAssertEqual(transport.discarded, [])
     }
 
     func testCancellingAPausedDownloadDeletesItsPartialFile() async throws {
@@ -156,7 +155,7 @@ final class CancelledDownloadTests: XCTestCase {
         XCTAssertEqual(files(in: temporary), withoutOwn)
     }
 
-    /// Resume data in an unknown form: URLSession is asked, no file is guessed.
+    /// Resume data in an unknown form: no file is guessed, and the download is over.
     func testWithoutACertainNameNoFileIsDeleted() async throws {
         transport.setPartialFiles(["../tmp/\(own)"], for: "a.iso")
         transport.script("a.iso", [.hold(at: mb)])
@@ -164,8 +163,34 @@ final class CancelledDownloadTests: XCTestCase {
         let run = await start(manager, iso)
         await manager.cancel(cacheKey: iso.cacheKey)
         _ = await run.result
-        await waitUntil { self.transport.discarded == ["a.iso|\(self.mb)"] }
         XCTAssertEqual(files(in: temporary), withOwn)
+        let offers = await manager.resumableDownloads()
+        XCTAssertEqual(offers.map(\.id), [])
+    }
+
+    /// The resume data of a pause arrives after the cancel that followed it,
+    /// when another drive has already started the download again.
+    func testLateResumeDataOfACancelledRunIsNotKeptForTheNextRun() async throws {
+        let second = "CFNetworkDownload_Own002.tmp"
+        try TestFiles.write(temporary.appendingPathComponent(second), size: 1024)
+        transport.setPartialFiles([own, second], for: "a.iso")
+        let handOver = TestGate()
+        transport.holdResumeData(until: handOver)
+        transport.script("a.iso", [.hold(at: mb), .hold(at: 2 * mb)])
+        let manager = makeManager(), iso = request()
+        let first = await start(manager, iso)
+        await manager.pause(cacheKey: iso.cacheKey)
+        await manager.cancel(cacheKey: iso.cacheKey)
+        let next = await start(manager, iso, attempts: 2)
+        _ = await first.result
+
+        handOver.open()
+        await waitUntil { self.files(in: self.temporary) == [self.foreign, second, "unrelated.tmp"].sorted() }
+        XCTAssertFalse(files(in: locations.resume).contains("\(iso.cacheKey).resume"))
+
+        await manager.cancel(cacheKey: iso.cacheKey)
+        _ = await next.result
+        await waitUntil { self.files(in: self.temporary) == self.withoutOwn }
     }
 
     // MARK: - Pause, resume and quit
@@ -187,9 +212,27 @@ final class CancelledDownloadTests: XCTestCase {
         XCTAssertEqual(files(in: temporary), withOwn)
         let offers = await relaunched.resumableDownloads()
         XCTAssertEqual(offers.map(\.id), [iso.cacheKey])
-        XCTAssertEqual(transport.discarded, [])
         await manager.cancel(cacheKey: iso.cacheKey)
         _ = await run.result
+    }
+
+    /// The transfer's end is reported first, so its attempt is over by then.
+    func testLateResumeDataOfAPauseIsKept() async throws {
+        let handOver = TestGate()
+        transport.holdResumeData(until: handOver)
+        transport.script("a.iso", [.hold(at: mb)])
+        let manager = makeManager(), iso = request()
+        let run = await start(manager, iso)
+        await manager.pause(cacheKey: iso.cacheKey)
+        let deadline = Date().addingTimeInterval(5)
+        while await manager.runningCount != 0, Date() < deadline { await Task.yield() }
+
+        handOver.open()
+        await waitUntil { self.files(in: self.locations.resume).contains("\(iso.cacheKey).resume") }
+        XCTAssertEqual(files(in: temporary), withOwn)
+        await manager.cancel(cacheKey: iso.cacheKey)
+        _ = await run.result
+        XCTAssertEqual(files(in: temporary), withoutOwn)
     }
 
     // MARK: - Offers that end

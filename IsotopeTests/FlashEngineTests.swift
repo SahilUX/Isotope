@@ -337,6 +337,31 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertFalse(store.drivesWithOperationsInFlight.contains(drive.id))
     }
 
+    /// One report per chunk floods the main actor on a real stick.
+    func testTheReadBackCheckReportsAFewTimesASecondAndAtTheEnd() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: device())
+        let seen = SeenBytes()
+        // The reports so far are ahead of this in the main queue.
+        io.set(duringReadBack: {
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated { seen.values.append(store.operations.first?.completedBytes ?? -1) }
+            }
+        })
+        let engine = makeEngine(store: store, io: io)
+        await engine.setChunkSize(4 * 1024)
+        await engine.enqueue(request(drive: drive))
+        await engine.drain()
+
+        XCTAssertEqual(store.operations.first?.phase, .completed)
+        XCTAssertEqual(seen.values.count, 76, "75 chunks and the end")
+        XCTAssertLessThan(Set(seen.values).count, 40)
+        XCTAssertEqual(seen.values.last, Int64(isoSize))
+    }
+
+    @MainActor
+    private final class SeenBytes { var values: [Int64] = [] }
+
     // MARK: - Resume offers (PRD F86)
 
     private func interrupted(_ release: Release, drive: ManagedDrive) throws -> InterruptedDownload {

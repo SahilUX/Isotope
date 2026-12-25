@@ -274,8 +274,6 @@ final class RefusingTransport: DownloadTransport, @unchecked Sendable {
         return transfer
     }
 
-    func discard(_ resumeData: Data) {}
-
     func refuseFirst() {
         starts.first?.handlers.finish(.failure(DownloadError.httpStatus(416, host: "refusing.test")))
     }

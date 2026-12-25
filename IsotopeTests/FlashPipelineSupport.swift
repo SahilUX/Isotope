@@ -22,6 +22,7 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
     private var _writeOpenError: Error?
     private var _beforeOpen: (@Sendable () async -> Void)?
     private var _afterFirstWrite: (@Sendable () -> Void)?
+    private var _duringReadBack: (@Sendable () -> Void)?
     /// Fails the write once this many bytes have landed (device pulled out).
     private var _vanishAfterBytes: Int64?
     /// Flips one byte of what is read back, so verification must fail.
@@ -54,6 +55,8 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
     /// Runs while the authorisation prompt would be up.
     func set(beforeOpen: @escaping @Sendable () async -> Void) { lock.withLock { _beforeOpen = beforeOpen } }
     func set(afterFirstWrite: @escaping @Sendable () -> Void) { lock.withLock { _afterFirstWrite = afterFirstWrite } }
+    /// Runs before each read of the device and when it is closed.
+    func set(duringReadBack: @escaping @Sendable () -> Void) { lock.withLock { _duringReadBack = duringReadBack } }
     func vanish(afterBytes: Int64) { lock.withLock { _vanishAfterBytes = afterBytes } }
     func corruptReadBack() { lock.withLock { _corruptReadBack = true } }
     func set(remounted: RemountedVolume) { lock.withLock { _remounted = remounted } }
@@ -90,7 +93,7 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
         }
         if case .authorizationCancelled = behaviour { throw AuthopenError.authorizationCancelled }
         if let error = lock.withLock({ _readOpenError }) { throw error }
-        return Reader(bytes: readBackBytes())
+        return Reader(bytes: readBackBytes(), onUse: lock.withLock { _duringReadBack })
     }
 
     func remount(bsdName: String) async -> RemountedVolume {
@@ -143,10 +146,15 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
         private let lock = NSLock()
         private let bytes: Data
         private var offset = 0
-        init(bytes: Data) { self.bytes = bytes }
+        private let onUse: (@Sendable () -> Void)?
+        init(bytes: Data, onUse: (@Sendable () -> Void)?) {
+            self.bytes = bytes
+            self.onUse = onUse
+        }
 
         func read(upTo count: Int) throws -> Data {
-            lock.withLock {
+            onUse?()
+            return lock.withLock {
                 let end = min(bytes.count, offset + count)
                 guard end > offset else { return Data() }
                 let slice = bytes[offset..<end]
@@ -155,6 +163,6 @@ final class FakeFlashDeviceIO: FlashDeviceIO, @unchecked Sendable {
             }
         }
 
-        func close() {}
+        func close() { onUse?() }
     }
 }
