@@ -332,7 +332,7 @@ final class MirrorSelectionTests: XCTestCase {
 
 /// Canned probe results, with an optional delay that honours cancellation the
 /// way the real prober does.
-private final class FakeProber: MirrorProbing, @unchecked Sendable {
+final class FakeProber: MirrorProbing, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls: [[URL]] = []
     private var _delay: Duration

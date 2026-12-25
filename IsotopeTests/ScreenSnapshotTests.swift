@@ -36,9 +36,11 @@ final class ScreenSnapshotTests: XCTestCase {
         return url
     }
 
-    func fixture(empty: Bool = false) async throws -> Fixture {
+    func fixture(empty: Bool = false, unreadable: [String] = []) async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("IsotopeSnapshots-\(UUID())")
         roots.append(root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        for name in unreadable { try Data("{ not json".utf8).write(to: root.appendingPathComponent(name)) }
         let suite = "isotope-snapshots-\(UUID())"
         suites.append(suite)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -93,7 +95,8 @@ final class ScreenSnapshotTests: XCTestCase {
                     store.setRelease(Release(version: try XCTUnwrap(VersionToken.parse(windows ? "25H2" : "24.04.4")),
                         isoURL: windows ? nil : URL(string: "https://example.invalid/ubuntu.iso"),
                         fileName: windows ? "Win11_25H2_English_x64.iso" : "\(assignment.entryID)-24.04.4.iso",
-                        sha256: windows ? nil : String(repeating: "a", count: 64), sizeBytes: 4 << 30,
+                        sha256: windows ? nil : String(repeating: "a", count: 64),
+                        sizeBytes: windows ? nil : 4 << 30,
                         checkedAt: date), for: assignment.releaseKey)
                 }
             }
@@ -127,8 +130,10 @@ final class ScreenSnapshotTests: XCTestCase {
                 .environment(fixture.monitor).environment(\.colorScheme, scheme)
                 .frame(width: size.width, height: size.height))
             hosting.sizingOptions = []
+            // macOS shrinks a titled window to the screen.
+            let isBorderless = isSheet || size.height > 700
             let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size),
-                                  styleMask: isSheet ? [.borderless] : [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+                                  styleMask: isBorderless ? [.borderless] : [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.title = "Isotope"
             window.titlebarAppearsTransparent = true
