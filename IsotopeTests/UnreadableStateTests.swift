@@ -151,6 +151,47 @@ final class UnreadableStateTests: XCTestCase {
         XCTAssertNil(store.lastLoadError)
     }
 
+    /// The same for the list of interrupted downloads.
+    func testAClosedCacheFolderDoesNotCostTheInterruptedDownloads() async throws {
+        let caches = CacheLocations(root: root.appendingPathComponent("caches"))
+        try caches.ensureDirectoriesExist()
+        func record(_ name: String) -> InterruptedDownload {
+            InterruptedDownload(id: name, sourceURL: URL(string: "https://origin.test/\(name)")!, fileName: name, bytesDownloaded: 1)
+        }
+        try JSONStore.save([record("old.iso")], to: caches.resumeManifest)
+        let original = try Data(contentsOf: caches.resumeManifest)
+        func setMode(_ mode: Int, _ url: URL) throws {
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+        }
+        func kept() throws -> [Data] {
+            try FileManager.default.contentsOfDirectory(atPath: caches.resume.path).filter { $0.contains("unreadable") }
+                .map { try Data(contentsOf: caches.resume.appendingPathComponent($0)) }
+        }
+        try setMode(0o600, caches.resume)
+        defer { try? setMode(0o700, caches.resume) }
+        try XCTSkipIf(FileManager.default.fileExists(atPath: caches.resumeManifest.path), "running as root")
+        let transport = ScriptedTransport(folder: root)
+        transport.script("new.iso", [.lose(at: 1 << 20, code: NSURLErrorCannotWriteToFile)])
+        transport.script("newer.iso", [.lose(at: 1 << 20, code: NSURLErrorCannotWriteToFile)])
+        let manager = DownloadManager(cache: ISOCache(locations: caches), locations: caches, hashing: CryptoKitHashing(),
+                                      transport: transport, partialFiles: PartialFiles(folder: root),
+                                      reconnectWait: { _ in }, probesMirrors: false)
+        func download(_ name: String) async {
+            _ = try? await manager.ensureLocalISO(ISORequest(sourceURL: record(name).sourceURL, fileName: name)) { _, _ in }
+        }
+        try setMode(0o700, caches.resume)
+        // It can't be kept yet, so it is not replaced.
+        try setMode(0o000, caches.resumeManifest)
+        await download("new.iso")
+        try setMode(0o600, caches.resumeManifest)
+        XCTAssertEqual(try Data(contentsOf: caches.resumeManifest), original)
+
+        await download("newer.iso")
+        XCTAssertEqual(try kept(), [original])
+        let saved = try JSONStore.load([InterruptedDownload].self, from: caches.resumeManifest) ?? []
+        XCTAssertEqual(saved.map(\.fileName).sorted(), ["new.iso", "newer.iso"])
+    }
+
     func testADamagedCacheIndexAndDownloadListAreKept() async throws {
         let caches = CacheLocations(root: root.appendingPathComponent("caches"))
         try caches.ensureDirectoriesExist()

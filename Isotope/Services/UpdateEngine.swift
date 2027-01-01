@@ -972,6 +972,10 @@ actor UpdateEngine {
         guard !["", ".", ".."].contains(finalName), !finalName.contains("/") else {
             throw UpdateError.copyFailed("“\(finalName)” can’t be used as a file name. Nothing on “\(snapshot.driveName)” was changed.")
         }
+        // FAT, exFAT and NTFS count a name in UTF-16 units.
+        guard DownloadArtifact.partFileName(for: finalName).utf16.count <= 255 else {
+            throw UpdateError.copyFailed("“\(finalName)” is too long a file name. Nothing on “\(snapshot.driveName)” was changed.")
+        }
         let manager = FileManager.default
         let folder = DriveAccess.isoFolderURL(volume: volume, isoFolder: snapshot.isoFolder)
         do {
@@ -1123,6 +1127,10 @@ actor UpdateEngine {
             }
         }
 
+        // A short copy is deleted below, but only from the drive it was written to.
+        guard drives.isVolume(snapshot.volumeUUID, at: volume) else {
+            throw UpdateError.driveVanished(snapshot.driveName)
+        }
         // PRD F18: verify the copied size before it is given the real name.
         let copiedBytes = Self.fileSize(partURL) ?? 0
         guard copiedBytes == local.sizeBytes else {

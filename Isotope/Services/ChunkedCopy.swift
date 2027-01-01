@@ -114,7 +114,8 @@ enum ChunkedCopy {
     }
 
     /// Copies `source` to `destination`, calling `control` and `progress` once
-    /// per chunk. On cancellation or disconnection the partial file is removed.
+    /// per chunk. The partial file of a copy that fails or is cancelled is removed,
+    /// but not once the drive is gone: the path can then lead to another one.
     /// `willSynchronize` fires once the last byte has been written and the
     /// flush begins. Without it the UI sits at 100% saying "Copying" while the
     /// drive finishes, which reads as a hang — the one thing a progress display
@@ -137,8 +138,8 @@ enum ChunkedCopy {
             input = try FileHandle(forReadingFrom: source)
             output = try FileHandle(forWritingTo: destination)
         } catch {
-            try? manager.removeItem(at: destination)
             if control() == .driveGone { throw Failure.driveGone }
+            try? manager.removeItem(at: destination)
             throw Failure.io(error.localizedDescription)
         }
         // PRD F65: honest progress starts here.
@@ -158,8 +159,6 @@ enum ChunkedCopy {
                 try? manager.removeItem(at: destination)
                 throw Failure.cancelled
             case .driveGone:
-                try? output.close()
-                try? manager.removeItem(at: destination)
                 throw Failure.driveGone
             }
             // One pool per chunk, or every chunk read stays in RAM until the
@@ -177,11 +176,11 @@ enum ChunkedCopy {
                     try output.write(contentsOf: chunk)
                 } catch {
                     let outOfSpace = Self.isOutOfSpace(error)
-                    try? manager.removeItem(at: destination)
                     // A full or vanished volume both surface here, and they need
                     // different words: one is "free some space", the other is
                     // "plug it back in".
                     if control() == .driveGone { throw Failure.driveGone }
+                    try? manager.removeItem(at: destination)
                     throw outOfSpace
                         ? Failure.driveFull(bytesWritten: written)
                         : Failure.io("Writing to the drive failed: \(error.localizedDescription)")
@@ -197,6 +196,7 @@ enum ChunkedCopy {
             try output.synchronize()
         } catch {
             let outOfSpace = Self.isOutOfSpace(error)
+            if control() == .driveGone { throw Failure.driveGone }
             try? manager.removeItem(at: destination)
             // Where a buffered write hides a full disk until the very end.
             throw outOfSpace

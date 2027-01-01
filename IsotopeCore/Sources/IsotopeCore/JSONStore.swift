@@ -71,10 +71,16 @@ public enum JSONStore {
     /// For files that can be built again: nil when the file is missing or cannot
     /// be read. In that case it is moved aside, so the next launch starts clean.
     public static func loadKeepingUnreadable<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
+        (try? loadMovingUnreadable(type, from: url)) ?? nil
+    }
+
+    /// The same, but throws when the unreadable file could not be moved aside
+    /// either. It is then still in the way of the next save.
+    public static func loadMovingUnreadable<T: Decodable>(_ type: T.Type, from url: URL) throws -> T? {
         do {
             return try load(type, from: url)
         } catch {
-            try? FileManager.default.moveItem(at: url, to: freeUnreadableName(for: url))
+            try FileManager.default.moveItem(at: url, to: freeUnreadableName(for: url))
             return nil
         }
     }

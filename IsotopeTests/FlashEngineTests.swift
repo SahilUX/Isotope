@@ -793,6 +793,42 @@ final class FlashEngineTests: XCTestCase {
         }
     }
 
+    /// The confirmation shows what was on the stick when it opened.
+    func testAStickWhosePartitionsChangedWhileTheConfirmationWasOpenIsNotTouched() async throws {
+        let one = [PartitionInfo(index: 1, sizeBytes: 31 << 30, contentType: "Windows_NTFS",
+                                 volumeName: "PHOTOS", startBytes: 1 << 20)]
+        var other = one, unnamed = one
+        other[0].sizeBytes = 16 << 30
+        unnamed[0].volumeName = nil
+        for (shown, isComplete, now, isRefused) in [
+            (one, true, other, true), ([], true, one, true), (one, true, [], true),
+            (one, true, one, false), (one, true, unnamed, false), ([], true, [], false),
+            // Read while macOS was still listing them: nothing to compare with.
+            ([], false, one, false),
+        ] {
+            let (store, drive) = await makeStore()
+            attachLocalDevice(to: store)
+            store.attachedDevices[0].partitions = shown
+            store.attachedDevices[0].partitionsScanned = true
+            let io = FakeFlashDeviceIO(description: device { $0.partitions = now })
+            let engine = makeEngine(store: store, io: io)
+            await engine.setChunkSize(64 * 1024)
+            store.flashEngine = engine
+            var plan = try store.localFlashPlan(LocalFile(url: isoURL), device: store.attachedDevices[0])
+            plan.device.partitionsReadable = isComplete
+            try store.startLocalFlash(plan, verify: true)
+            await waitUntil { store.operations.first?.isActive == false }
+
+            let message = store.operations.first?.errorMessage ?? ""
+            XCTAssertEqual(io.written.isEmpty, isRefused, message)
+            XCTAssertEqual(message.contains("changed after you confirmed"), isRefused, message)
+            guard isRefused else { continue }
+            XCTAssertEqual(io.unmountCount, 0)
+            XCTAssertEqual(io.writeOpenCount, 0)
+            XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
+        }
+    }
+
     func testAStickThatReportsNoIdentityAtAllIsNotTakenForTheConfirmedOne() async throws {
         let (store, drive) = await makeStore()
         let io = FakeFlashDeviceIO(description: device { $0.hardwareID = nil })

@@ -127,6 +127,9 @@ struct FlashRequest: Sendable, Identifiable {
     /// The attachment the user confirmed. Checked with the identity above, which
     /// two identical sticks can share.
     var expectedRegistryID: UInt64?
+    /// The device as the confirmation showed it, to compare its partitions with.
+    /// Nil when they had not all been read by then.
+    var confirmedDevice: FlashDeviceDescription? = nil
 }
 
 /// What a finished flash writes back to the drive record.
@@ -291,6 +294,7 @@ actor FlashEngine {
         // 1 — gates before anything is downloaded, so an ineligible device is
         //     refused in a second rather than after a 4 GB download.
         let confirmed = try await checkGates(request, isoSizeBytes: request.release.sizeBytes)
+        if let shown = request.confirmedDevice { try requireSameLayout(confirmed, as: shown) }
 
         // 2 — the image itself: download, checksum-verify and cache it exactly
         //     the way a Ventoy update does (PRD F29 "identical to F18").

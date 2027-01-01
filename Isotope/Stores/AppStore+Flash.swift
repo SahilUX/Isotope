@@ -496,7 +496,9 @@ extension AppStore {
                                    verifyAfterWrite: verify, localFile: plan.localFile,
                                    expectedHardwareID: hardwareID,
                                    expectedSizeBytes: plan.device.sizeBytes,
-                                   expectedRegistryID: plan.device.registryID)
+                                   expectedRegistryID: plan.device.registryID,
+                                   confirmedDevice: plan.device.partitionsScanned && plan.device.partitionsReadable
+                                       ? plan.device.gateDescription() : nil)
         // PRD F76: the check and the admission are one synchronous step.
         if let refusal = admitFlash(request, hardwareID: hardwareID,
                                     sizeBytes: plan.device.sizeBytes) { return refusal }

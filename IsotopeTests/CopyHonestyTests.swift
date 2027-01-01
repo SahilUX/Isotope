@@ -58,6 +58,38 @@ final class CopyHonestyTests: XCTestCase {
         }
     }
 
+    /// The path can lead to another stick by then.
+    func testAWriteThatFailsDeletesNothingOnceTheDriveIsGone() throws {
+        let source = try TestFiles.write(root.appendingPathComponent("source.iso"), size: 256 * 1024)
+        let destination = root.appendingPathComponent("dest.iso")
+        for isGone in [true, false] {
+            let looks = LockedBox(0)
+            XCTAssertThrowsError(try ChunkedCopy.run(from: source, to: destination, chunkSize: 64 * 1024, control: {
+                looks.mutate { $0 += 1 }
+                if looks.value == 2 { Self.breakWrites(to: destination) }
+                return isGone && looks.value > 2 ? .driveGone : .proceed
+            }, progress: { _ in })) { error in
+                XCTAssertEqual(error as? ChunkedCopy.Failure == .driveGone, isGone, "\(error)")
+            }
+            XCTAssertEqual(looks.value, 3)
+            XCTAssertEqual(FileManager.default.fileExists(atPath: destination.path), isGone)
+        }
+    }
+
+    /// Puts a read-only descriptor in place of the one the copy writes to.
+    private nonisolated static func breakWrites(to file: URL) {
+        var wanted = stat()
+        guard stat(file.path, &wanted) == 0 else { return XCTFail("no file") }
+        let readOnly = open("/dev/null", O_RDONLY)
+        defer { close(readOnly) }
+        let writing = (3..<getdtablesize()).filter { descriptor in
+            var found = stat()
+            return fstat(descriptor, &found) == 0 && found.st_dev == wanted.st_dev && found.st_ino == wanted.st_ino
+        }
+        XCTAssertEqual(writing.count, 1)
+        for descriptor in writing { dup2(readOnly, descriptor) }
+    }
+
     // MARK: - The flush is part of the copy
 
     func testTheFlushIsAnnouncedBeforeItHappens() throws {

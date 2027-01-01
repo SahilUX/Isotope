@@ -13,13 +13,14 @@ final class AnotherStickTests: XCTestCase {
     override func tearDown() async throws { fixture.tearDown() }
 
     /// Updates `a`, with the other stick in place from the `look`-th check on.
-    private func update(old: String = "a-1.iso", tight: Bool = false, swappedAtLook look: Int,
+    private func update(old: String = "a-1.iso", tight: Bool = false, copied: Int? = nil, swappedAtLook look: Int,
                         duringCopy: ((MidUpdateDrive) -> Void)? = nil) async throws -> UUID {
         fixture.tearDown()
         fixture = try await MidUpdateDrive()
         let fixture = fixture!
         let a = try fixture.track("a", old: old, size: MidUpdateDrive.isoSize - 1)
         if tight { fixture.writer.volumeCapacity = Int64(MidUpdateDrive.isoSize + 16 * 1024) }
+        if let copied { try TestFiles.write(fixture.root.appendingPathComponent("cache/a-2.iso"), size: copied) }
         let looks = LockedBox(0)
         fixture.writer.onIsVolume = { uuid in
             XCTAssertEqual(uuid, "UUID-A")
@@ -66,15 +67,25 @@ final class AnotherStickTests: XCTestCase {
 
     /// The partial file stays too: it is not on this stick.
     func testAStickSwappedDuringTheCopyIsLeftAsItIs() async throws {
-        for old in ["a-1.iso", "a-2.iso"] {
-            let a = try await update(old: old, swappedAtLook: 3) { $0.store.setISOFolder("new", for: $0.driveID) }
+        for (old, look) in [("a-1.iso", 3), ("a-2.iso", 3), ("a-1.iso", 4), ("a-2.iso", 4)] {
+            let a = try await update(old: old, swappedAtLook: look) { $0.store.setISOFolder("new", for: $0.driveID) }
             assertFailed(a, .driveVanished("VENTOY"))
             XCTAssertEqual(try fixture.files(), [partFile, old].sorted())
             XCTAssertEqual(fixture.size(old), Int64(MidUpdateDrive.isoSize - 1))
             XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.volume.appendingPathComponent("new").path))
         }
-        let a = try await update(tight: true, swappedAtLook: 4)
+        for look in [4, 5] {
+            let a = try await update(tight: true, swappedAtLook: look)
+            assertFailed(a, .driveVanished("VENTOY"))
+            XCTAssertEqual(try fixture.files(), [partFile])
+        }
+    }
+
+    /// A short copy is deleted, but not one on another stick.
+    func testAShortCopyOnAnotherStickIsLeftAsItIs() async throws {
+        let a = try await update(copied: 100, swappedAtLook: 3)
         assertFailed(a, .driveVanished("VENTOY"))
-        XCTAssertEqual(try fixture.files(), [partFile])
+        XCTAssertEqual(try fixture.files(), [partFile, "a-1.iso"])
+        XCTAssertEqual(fixture.size(partFile), 100)
     }
 }

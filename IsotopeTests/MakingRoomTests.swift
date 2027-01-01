@@ -103,9 +103,13 @@ final class MakingRoomTests: XCTestCase {
         await fixture.confirm(a)
         let id = try XCTUnwrap(fixture.operation(a)).id
         let accepted = LockedBox<[Bool]>([])
+        let looks = LockedBox(0)
         let (delegate, _) = makeDelegate { _ in XCTFail("nothing to ask"); return .cancel }
         fixture.writer.onIsVolume = { _ in
             guard Self.size(part) == Int64(MidUpdateDrive.isoSize) else { return true }
+            looks.mutate { $0 += 1 }
+            // The first look is before the size of the copy is checked.
+            guard looks.value == 2 else { return true }
             DispatchQueue.main.sync {
                 MainActor.assumeIsolated {
                     fixture.store.cancelOperation(id: id)
@@ -324,6 +328,24 @@ final class MakingRoomTests: XCTestCase {
         }
     }
 
+    /// The partial file's name is six characters longer, and a name has at most 255.
+    func testANameThatIsTooLongIsRefusedBeforeAnythingIsDeleted() async throws {
+        let a = try track(tight: true)
+        let fixture = fixture!
+        let item = try XCTUnwrap(fixture.store.updatePlan(driveID: fixture.driveID, assignmentIDs: [a]).items.first)
+        let source = try TestFiles.write(fixture.root.appendingPathComponent("x.iso"), size: MidUpdateDrive.isoSize)
+        for (length, isRefused) in [(251, true), (250, true), (249, false)] {
+            let name = String(repeating: "a", count: length - 4) + ".iso"
+            let found = FoundISO(url: source, fileName: name, sizeBytes: Int64(MidUpdateDrive.isoSize), modifiedAt: Date())
+            XCTAssertTrue(fixture.store.placeManualISO(found, for: item))
+            await waitUntil { fixture.store.operations.last?.isActive == false }
+            let message = fixture.operation(a)?.errorMessage ?? "no error"
+            XCTAssertEqual(message.contains("“\(name)” is too long a file name. Nothing on “VENTOY” was changed."), isRefused, message)
+            XCTAssertEqual(try fixture.files(), [isRefused ? "a-1.iso" : name])
+            fixture.store.clearFinishedOperations()
+        }
+    }
+
     // MARK: - Quitting
 
     /// An app delegate that is asked to quit, without the app behind it.
@@ -494,6 +516,35 @@ final class MakingRoomTests: XCTestCase {
         XCTAssertFalse(fixture.store.isQuitting)
         let message = fixture.operation(a)?.errorMessage ?? "no error"
         XCTAssertTrue(message.contains("neither ISO is on the drive"), message)
+    }
+
+    /// "Clear finished", before the wait has looked again.
+    func testAFailedCopyWhoseRowWasClearedCallsTheQuitOff() async throws {
+        let a = try track(tight: true)
+        let fixture = fixture!
+        let (delegate, quits) = makeDelegate { _ in .whenDone }
+        await fixture.confirm(a)
+        fixture.provider.download("a-2.iso").open()
+        let probe = fixture.store.driveProbe
+        let failures = LockedBox(0)
+        try await fixture.whileCopying(a) {
+            XCTAssertEqual(self.askToQuit(delegate), .terminateCancel)
+            // Read in the same step that reports the failure, so no look comes in between.
+            fixture.store.driveProbe.info = { url in
+                MainActor.assumeIsolated {
+                    guard fixture.operation(a)?.errorMessage != nil else { return }
+                    failures.mutate { $0 += 1 }
+                    fixture.store.clearFinishedOperations()
+                }
+                return try probe.info(url)
+            }
+            try FileManager.default.removeItem(at: fixture.volume)
+        }
+        await finish()
+        XCTAssertEqual(failures.value, 1)
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertEqual(quits.value, 0)
+        XCTAssertFalse(fixture.store.isQuitting)
     }
 
     /// An update that the user starts during the wait is not cut short either.

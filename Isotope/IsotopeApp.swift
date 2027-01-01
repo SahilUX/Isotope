@@ -162,11 +162,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         waitToQuit?.cancel()
         store.isQuitting = true
         waitToQuit = Task { [weak self] in
+            var ended: Set<UUID> = []
             while !Task.isCancelled {
                 let isWriting = await store.isWritingToAnyDrive()
                 guard let self, !Task.isCancelled else { return }
                 let waitedFor = store.operations.filter { copies.contains($0.id) }
-                if waitedFor.contains(where: { $0.errorMessage != nil }) {
+                ended.formUnion(waitedFor.filter { $0.phase == .completed || $0.phase == .cancelled }.map(\.id))
+                // A row that was cleared before its end was seen can have been a failure.
+                if !copies.subtracting(ended).isSubset(of: waitedFor.filter(\.isActive).map(\.id)) {
                     store.isQuitting = false
                     return
                 }

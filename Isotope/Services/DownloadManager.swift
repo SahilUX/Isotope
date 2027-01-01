@@ -220,6 +220,9 @@ actor DownloadManager: ISOProviding {
     private let beforeNextSource: (@Sendable () async -> Void)?
     private var pauseWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     private var interrupted: [String: InterruptedDownload] = [:]
+    /// The list on disk could not be read or moved aside, so it is copied before
+    /// it is replaced.
+    private var isManifestUnreadable = false
 
     init(cache: ISOCache,
          locations: CacheLocations,
@@ -250,8 +253,13 @@ actor DownloadManager: ISOProviding {
         self.beforeNextSource = beforeNextSource
         self.transport = transport ?? URLSessionTransport(configuration: sessionConfiguration,
                                                           staging: locations.resume)
-        let stored = JSONStore.loadKeepingUnreadable([InterruptedDownload].self, from: locations.resumeManifest)
-        self.interrupted = Self.withCurrentKeys(stored ?? [], in: locations, partialFiles: partialFiles)
+        var stored: [InterruptedDownload] = []
+        do {
+            stored = try JSONStore.loadMovingUnreadable([InterruptedDownload].self, from: locations.resumeManifest) ?? []
+        } catch {
+            isManifestUnreadable = true
+        }
+        self.interrupted = Self.withCurrentKeys(stored, in: locations, partialFiles: partialFiles)
     }
 
     private static func removeStagedFiles(in folder: URL) -> Int64 {
@@ -1190,7 +1198,15 @@ actor DownloadManager: ISOProviding {
     }
 
     private func persistInterrupted() {
-        try? JSONStore.save(Array(interrupted.values), to: locations.resumeManifest)
+        do {
+            if isManifestUnreadable {
+                try JSONStore.keepUnreadable(locations.resumeManifest)
+                isManifestUnreadable = false
+            }
+            try JSONStore.save(Array(interrupted.values), to: locations.resumeManifest)
+        } catch {
+            // They are still offered until Isotope quits.
+        }
     }
 
     private func emit(_ key: String, _ stage: DownloadStage, _ progress: TransferProgress) {
