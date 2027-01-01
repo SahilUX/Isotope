@@ -47,7 +47,7 @@ enum FlashError: LocalizedError, Equatable {
         case .deviceChanged(let name):
             return "The device at this address is no longer “\(name)”, the one you confirmed. It was probably swapped, so nothing was written. Confirm again with the device you mean."
         case .deviceReconnected(let name):
-            return "“\(name)” was disconnected after you confirmed, so Isotope can't be sure the same stick is back. Nothing was written. Confirm the flash again."
+            return "“\(name)” was disconnected after the confirmation opened, so Isotope can't be sure the same stick is back. Nothing was written. Confirm the flash again."
         case .offerWithdrawn(let reason):
             return "\(reason) Nothing was written."
         case .notFlashable(let entryName):

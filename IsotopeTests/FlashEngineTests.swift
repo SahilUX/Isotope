@@ -673,6 +673,8 @@ final class FlashEngineTests: XCTestCase {
                 XCTAssertEqual(io.remountCount, 0)
                 XCTAssertEqual(store.operations.first?.errorMessage,
                                FlashError.deviceReconnected(deviceName: "SanDisk Cruzer Blade").errorDescription)
+                // The same message is shown when it happened while the sheet was still open.
+                XCTAssertTrue(store.operations.first?.errorMessage?.contains("after the confirmation opened") == true)
                 XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
             }
         }
