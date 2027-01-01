@@ -303,11 +303,18 @@ actor DownloadManager: ISOProviding {
     // MARK: - Resume offers (PRD F19)
 
     /// Interrupted downloads with resume data still on disk, newest first. A
-    /// paused or reconnecting one has a record too, but is not over.
+    /// paused or reconnecting one has a record too, but is not over. One whose
+    /// partial file is gone counts no bytes: URLSession then starts from zero.
     func resumableDownloads() -> [InterruptedDownload] {
         interrupted.values
             .filter { inFlight[$0.id] == nil && FileManager.default.fileExists(atPath: resumeFileURL(key: $0.id).path) }
             .sorted { $0.interruptedAt > $1.interruptedAt }
+            .map { record in
+                guard let data = loadResumeData(key: record.id), partialFiles.isMissing(namedIn: data) else { return record }
+                var emptied = record
+                emptied.bytesDownloaded = 0
+                return emptied
+            }
     }
 
     /// The user gave up on an offer. A download in flight is not one: its

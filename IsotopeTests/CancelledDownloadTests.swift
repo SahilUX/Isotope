@@ -332,6 +332,41 @@ final class CancelledDownloadTests: XCTestCase {
         XCTAssertEqual(files(in: locations.resume), ["interrupted.json"])
     }
 
+    /// macOS cleared the temporary folder. `URLSession` then starts from zero by
+    /// itself (measured), so the resume is still asked for.
+    func testAnOfferWhosePartialFileIsGoneStartsFromTheBeginning() async throws {
+        for isGone in [true, false] {
+            transport = ScriptedTransport(folder: root)
+            transport.setPartialFiles([own], for: "a.iso")
+            transport.script("a.iso", [stopped, .deliver])
+            try TestFiles.write(temporary.appendingPathComponent(own), size: 1024)
+            _ = try? await makeManager().ensureLocalISO(request()) { _, _ in }
+            if isGone { try FileManager.default.removeItem(at: temporary.appendingPathComponent(own)) }
+            let record = try Data(contentsOf: locations.resumeManifest)
+
+            let manager = makeManager()
+            let offers = await manager.resumableDownloads()
+            XCTAssertEqual(offers.map(\.bytesDownloaded), [isGone ? 0 : 40 * mb])
+            XCTAssertEqual(try Data(contentsOf: locations.resumeManifest), record)
+
+            let local = try await manager.ensureLocalISO(request()) { _, _ in }
+            XCTAssertEqual(transport.starts("a.iso"), ["origin.test", "resume \(40 * mb)"])
+            let left = await manager.resumableDownloads()
+            XCTAssertEqual(left.map(\.id), [])
+            await manager.endUse(cacheKey: local.cacheKey, discard: true)
+        }
+    }
+
+    /// Resume data without a certain name says nothing about a missing file.
+    func testAnOfferWithoutACertainNameKeepsItsBytes() async throws {
+        transport.setPartialFiles(["../tmp/\(own)"], for: "a.iso")
+        transport.script("a.iso", [stopped])
+        let manager = makeManager()
+        _ = try? await manager.ensureLocalISO(request()) { _, _ in }
+        let offers = await manager.resumableDownloads()
+        XCTAssertEqual(offers.map(\.bytesDownloaded), [40 * mb])
+    }
+
     func testStartingANewerReleaseDeletesTheOldOnesPartialFile() async throws {
         transport.script("a.iso", [stopped, .deliver])
         let manager = makeManager()

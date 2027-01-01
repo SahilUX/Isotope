@@ -685,7 +685,7 @@ extension AppStore {
             return .unavailable(reason: reason(.notRegistered, driveName: ""))
         }
         let release = release(for: assignment)
-        let plan = updatePlan(driveID: drive.id, assignmentIDs: [assignment.id])
+        var plan = updatePlan(driveID: drive.id, assignmentIDs: [assignment.id])
         let holder = plan.items.first?.nameHolder
         let current = ResumeCheck.Current(
             isFlashed: drive.isFlashed, isPinned: assignment.isPinned, isConnected: isConnected(drive),
@@ -714,7 +714,12 @@ extension AppStore {
                                           keepsOldVersions: confirmed.keepsOldVersions,
                                           isoFolder: confirmed.isoFolder,
                                           keepReplacedAsPinned: confirmed.keepsReplacedAsPinned))
-        case .confirm(let change): return .confirm(plan, reason: reason(change, plan: plan))
+        case .confirm(let change):
+            if let confirmed, confirmed.keepsReplacedAsPinned, let item = plan.items.first, item.canKeepReplacedAsPinned,
+               DriveUpdateSnapshot.sameFile(confirmed.installedFileName, item.installedFileName) {
+                plan.items[0].keepReplacedAsPinned = true
+            }
+            return .confirm(plan, reason: reason(change, plan: plan))
         case .unavailable(let obstacle):
             return .unavailable(reason: reason(obstacle, driveName: drive.displayName, holder: holder))
         }
@@ -771,7 +776,7 @@ extension AppStore {
     /// starts from the beginning.
     func keptDownload(for operation: UpdateOperationState) -> InterruptedDownload? {
         guard operation.failedDownload != nil else { return nil }
-        return interruptedDownloads.first { $0.id == operation.cacheKey }
+        return interruptedDownloads.first { $0.id == operation.cacheKey && $0.bytesDownloaded > 0 }
     }
 
     func refreshInterruptedDownloads() {

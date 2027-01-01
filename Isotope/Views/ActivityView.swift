@@ -159,11 +159,13 @@ private struct InterruptedDownloadRow: View {
     }
 }
 
-private func interruptedSummary(_ download: InterruptedDownload) -> String {
-    let done = ByteCountFormatter.string(fromByteCount: download.bytesDownloaded, countStyle: .file)
+func interruptedSummary(_ download: InterruptedDownload) -> String {
     let reason = download.wasPaused ? "Paused" : "Interrupted"
+    let progress = download.bytesDownloaded > 0
+        ? " at \(ByteCountFormatter.string(fromByteCount: download.bytesDownloaded, countStyle: .file))"
+        : ", starts from the beginning"
     let target = download.driveName.map { " · for “\($0)”" } ?? ""
-    return "\(reason) at \(done)\(target) · \(download.interruptedAt.formatted(date: .abbreviated, time: .shortened))"
+    return "\(reason)\(progress)\(target) · \(download.interruptedAt.formatted(date: .abbreviated, time: .shortened))"
 }
 
 /// PRD F19: resume is the one primary; discarding the partial download is

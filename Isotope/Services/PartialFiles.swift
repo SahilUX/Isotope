@@ -17,6 +17,13 @@ struct PartialFiles: Sendable {
         return Self.removeRegularFile(folder.appendingPathComponent(name)) != nil
     }
 
+    /// Whether the file is certainly gone, as after macOS has cleared the folder.
+    /// False when the resume data names no file.
+    func isMissing(namedIn resumeData: Data) -> Bool {
+        guard let name = ResumeData.partialFileName(in: resumeData) else { return false }
+        return Self.regularFileSize(folder.appendingPathComponent(name)) == nil
+    }
+
     /// For resume data that newer data replaces. Both can be about one file,
     /// which then stays.
     func remove(namedIn older: Data?, replacedBy newer: Data?) {
