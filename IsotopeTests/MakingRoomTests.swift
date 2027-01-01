@@ -96,6 +96,47 @@ final class MakingRoomTests: XCTestCase {
         XCTAssertEqual(fixture.store.history.map(\.outcome), [.succeeded])
     }
 
+    // MARK: - File names
+
+    /// A checksum file can list `./a-2.iso`.
+    func testAReleaseListedWithAPathIsCopiedInsideTheISOFolder() async throws {
+        for tight in [true, false] {
+            fixture.tearDown()
+            fixture = try await MidUpdateDrive()
+            let fixture = fixture!
+            if tight { fixture.writer.volumeCapacity = Int64(MidUpdateDrive.isoSize + 16 * 1024) }
+            let a = try fixture.track("a", old: "a-1.iso", size: MidUpdateDrive.isoSize, fileName: "./a-2.iso")
+            let beside = try FileManager.default.contentsOfDirectory(atPath: fixture.root.path).sorted()
+            await fixture.confirm(a)
+            fixture.provider.download("./a-2.iso").open()
+            try await fixture.whileCopying(a) {
+                XCTAssertEqual(try fixture.files(), tight ? [".a-2.iso.part"] : [".a-2.iso.part", "a-1.iso"])
+                let now = try FileManager.default.contentsOfDirectory(atPath: fixture.root.path)
+                XCTAssertEqual(now.filter { $0 != "cache" }.sorted(), beside)
+            }
+            await finish()
+            XCTAssertEqual(fixture.operation(a)?.phase, .completed)
+            XCTAssertEqual(try fixture.files(), ["a-2.iso"])
+            XCTAssertEqual(fixture.assignment(a)?.installed?.fileName, "a-2.iso")
+        }
+    }
+
+    func testANameThatIsNoFileNameIsRefusedBeforeAnythingIsDeleted() async throws {
+        let a = try track(tight: true)
+        let fixture = fixture!
+        let item = try XCTUnwrap(fixture.store.updatePlan(driveID: fixture.driveID, assignmentIDs: [a]).items.first)
+        let source = try TestFiles.write(fixture.root.appendingPathComponent("x.iso"), size: MidUpdateDrive.isoSize)
+        for name in ["../x.iso", "./x.iso", "..", ".", ""] {
+            let found = FoundISO(url: source, fileName: name, sizeBytes: Int64(MidUpdateDrive.isoSize), modifiedAt: Date())
+            XCTAssertTrue(fixture.store.placeManualISO(found, for: item))
+            await waitUntil { fixture.store.operations.last?.isActive == false }
+            let message = fixture.operation(a)?.errorMessage ?? "no error"
+            XCTAssertTrue(message.contains("“\(name)” can’t be used as a file name. Nothing on “VENTOY” was changed."), message)
+            XCTAssertEqual(try fixture.files(), ["a-1.iso"])
+            fixture.store.clearFinishedOperations()
+        }
+    }
+
     // MARK: - Quitting
 
     /// An app delegate that is asked to quit, without the app behind it.

@@ -40,6 +40,18 @@ final class DownloadArtifactTests: XCTestCase {
         XCTAssertNil(DownloadArtifact.placedFileName(for: windows))
     }
 
+    /// A checksum file can list its images with a path.
+    func testPlacedFileNameIsNeverAPath() {
+        func placed(_ name: String) -> String? {
+            DownloadArtifact.placedFileName(for: Release(version: .parse("2")!, isoURL: nil, fileName: name))
+        }
+        for name in ["x-2.iso", "./x-2.iso", "iso/x-2.iso", "../x-2.iso", "/../x-2.iso"] {
+            XCTAssertEqual(placed(name), "x-2.iso", name)
+        }
+        XCTAssertEqual(placed("./x.iso.zip"), "x.iso")
+        for name in [".", "..", "iso/..", "/"] { XCTAssertNil(placed(name), name) }
+    }
+
     // MARK: - .part files (PRD F25, DESIGN §6)
 
     func testPartFileNamesRoundTripAndStayHidden() {

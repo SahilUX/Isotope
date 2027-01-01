@@ -945,6 +945,9 @@ actor UpdateEngine {
         // The pre-flight below may delete the old ISO to make room, before the
         // copy looks at the flag for the first time.
         try throwIfCancelled(request)
+        guard !["", ".", ".."].contains(finalName), !finalName.contains("/") else {
+            throw UpdateError.copyFailed("“\(finalName)” can’t be used as a file name. Nothing on “\(snapshot.driveName)” was changed.")
+        }
         let manager = FileManager.default
         let folder = DriveAccess.isoFolderURL(volume: volume, isoFolder: snapshot.isoFolder)
         do {
