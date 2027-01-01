@@ -222,7 +222,7 @@ struct UpdatePlanItem: Identifiable, Sendable {
 
         var message: String {
             isKeptAsIs
-                ? "“\(fileName)” is already on the drive and belongs to \(title), which is set to “Keep as is”, so it is not replaced. Move or rename that file, then rescan the drive."
+                ? "“\(fileName)” is already on the drive and belongs to \(title), which is set to “Keep as is”, so it is not replaced. Move that file to another folder on the drive, then rescan the drive."
                 : "“\(fileName)” is already on the drive and belongs to \(title). The new ISO has the same name and replaces it."
         }
     }
@@ -232,7 +232,7 @@ struct UpdatePlanItem: Identifiable, Sendable {
     func keptNameMessage(for newName: String) -> String? {
         guard driveKeepsOldVersions, let installedFileName,
               DriveUpdateSnapshot.sameFile(installedFileName, newName) else { return nil }
-        return "The old version on “\(driveName)” has the same file name as the new ISO, “\(installedFileName)”. Rename or move the old one, then press Rescan on the drive’s page. Or turn off “Keep old versions after an update” in the drive’s settings, and the new ISO replaces it."
+        return "The old version on “\(driveName)” has the same file name as the new ISO, “\(installedFileName)”. Move the old one to another folder on the drive, then press Rescan on the drive’s page. Or turn off “Keep old versions after an update” in the drive’s settings, and the new ISO replaces it."
     }
 
     /// The same, for the file that Isotope would download.
@@ -266,7 +266,7 @@ struct UpdatePlan: Sendable, Identifiable {
     var keptNameSummary: String? {
         let messages = keptNameMessages
         guard messages.count > 1 else { return messages.first }
-        return "\(messages.count) old versions on “\(driveName)” have the same file names as the new ISOs. Rename or move the old ones, then press Rescan on the drive’s page. Or turn off “Keep old versions after an update” in the drive’s settings, and the new ISOs replace them."
+        return "\(messages.count) old versions on “\(driveName)” have the same file names as the new ISOs. Move the old ones to another folder on the drive, then press Rescan on the drive’s page. Or turn off “Keep old versions after an update” in the drive’s settings, and the new ISOs replace them."
     }
 
     /// PRD F78: the items counted by what would happen to them, which words the

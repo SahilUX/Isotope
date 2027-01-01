@@ -46,7 +46,7 @@ enum UpdateError: LocalizedError, Equatable {
             }
             return "“\(driveName)” does not have room for this ISO. It is \(needed) short, even after removing the version being replaced. Free up space and try again."
         case .wouldReplace(let fileName, let driveName):
-            return "“\(fileName)” is already on “\(driveName)”, and nothing was replaced. Move or rename that file, then start the update from the drive's page."
+            return "“\(fileName)” is already on “\(driveName)”, and nothing was replaced. Move that file to another folder on the drive, then start the update from the drive's page."
         case .nowKeptAsIs(let title):
             return "\(title) was set to be kept as it is after this update started, so nothing was replaced."
         case .noLongerTracked(let title, let driveName):

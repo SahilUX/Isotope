@@ -152,7 +152,7 @@ final class SameFileNameTests: XCTestCase {
 
     private func assertSaysHowToMakeRoom(_ message: String?, for name: String,
                                          file: StaticString = #filePath, line: UInt = #line) {
-        for part in [name, "VENTOY", "Rename or move the old one", "Keep old versions after an update"] {
+        for part in [name, "VENTOY", "Move the old one to another folder on the drive", "Keep old versions after an update"] {
             XCTAssertTrue(message?.contains(part) == true, message ?? "no message", file: file, line: line)
         }
     }
