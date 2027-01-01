@@ -78,7 +78,8 @@ struct FlashedDriveDetailView: View {
         } trailing: {
             Button("Eject") { store.ejectFlashedDrive(driveID: drive.id) }
                 .buttonStyle(.plainAction)
-                .disabled(device == nil || store.hasOperationsInFlight(drive))
+                .disabled(device == nil || store.hasOperationsInFlight(drive)
+                          || store.ejectingDrives.contains(drive.id))
                 .help(store.hasOperationsInFlight(drive) ? store.busyReason(for: drive) : "")
             Button("Rescan") {
                 monitor.refreshDevices()
@@ -113,7 +114,8 @@ struct FlashedDriveDetailView: View {
         let failure = drive.flashFailure
         let issue = store.visibleIssue(for: drive)
         let offersEject = store.flashEjectOffers.contains(drive.id)
-        if failure != nil || issue != nil || offersEject {
+        let ejectFailure = store.flashEjectFailures[drive.id]
+        if failure != nil || issue != nil || offersEject || ejectFailure != nil {
             VStack(alignment: .leading, spacing: Space.m) {
                 if let failure {
                     Callout(kind: .failure, title: "The last flash did not finish", message: failure.message)
@@ -123,6 +125,9 @@ struct FlashedDriveDetailView: View {
                 // Hidden while a flash is replacing those contents anyway.
                 if let issue {
                     DriveIssueBanner(issue: issue)
+                }
+                if let ejectFailure {
+                    Callout(kind: .failure, title: "The device was not ejected", message: ejectFailure)
                 }
                 if offersEject {
                     EjectOfferBlock(onEject: { store.ejectFlashedDrive(driveID: drive.id) },

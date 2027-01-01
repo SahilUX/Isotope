@@ -146,6 +146,25 @@ final class LostISOTests: XCTestCase {
         XCTAssertTrue(f.store.history.contains { ($0.message ?? "").contains("earlier ISO folder") })
     }
 
+    /// PRD F93: with room for both, the old ISO goes after the copy.
+    func testAnOldISOThatIsStillThereAfterTheCopyIsNamed() async throws {
+        let a = try f.track("a", old: "a-1.iso")
+        await f.confirm(a)
+        f.provider.download("a-2.iso").open()
+        // A folder with something in a locked folder can't be deleted.
+        let old = f.volume.appendingPathComponent("a-1.iso"), manager = FileManager.default
+        try manager.removeItem(at: old)
+        try TestFiles.write(old.appendingPathComponent("locked/file"), size: 1)
+        let locked = old.appendingPathComponent("locked").path
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked) }
+        await f.finish()
+        XCTAssertEqual(f.operation(a)?.phase, .completed)
+        let message = f.store.history.first?.message ?? ""
+        XCTAssertTrue(message.contains("“a-1.iso” is still on the drive"), message)
+        XCTAssertFalse(message.contains("replaced"), message)
+    }
+
     func testAnOldISOThatCannotBeDeletedIsNotReportedAsGone() async throws {
         let a = try f.track("a", old: "a-1.iso", size: 32 * 1024)
         f.writer.availableBytes = 40 * 1024

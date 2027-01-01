@@ -154,7 +154,8 @@ final class FlashEngineTests: XCTestCase {
         let (store, engine, io, flash) = await holdFlash()
         await engine.cancel(operationID: flash.id)
         await engine.drain()
-        XCTAssertEqual(store.operations.first?.isActive, false)
+        XCTAssertEqual(store.operations.first?.phase, .cancelled)
+        assertNothingIsSaidToBeRuined(store)
         XCTAssertEqual(io.unmountCount, 0)
         XCTAssertTrue(io.written.isEmpty)
     }
@@ -194,8 +195,51 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertEqual(provider.pausedKeys, [])
         XCTAssertEqual(provider.cancelledKeys, [])
         XCTAssertEqual(store.operations.first?.isPaused, false)
-        XCTAssertEqual(store.operations.first?.isActive, false)
+        XCTAssertEqual(store.operations.first?.phase, .cancelled)
         XCTAssertFalse(io.finished)
+        // Cancelled while the password prompt was open.
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertEqual(io.remountCount, 1)
+        assertNothingIsSaidToBeRuined(store)
+    }
+
+    private func assertNothingIsSaidToBeRuined(_ store: AppStore, line: UInt = #line) {
+        XCTAssertNil(store.drives.first?.flashFailure, line: line)
+        XCTAssertEqual(store.history.first?.outcome, .cancelled, line: line)
+        XCTAssertEqual(store.history.first?.message, "The flash was cancelled. Nothing was written to the device.",
+                       line: line)
+    }
+
+    func testCancellingAQueuedFlashDoesNotFlagTheStick() async throws {
+        let (store, drive) = await makeStore()
+        let provider = GatedISOProvider(file: isoURL)
+        let engine = FlashEngine(store: store, downloads: provider,
+                                 io: FakeFlashDeviceIO(description: device()), hashing: store.hashing)
+        let running = request(drive: drive), queued = request(drive: drive)
+        await engine.enqueue(running)
+        await engine.enqueue(queued)
+        await waitUntil { !provider.started.isEmpty }
+        await engine.cancel(operationID: queued.id)
+        assertNothingIsSaidToBeRuined(store)
+        provider.release()
+        await engine.drain()
+    }
+
+    func testCancellingDuringTheWriteStillFlagsTheStick() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: device())
+        let engine = makeEngine(store: store, io: io)
+        await engine.setChunkSize(4096)
+        let flash = request(drive: drive)
+        io.set(afterFirstWrite: {
+            let cancelled = DispatchSemaphore(value: 0)
+            Task { await engine.cancel(operationID: flash.id); cancelled.signal() }
+            cancelled.wait()
+        })
+        await run(engine, flash)
+        XCTAssertFalse(io.written.isEmpty)
+        XCTAssertEqual(store.operations.first?.phase, .cancelled)
+        XCTAssertNotNil(store.drive(id: drive.id)?.flashFailure)
     }
 
     func testLocalFlashUsesOwnImageAndPreservesItWithoutCacheAccess() async throws {
@@ -412,6 +456,7 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertEqual(store.operations.first?.phase, .cancelled)
         XCTAssertTrue(io.written.isEmpty)
         XCTAssertEqual(io.unmountCount, 0)
+        assertNothingIsSaidToBeRuined(store)
     }
 
     // MARK: - Gates (PRD F29/F31)
@@ -759,6 +804,67 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertTrue(store.operations.first?.errorMessage?.contains("does not match") == true)
         XCTAssertNotNil(store.drive(id: drive.id)?.flashFailure)
         XCTAssertNil(store.drive(id: drive.id)?.singleAssignment?.installed)
+    }
+
+    // MARK: - Failures before the first byte, and after the last (PRD F92)
+
+    func testDismissingTheReadBackPromptDoesNotSayNothingWasChanged() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: device())
+        io.set(readOpenError: AuthopenError.authorizationCancelled)
+        await run(makeEngine(store: store, io: io), request(drive: drive))
+
+        XCTAssertEqual(io.written.count, isoSize)
+        let message = try XCTUnwrap(store.operations.first?.errorMessage)
+        XCTAssertFalse(message.contains("Nothing was"), message)
+        XCTAssertTrue(message.contains("read back"), message)
+        XCTAssertNotNil(store.drive(id: drive.id)?.flashFailure)
+    }
+
+    func testAnImageThatIsGoneIsNoticedBeforeTheStickIsUnmounted() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: device())
+        let engine = makeEngine(store: store, io: io)
+        try FileManager.default.removeItem(at: isoURL)
+        await run(engine, request(drive: drive))
+
+        XCTAssertEqual(io.unmountCount, 0)
+        try assertFailedWithNothingWritten(store, io, drive)
+    }
+
+    func testAnImageThatIsEmptiedBeforeTheFirstByteLeavesTheStickAsItWas() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: device())
+        let url = isoURL!
+        io.set(beforeOpen: {
+            let handle = try? FileHandle(forWritingTo: url)
+            try? handle?.truncate(atOffset: 0)
+            try? handle?.close()
+        })
+        await run(makeEngine(store: store, io: io), request(drive: drive))
+
+        XCTAssertTrue(io.aborted)
+        XCTAssertEqual(io.remountCount, 1)
+        try assertFailedWithNothingWritten(store, io, drive)
+    }
+
+    func testADeviceThatCannotBeOpenedIsNotSaidToBeRuined() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: device())
+        io.set(writeOpenError: FlashIOError.io("Resource busy"))
+        await run(makeEngine(store: store, io: io), request(drive: drive))
+
+        XCTAssertEqual(io.remountCount, 1)
+        try assertFailedWithNothingWritten(store, io, drive)
+    }
+
+    private func assertFailedWithNothingWritten(_ store: AppStore, _ io: FakeFlashDeviceIO, _ drive: ManagedDrive,
+                                                line: UInt = #line) throws {
+        XCTAssertTrue(io.written.isEmpty, line: line)
+        XCTAssertNil(store.drive(id: drive.id)?.flashFailure, line: line)
+        let message = try XCTUnwrap(store.operations.first?.errorMessage, line: line)
+        XCTAssertTrue(message.contains("Nothing was written"), message, line: line)
+        XCTAssertFalse(message.contains("undefined"), message, line: line)
     }
 
     // MARK: - Authorisation

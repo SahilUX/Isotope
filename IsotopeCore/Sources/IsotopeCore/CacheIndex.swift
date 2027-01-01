@@ -102,13 +102,22 @@ public struct CacheIndex: Codable, Sendable, Equatable {
         return evictBeyondCapacity(protecting: protecting.union([artifact.key]))
     }
 
+    /// Removes an artifact and what was extracted from it, and returns them so
+    /// the caller can delete the files. An extracted ISO in `protecting` stays.
     @discardableResult
-    public mutating func remove(key: String) -> CachedArtifact? {
-        guard let index = artifacts.firstIndex(where: { $0.key == key }) else { return nil }
-        // Dropping a parent archive orphans its extracted child; drop both.
-        let removed = artifacts.remove(at: index)
-        artifacts.removeAll { $0.derivedFromKey == key }
+    public mutating func remove(key: String, protecting: Set<String> = []) -> [CachedArtifact] {
+        guard artifact(key: key) != nil else { return [] }
+        let removed = artifacts.filter {
+            $0.key == key || $0.derivedFromKey == key && !protecting.contains($0.key)
+        }
+        artifacts.removeAll { removed.contains($0) }
         return removed
+    }
+
+    /// Puts back an artifact whose file could not be deleted.
+    public mutating func restore(_ artifact: CachedArtifact) {
+        guard self.artifact(key: artifact.key) == nil else { return }
+        artifacts.append(artifact)
     }
 
     /// Removes what `lookup` can never return: downloads with neither a checksum

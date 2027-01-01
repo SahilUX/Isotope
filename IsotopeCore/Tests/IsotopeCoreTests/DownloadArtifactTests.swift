@@ -54,6 +54,13 @@ final class DownloadArtifactTests: XCTestCase {
     func testUnrelatedDotFilesAreNotMistakenForPartFiles() {
         XCTAssertFalse(DownloadArtifact.isPartFileName(".DS_Store"))
         XCTAssertFalse(DownloadArtifact.isPartFileName("something.part"))
+        // Another program's.
+        for name in [".movie.mkv.part", ".something.part", ".iso.part", ".part"] {
+            XCTAssertFalse(DownloadArtifact.isPartFileName(name), name)
+        }
+        for name in [".a.ISO.part", ".a.img.part", ".a.wim.part", ".a.vhdx.part"] {
+            XCTAssertTrue(DownloadArtifact.isPartFileName(name), name)
+        }
         XCTAssertNil(DownloadArtifact.finalName(ofPartFile: ".DS_Store"))
     }
 

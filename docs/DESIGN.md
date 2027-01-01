@@ -470,7 +470,7 @@ The hold is **not** released by an unplug, unmount or unregister. Those forget t
 
 **Quit.** `suspendForQuit` parks transfers, which frees slots. From then on no slot is granted, and a mirror probe that is running is stopped before it can start a transfer. Before that, `UpdateEngine.stopGrantingTurns` ends the granting of turns, so no waiting copy starts; one already running is left alone.
 
-**Pause.** `ISOProviding.pause` says whether it paused anything, and the operation is marked paused only then. Progress reports travel on their own tasks and may arrive late: `updateOperationProgress` ignores a download report once the operation is waiting, copying or over, and `updateOperationPhase` ignores any phase once it is over. A flash also keeps its own paused flag in `FlashEngine`: the pause belongs to the shared download, so another operation can resume it, and the flash then waits after the download and before the second gate check. `flashTargetsDetached` remembers a target disk that dropped out of the device list meanwhile, and ends the flash.
+**Pause.** `ISOProviding.pause` says whether it paused anything, and the operation is marked paused only then. Progress reports travel on their own tasks and may arrive late: `updateOperationProgress` ignores a download report once the operation is waiting, copying or over, and `updateOperationPhase` ignores any phase once it is over. A flash also keeps its own paused flag in `FlashEngine` and waits after the download, before the second gate check, whatever became of the download (§33). `flashTargetsDetached` remembers a target disk that dropped out of the device list meanwhile, and ends the flash.
 
 **Part files.** A mount runs `PartFileCleanup` in the same main-actor step that marks the drive connected, so an operation that finds the drive connected in its turn starts after the clean-up. The gap was a turn that read its snapshot just before an unplug and replug. `DriveMonitor` now skips the clean-up while an operation on that drive is copying or finishing, a phase the engine enters before it creates the file, and while a Ventoy read holds the disk (§23); a leftover it skips is removed at the next connect or Rescan. Rescan therefore stays enabled during an update. A scan can record the new ISO between its rename and `finishOperation`, so `PlacedISO.retained` carries the old ISO's record from the turn's snapshot instead of leaving `applyPlacement` to read it back.
 
@@ -499,3 +499,15 @@ Carrying over changes the entry's volume UUID and bookmark and checks again that
 A container's own disk is not a device: `makeDevice` reports `isWholeDisk == false` for a disk that is stored on another one, so it is never listed or written to. A mounted disk image ends at its own virtual driver, so an ISO inside a `.dmg` that is itself on the target stick is not recognised as being there.
 
 The walk itself can't be tested without a Mac. `testBootVolumeResolvesToAWholeDiskOnThisMachine` runs it read-only on the Mac that runs the tests.
+
+## 33. One operation in a shared download (implements PRD F92)
+
+`DownloadManager` keeps one run per cache key, and a `Waiter` for every `ensureLocalISO` call, keyed by the operation (`ISORequest.operationID`). `pause`, `resume` and `cancel` take that ID. The versions without it act on the transfer itself.
+
+A cancelled waiter leaves its run at once if another one shares it, and gives back its place in `callers`, so that the run ends with one hold per caller that is left. If it is the last one, the transfer is cancelled as before and its error ends the wait. A waiter that leaves between the end of the run and `deliver` is remembered in `leftAfterTheEnd`, because the run has already taken its hold. A cancel that comes before the call is waiting is remembered in `cancelledEarly`.
+
+A paused waiter gets no progress reports, and `deliver` puts the file in `ready` until the operation is resumed. The transfer is paused when no unpaused waiter is left. Pause is refused when there is no transfer to stop, also for a shared one, because a row that is checking or unpacking shows no Resume button. For the same reason the engines resume at once if `markOperationPaused` refuses.
+
+`download` also looks for unpaused waiters before and after it waits for a slot, and before it turns to the next mirror, because a cancel between two transfers finds nothing to pause. When a waiter leaves, the interrupted record of a paused or reconnecting run passes to the oldest one left. A call that comes while a cancelled run is still ending waits for its end and starts a new one.
+
+Known limit: a paused operation whose file is in `ready` still counts as one that will download, so the free-space check reserves its size twice until it is resumed. That can only make another download wait longer.
