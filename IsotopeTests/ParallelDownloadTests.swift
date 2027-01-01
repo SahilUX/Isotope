@@ -1000,7 +1000,11 @@ final class DownloadHoldTests: XCTestCase {
         await manager.cancel(cacheKey: iso.cacheKey, operationID: first)
         iso.operationID = UUID()
         let joined = Task { [iso] in try await manager.ensureLocalISO(iso) { _, _ in } }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        let deadline = Date().addingTimeInterval(5)
+        while await manager.callsWaitingForAnEnd == 0 {
+            guard Date() < deadline else { stopping.open(); return XCTFail("the second call never came") }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
         stopping.open()
         await assertCancelled(cancelled)
         _ = try await joined.value
@@ -1042,6 +1046,71 @@ final class DownloadHoldTests: XCTestCase {
         XCTAssertEqual(transport.starts.count, 3)
         await manager.cancel(cacheKey: iso.cacheKey, operationID: ids[0])
         await assertCancelled(runs[0])
+    }
+
+    /// Two drives share a download whose first server refuses. `inBetween` runs
+    /// after the refusal, before the next server is asked.
+    private func refuseTheFirstServer(
+        pausingFirst: Bool,
+        inBetween: (DownloadManager, String, [UUID]) async -> Void
+    ) async throws -> (transport: RefusingTransport, manager: DownloadManager, key: String, ids: [UUID],
+                       runs: [Task<LocalISO, Error>]) {
+        let transport = RefusingTransport(), refused = TestGate()
+        let manager = DownloadManager(
+            cache: ISOCache(locations: locations), locations: locations, hashing: CryptoKitHashing(),
+            transport: transport, beforeNextSource: { await refused.wait() },
+            prober: FakeProber { urls in
+                urls.map { MirrorProbeResult(url: $0, statusCode: 206, contentRangeTotal: 1 << 20,
+                                             bytesReceived: 1 << 20, elapsed: 1) }
+            })
+        var iso = request("shared.iso")
+        iso.alternateURLs = [URL(string: "https://mirror.test/shared.iso")!]
+        let ids = [UUID(), UUID()]
+        var runs: [Task<LocalISO, Error>] = []
+        for (index, id) in ids.enumerated() {
+            iso.operationID = id
+            runs.append(Task { [iso] in try await manager.ensureLocalISO(iso) { _, _ in } })
+            if index == 0 { await waitUntil { transport.starts.count == 1 } }
+            try await waitForCallers(index + 1, of: iso, in: manager)
+        }
+        if pausingFirst {
+            let paused = await manager.pause(cacheKey: iso.cacheKey, operationID: ids[0])
+            XCTAssertTrue(paused)
+        }
+        transport.refuseFirst()
+        await waitUntil { refused.waiting == 1 }
+        await inBetween(manager, iso.cacheKey, ids)
+        refused.open()
+        return (transport, manager, iso.cacheKey, ids, runs)
+    }
+
+    func testNoServerIsAskedForADownloadCancelledBetweenTwoServers() async throws {
+        let shared = try await refuseTheFirstServer(pausingFirst: false) { manager, key, ids in
+            // No transfer to stop, so the row shows no pause that isn't one.
+            let paused = await manager.pause(cacheKey: key, operationID: ids[0])
+            XCTAssertFalse(paused)
+            for id in ids { await manager.cancel(cacheKey: key, operationID: id) }
+        }
+        let ended = expectation(description: "both calls end")
+        Task { for run in shared.runs { _ = await run.result }; ended.fulfill() }
+        await fulfillment(of: [ended], timeout: 5)
+        XCTAssertEqual(shared.transport.starts.count, 1)
+        guard shared.transport.starts.count == 1 else { return }
+        for run in shared.runs { await assertCancelled(run) }
+    }
+
+    func testNoServerIsAskedForAPausedDriveWhenTheOtherLeavesBetweenTwoServers() async throws {
+        let shared = try await refuseTheFirstServer(pausingFirst: true) { manager, key, ids in
+            await manager.cancel(cacheKey: key, operationID: ids[1])
+        }
+        await assertCancelled(shared.runs[1])
+        try await waitUntilIdle(shared.manager)
+        XCTAssertEqual(shared.transport.starts.count, 1, "the only one left has paused it")
+
+        await shared.manager.resume(cacheKey: shared.key, operationID: shared.ids[0])
+        await waitUntil { shared.transport.starts.count == 2 }
+        await shared.manager.cancel(cacheKey: shared.key, operationID: shared.ids[0])
+        await assertCancelled(shared.runs[0])
     }
 
     func testACancelThatComesBeforeTheCallIsNotLost() async throws {

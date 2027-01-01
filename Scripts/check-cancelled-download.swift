@@ -7,9 +7,11 @@
 //
 // It downloads at least 20 MB three times and deletes nothing itself. Expected:
 //   1. "read" names a file, and "in the temporary folder" is true.
-//   2. After "discard" that file is gone. If not, a download whose resume data
-//      Isotope can't read leaves its file behind.
-//   3. "plain cancel" is for information: whether macOS cleans up by itself.
+//   2. After "discard", a task made from the resume data and cancelled, the file
+//      is still there (macOS 27). So a download whose resume data Isotope can't
+//      read leaves its file until macOS clears the temporary folder.
+//   3. After "plain cancel" the file is still there too (macOS 27).
+//   If 2 or 3 leaves nothing on a later macOS, Isotope could use it.
 //
 // Then with the installed app, during a large download and no other one running:
 //   ls -lR "$TMPDIR" | grep CFNetworkDownload_

@@ -471,7 +471,7 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
     private var steps: [String: [Step]] = [:]
     private var log: [String: [String]] = [:]
     private var partials: [String: [String]] = [:]
-    private var _discarded: [String] = []
+    private var pauseData: TestGate?
     private var _beforeHandingOver: (@Sendable () async -> Void)?
 
     init(folder: URL) { self.folder = folder }
@@ -481,6 +481,10 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
         lock.withLock { _beforeHandingOver = beforeHandingOver }
     }
 
+    /// A stopped transfer reports its end at once and hands over its resume data
+    /// when the gate opens. URLSession promises no order for the two.
+    func holdResumeData(until gate: TestGate) { lock.withLock { pauseData = gate } }
+
     func script(_ name: String, _ steps: [Step]) { lock.withLock { self.steps[name] = steps } }
 
     /// "host" for a fresh request, "resume <bytes>" for a resumed one.
@@ -489,14 +493,6 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
     /// The partial file each transfer of `name` writes to, in order; the last
     /// one repeats. Resume data then names it as URLSession's does.
     func setPartialFiles(_ files: [String], for name: String) { lock.withLock { partials[name] = files } }
-
-    /// What it was asked to let go of, as "name|bytes".
-    var discarded: [String] { lock.withLock { _discarded } }
-
-    func discard(_ resumeData: Data) {
-        let text = Self.text(of: resumeData)
-        lock.withLock { _discarded.append(text) }
-    }
 
     /// Resume data here is "name|bytes", or a property list with that in it.
     static func resumeData(_ name: String, _ bytes: Int64, partial: String?) -> Data {
@@ -561,7 +557,8 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
             handlers.finish(.failure(DownloadError.httpStatus(500, host: "origin.test")))
         }
         return Transfer(resumeData: Self.resumeData(name, held, partial: partial), handlers: handlers,
-                        beforeHandingOver: lock.withLock { _beforeHandingOver })
+                        beforeHandingOver: lock.withLock { _beforeHandingOver },
+                        pauseData: lock.withLock { pauseData })
     }
 
     private static func lost(_ code: Int, _ data: Data?) -> NSError {
@@ -577,9 +574,12 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
         private let handlers: TransferHandlers
 
         private let beforeHandingOver: (@Sendable () async -> Void)?
+        private let pauseData: TestGate?
 
-        init(resumeData: Data, handlers: TransferHandlers, beforeHandingOver: (@Sendable () async -> Void)?) {
+        init(resumeData: Data, handlers: TransferHandlers, beforeHandingOver: (@Sendable () async -> Void)?,
+             pauseData: TestGate?) {
             self.beforeHandingOver = beforeHandingOver
+            self.pauseData = pauseData
             self.resumeData = resumeData
             self.handlers = handlers
         }
@@ -590,6 +590,10 @@ final class ScriptedTransport: DownloadTransport, @unchecked Sendable {
                 return resumeData
             }
             guard let data else { return completion(nil) }
+            if let pauseData {
+                handlers.finish(.failure(URLError(.cancelled)))
+                return pauseData.whenOpen { completion(data) }
+            }
             let handOver: @Sendable () -> Void = { [handlers] in
                 completion(data)
                 handlers.finish(.failure(URLError(.cancelled)))

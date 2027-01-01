@@ -585,6 +585,7 @@ actor FlashEngine {
                     }
                     read += Int64(count)
                     let progress = rate.record(written: read, total: byteCount)
+                    guard throttle.shouldEmit(force: read >= byteCount) else { continue }
                     Task { @MainActor in
                         store.updateOperationProgress(id: operationID, stage: nil, progress: progress)
                     }

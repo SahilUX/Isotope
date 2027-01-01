@@ -508,7 +508,7 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 - **F89** **A download that is given up leaves nothing on the Mac.** macOS keeps the part that has arrived in its temporary folder, which can be several GB, and Isotope forgot about it.
   - **Deleted:** the partial file of a download that is cancelled (running, paused or reconnecting), of an offer ended with Discard Download, of an older release at the same address once the newer one starts, and one that newer resume data replaces.
   - **Kept:** the partial file of a download that is paused, reconnecting, failed with an offer to resume, or cut short by quitting.
-  - **Nothing else.** Other programs use the same folder. A file is deleted only if this download's own resume data names it for certain and it is a regular file. If the name can't be read, macOS is asked to clean up.
+  - **Nothing else.** Other programs use the same folder. A file is deleted only if this download's own resume data names it for certain and it is a regular file. If the name can't be read, the file stays until macOS clears that folder.
   - **A finished download that was never checked**, because Isotope quit during the check, is deleted at the next launch. The history says how much space that freed.
   - Not covered: a partial file for which macOS gives no resume data, and what a crash or a forced quit leaves in the temporary folder. macOS clears that folder itself.
 

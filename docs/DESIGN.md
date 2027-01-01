@@ -159,7 +159,9 @@ The resume data and the record are dropped as soon as the transfer has the whole
 
 **Partial files (F89).** URLSession keeps a partial file as `CFNetworkDownload_<random>.tmp` in the temporary folder. The app is not sandboxed, so that folder is shared, and only resume data says which file is ours. A cancel therefore asks for resume data, as a pause does, and gives it to `discardPartial`. `dropResumable` does the same with stored resume data whenever a record ends. `ResumeData.partialFileName` (IsotopeCore, pure) reads the name from the two known forms, a binary property list and a keyed archive, and answers nil at any doubt, because the format is undocumented. `PartialFiles` deletes that file with `unlink`, after checking that it is a regular file and not a link.
 
-When that finds nothing to delete, `DownloadTransport.discard` makes a task from the resume data and cancels it at once. Such a task owns the partial file and cleans up after itself, as [Apple's developer support describes](https://developer.apple.com/forums/thread/792482). It is the supported way, but it reports nothing, and whether it works for a task that never ran is not proven. So it is the fallback and not the only way. A plain `cancel()` is said to clean up too, but would leave no name to check. `Scripts/check-cancelled-download.swift` shows on a Mac what each of the three does.
+When the name can't be read, the file stays until macOS clears the temporary folder. `URLSession` offers no other way: on macOS 27 the file was still there after a plain `cancel()`, and also after a task was made from the resume data and cancelled, which [Apple's developer support describes](https://developer.apple.com/forums/thread/792482) as the way to clean up. `Scripts/check-cancelled-download.swift` shows on a Mac what each of the three does. Isotope doesn't sweep the folder, because other programs use the same file names.
+
+The resume data of a pause arrives on its own, before or after the end of the transfer. `storeResumeData` keeps it only while the run that was paused is still the one under its key; otherwise its partial file is deleted. The attempt ID that `reportProgress` checks would not do, because `finishTransfer` may have ended the paused attempt already.
 
 A finished download waits in the resume folder as `download-<UUID>` while it is checked. `DownloadManager.init` deletes those files before any transfer can start, so none is in use; resume data never refers to them. `reclaimedAtLaunch` carries their size to the history. Like the resume folder itself, this assumes one running Isotope per cache folder.
 
@@ -349,7 +351,7 @@ The early delete now targets `replacedURL`. Its input can be the drive's own fil
 
 - **`RegexCache`** (IsotopeCore) sits behind `PatternMatcher.init`: a lock-guarded `[pattern+caseInsensitive: NSRegularExpression]`, capped at 512 so the custom-source editor cannot grow it without bound. `NSRegularExpression` is immutable and safe to match on concurrently, so one compiled copy serves every caller. Failures are not cached — the editor compiles what the user is still typing. It exposes `compileCount`, which is what the tests assert: a pattern compiles once, and a second pass over a catalog compiles nothing. Timing assertions were tried first and were flaky the moment another test warmed the same pattern.
 - **`AppStore.detectedISOsByDrive`** holds the F41 detection, written by `refreshDetectedISOs(driveID:)` from `apply(_:to:)`, from the two places that mutate `unknownISOFiles` directly, and for every drive when custom entries change. `detectedISOs(on:)` is now a dictionary read; `unrecognizedISOFiles(on:)` derives from it.
-- **`ProgressThrottle`** (app) is a small reference type with a lock and a last-emitted timestamp, used by `UpdateEngine.place` and `FlashEngine.writeImage`. `shouldEmit(force:)` lets the final report through unconditionally.
+- **`ProgressThrottle`** (app) is a small reference type with a lock and a last-emitted timestamp, used by `UpdateEngine.place`, `FlashEngine.writeImage` and `FlashEngine.verifyDevice`. `shouldEmit(force:)` lets the final report through unconditionally.
 
 ## 17. v1.10 addendum — transfer summaries and manual-source cleanup (implements PRD F63/F64)
 
@@ -480,6 +482,8 @@ The hold is **not** released by an unplug, unmount or unregister. Those forget t
 
 `ManagedDrive.stick` (`StickIdentity`, optional) is separate from `hardwareID` on purpose. `DeviceEnumerator.device(matching:)` finds the device to flash by `hardwareID`, and some of its callers do not ask for the drive's kind, so filling that field for Ventoy drives would change what may be registered and flashed. `StickIdentity.isSameStick` is stricter than `HardwareID.matches`: it needs a serial number and the device's capacity. The stick is taken from the attached device that reports the volume's UUID, and from none if two do. A volume can mount before its device is listed, so `DriveMonitor.applyDevices` records it as well as `markConnected`. Usually it is the other way round, the device is listed before it has a volume, so `connect` sweeps the devices again when no listed one reports the volume. A reading without a serial number never replaces one that has it.
 
+The sidebar wraps the line that tells drives of one name apart and lets the row grow. Cut to one line, two sticks of the same size looked alike, because the difference is at the end.
+
 Carrying over changes the entry's volume UUID and bookmark and checks again that the entry is on this stick, not connected and not busy.
 
 ## 31. Unreadable state files (implements PRD F90)
@@ -509,5 +513,7 @@ A cancelled waiter leaves its run at once if another one shares it, and gives ba
 A paused waiter gets no progress reports, and `deliver` puts the file in `ready` until the operation is resumed. The transfer is paused when no unpaused waiter is left. Pause is refused when there is no transfer to stop, also for a shared one, because a row that is checking or unpacking shows no Resume button. For the same reason the engines resume at once if `markOperationPaused` refuses.
 
 `download` also looks for unpaused waiters before and after it waits for a slot, and before it turns to the next mirror, because a cancel between two transfers finds nothing to pause. When a waiter leaves, the interrupted record of a paused or reconnecting run passes to the oldest one left. A call that comes while a cancelled run is still ending waits for its end and starts a new one.
+
+Known limit: unpacking can't be stopped. A drive that joins a cancelled download while it unpacks waits for that end, and if it is cancelled too, its row ends only when the unpacking does.
 
 Known limit: a paused operation whose file is in `ready` still counts as one that will download, so the free-space check reserves its size twice until it is resumed. That can only make another download wait longer.

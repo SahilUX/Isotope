@@ -232,13 +232,16 @@ private struct SidebarItem: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.brand(14, weight: isSelected ? .semibold : .regular))
+                        .lineLimit(1)
                     if let detail {
+                        // Wraps: what differs is at the end.
                         Text(detail)
                             .font(.meta)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                             .foregroundStyle(isSelected ? Brand.onAccent : Brand.muted)
                     }
                 }
-                .lineLimit(1)
                 .truncationMode(.tail)
                 .help(detail.map { "\(title) · \($0)" } ?? "")
                 Spacer(minLength: Space.xs)
@@ -265,7 +268,8 @@ private struct SidebarItem: View {
             .foregroundStyle(isSelected ? Brand.onAccent : Brand.ink)
             .padding(.leading, indent ? Space.l : Space.s)
             .padding(.trailing, Space.s)
-            .frame(height: detail == nil ? 32 : 46)
+            .padding(.vertical, detail == nil ? 0 : 6)
+            .frame(minHeight: detail == nil ? 32 : 46)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(isSelected ? Brand.lime : hovering ? Brand.hairline : .clear)

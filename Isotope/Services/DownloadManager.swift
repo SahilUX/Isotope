@@ -176,6 +176,8 @@ actor DownloadManager: ISOProviding {
     private var inFlight: [String: Task<LocalISO, Error>] = [:]
     /// How many `ensureLocalISO` calls share each run; every one is owed a hold.
     private(set) var callers: [String: Int] = [:]
+    /// How many calls wait for a cancelled run to end before they start their own.
+    private(set) var callsWaitingForAnEnd = 0
     /// The `ensureLocalISO` calls that have not returned yet, by operation.
     private var waiters: [UUID: Waiter] = [:]
     /// Operations cancelled before their call got as far as waiting.
@@ -214,6 +216,8 @@ actor DownloadManager: ISOProviding {
     private var reconnectWaits: [String: Task<Void, Never>] = [:]
     /// Returns after the given seconds, or at once when its task is cancelled.
     private let reconnectWait: @Sendable (TimeInterval) async -> Void
+    /// For tests: runs between the refusal of one source and the turn to the next.
+    private let beforeNextSource: (@Sendable () async -> Void)?
     private var pauseWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     private var interrupted: [String: InterruptedDownload] = [:]
 
@@ -228,6 +232,7 @@ actor DownloadManager: ISOProviding {
          reconnectWait: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
              try? await Task.sleep(for: .seconds(seconds))
          },
+         beforeNextSource: (@Sendable () async -> Void)? = nil,
          prober: MirrorProbing = URLSessionMirrorProber(),
          probesMirrors: Bool = true) {
         self.cache = cache
@@ -242,6 +247,7 @@ actor DownloadManager: ISOProviding {
         // Before the first transfer, so none of them can be in use.
         self.reclaimedAtLaunch = Self.removeStagedFiles(in: locations.resume)
         self.reconnectWait = reconnectWait
+        self.beforeNextSource = beforeNextSource
         self.transport = transport ?? URLSessionTransport(configuration: sessionConfiguration,
                                                           staging: locations.resume)
         let stored = JSONStore.loadKeepingUnreadable([InterruptedDownload].self, from: locations.resumeManifest)
@@ -328,10 +334,11 @@ actor DownloadManager: ISOProviding {
     }
 
     /// Deletes the partial file behind resume data that nothing will use. When
-    /// Isotope can't tell which file that is, URLSession is asked to clean up.
+    /// Isotope can't tell which file that is, it stays until macOS clears the
+    /// temporary folder: URLSession has no way to delete it.
     private func discardPartial(_ resumeData: Data?) {
-        guard let resumeData, !partialFiles.remove(namedIn: resumeData) else { return }
-        transport.discard(resumeData)
+        guard let resumeData else { return }
+        partialFiles.remove(namedIn: resumeData)
     }
 
     /// Without a checksum, bytes of another release at this address, or of an
@@ -409,7 +416,11 @@ actor DownloadManager: ISOProviding {
         let operationID = request.operationID ?? UUID()
         repeat {
             // A cancelled run is no use to a new caller. Wait until it is gone.
-            while cancelledKeys.contains(key), let dying = inFlight[key] { _ = await dying.result }
+            while cancelledKeys.contains(key), let dying = inFlight[key] {
+                callsWaitingForAnEnd += 1
+                _ = await dying.result
+                callsWaitingForAnEnd -= 1
+            }
             // Fast path: already cached and verified (PRD F20).
             if inFlight[key] == nil, let ready = await cachedISO(for: request) {
                 progress(.cached, TransferProgress(completedBytes: ready.sizeBytes,
@@ -575,9 +586,10 @@ actor DownloadManager: ISOProviding {
         guard let task = activeTasks[cacheKey] else { return pausedKeys.contains(cacheKey) }
         pausedKeys.insert(cacheKey)
         pauseRequested.insert(cacheKey)
+        let run = inFlight[cacheKey]
         task.stopKeepingData { [weak self] data in
             guard let self else { return }
-            Task { await self.storeResumeData(data, key: cacheKey) }
+            Task { await self.storeResumeData(data, key: cacheKey, from: run) }
         }
         return true
     }
@@ -883,6 +895,7 @@ actor DownloadManager: ISOProviding {
                                               canFailOver: index < sources.count - 1)
                 return (file, url)
             } catch is FailOver {
+                await beforeNextSource?()
                 if cancelledKeys.contains(key) { throw DownloadError.cancelled }
                 if isWantedOnlyByPaused(key) {
                     pausedKeys.insert(key)
@@ -1126,10 +1139,12 @@ actor DownloadManager: ISOProviding {
         try? Data(contentsOf: resumeFileURL(key: key))
     }
 
-    private func storeResumeData(_ data: Data?, key: String) {
+    /// The data of a pause can come after a cancel, and even after another run has
+    /// started under the same key. It goes by the run and not by the attempt,
+    /// because `finishTransfer` may end the paused attempt first.
+    private func storeResumeData(_ data: Data?, key: String, from run: Task<LocalISO, Error>?) {
         guard let data else { return }
-        // Cancelled before the pause delivered its data.
-        guard !cancelledKeys.contains(key) else { return discardPartial(data) }
+        guard !cancelledKeys.contains(key), inFlight[key] == run else { return discardPartial(data) }
         storeResumeDataSync(data, key: key)
     }
 
@@ -1254,8 +1269,6 @@ struct TransferHandlers: Sendable {
 /// URLSession produce or accept resume data.
 protocol DownloadTransport: Sendable {
     func start(_ start: TransferStart, handlers: TransferHandlers) -> ActiveTransfer
-    /// Lets go of the partial file behind resume data that won't be resumed.
-    func discard(_ resumeData: Data)
 }
 
 protocol ActiveTransfer: Sendable {
@@ -1283,13 +1296,6 @@ final class URLSessionTransport: DownloadTransport {
         delegate.register(task, handlers: handlers)
         task.resume()
         return URLSessionTransfer(task: task)
-    }
-
-    /// A task made from resume data owns its partial file, and cancelling it
-    /// without resume data deletes that file:
-    /// https://developer.apple.com/forums/thread/792482
-    func discard(_ resumeData: Data) {
-        session.downloadTask(withResumeData: resumeData).cancel()
     }
 }
 
