@@ -150,6 +150,110 @@ final class MakingRoomTests: XCTestCase {
         XCTAssertEqual(fixture.store.history.map(\.outcome), [.succeeded])
     }
 
+    // MARK: - The largest file the drive can hold
+
+    func testAnISOTooLargeForTheFormatIsRefusedBeforeAnythingIsDeleted() async throws {
+        for (tight, isSizeKnown) in [(true, true), (true, false), (false, true), (false, false)] {
+            fixture.tearDown()
+            fixture = try await MidUpdateDrive()
+            let fixture = fixture!
+            fixture.writer.maximumFileBytes = Int64(MidUpdateDrive.isoSize - 1)
+            fixture.writer.isFAT32 = tight
+            let a = try track(tight: tight)
+            if !isSizeKnown {
+                var release = try XCTUnwrap(fixture.store.release(for: XCTUnwrap(fixture.assignment(a))))
+                release.sizeBytes = nil
+                fixture.store.setRelease(release, for: ReleaseKey(entryID: "a", channelID: "main"))
+            }
+            await fixture.confirm(a)
+            fixture.provider.download("a-2.iso").open()
+            await finish()
+            let message = fixture.operation(a)?.errorMessage ?? "no error"
+            XCTAssertTrue(message.contains("“a-2.iso” is larger than a file can be on “VENTOY”"), message)
+            XCTAssertEqual(message.contains("FAT32"), tight, message)
+            XCTAssertEqual(try fixture.files(), ["a-1.iso"])
+            XCTAssertEqual(fixture.assignment(a)?.installed?.fileName, "a-1.iso")
+            XCTAssertEqual(fixture.provider.hasStarted("a-2.iso"), !isSizeKnown)
+        }
+    }
+
+    func testAnISOOfExactlyTheLargestSizeOrWithoutAKnownLimitIsCopied() async throws {
+        for limit in [Int64(MidUpdateDrive.isoSize), 0, -1] {
+            fixture.tearDown()
+            fixture = try await MidUpdateDrive()
+            fixture.writer.maximumFileBytes = limit
+            let a = try track(tight: true)
+            fixture.provider.download("a-2.iso").open()
+            await fixture.confirm(a)
+            await finish()
+            XCTAssertEqual(fixture.operation(a)?.phase, .completed)
+            XCTAssertEqual(try fixture.files(), ["a-2.iso"])
+        }
+    }
+
+    func testTheLimitIsReadFromTheVolume() throws {
+        let limit = try XCTUnwrap(LiveDriveWriter().volumeInfo(at: fixture.volume).maximumFileBytes)
+        XCTAssertGreaterThan(limit, 4 << 30)
+    }
+
+    // MARK: - A copy that can't be given its name
+
+    func testAFailedRenameLeavesTheOldISOOfTheSameName() async throws {
+        let fixture = fixture!
+        let a = try fixture.track("a", old: "a-1.iso", fileName: "a-1.iso")
+        var drive = fixture.drive
+        let index = try XCTUnwrap(drive.assignments.firstIndex { $0.id == a })
+        drive.assignments[index].installed?.version = .parse("1")
+        fixture.store.updateDrive(drive)
+        fixture.writer.onMove = { throw POSIXError(.EIO) }
+        fixture.provider.download("a-1.iso").open()
+        await fixture.confirm(a)
+        await finish()
+        XCTAssertNotNil(fixture.operation(a)?.errorMessage)
+        XCTAssertEqual(try fixture.files(), ["a-1.iso"])
+        XCTAssertEqual(fixture.size("a-1.iso"), 16)
+        XCTAssertEqual(fixture.assignment(a)?.installed?.version, .parse("1"))
+    }
+
+    func testAFailedRenameKeepsTheCopyOnceTheOldISOIsGone() async throws {
+        let a = try track(tight: true)
+        let fixture = fixture!
+        fixture.writer.onMove = { throw POSIXError(.EIO) }
+        fixture.provider.download("a-2.iso").open()
+        await fixture.confirm(a)
+        await finish()
+        XCTAssertEqual(try fixture.files(), [".a-2.iso.part"])
+        XCTAssertEqual(fixture.size(".a-2.iso.part"), Int64(MidUpdateDrive.isoSize))
+        XCTAssertNil(fixture.assignment(a)?.installed)
+        for message in [fixture.operation(a)?.errorMessage, fixture.store.history.first?.message] {
+            let message = message ?? "no message"
+            XCTAssertTrue(message.contains("complete") && message.contains("“.a-2.iso.part”"), message)
+            XCTAssertTrue(message.contains("“a-1.iso” had already been deleted to make room"), message)
+            XCTAssertFalse(message.contains("neither ISO"), message)
+        }
+        // What the message says to do.
+        fixture.writer.onMove = nil
+        fixture.rescan()
+        await waitUntil { (try? fixture.files()) == [] }
+        fixture.store.clearFinishedOperations()
+        await fixture.confirm(a)
+        await finish()
+        XCTAssertEqual(try fixture.files(), ["a-2.iso"])
+    }
+
+    /// Nothing is known about a copy on a stick that was pulled out.
+    func testAStickPulledRightBeforeTheRenameIsNotSaidToHoldTheNewISO() async throws {
+        let a = try track(tight: true)
+        let fixture = fixture!
+        let volume = fixture.volume
+        fixture.writer.onMove = { try FileManager.default.removeItem(at: volume) }
+        fixture.provider.download("a-2.iso").open()
+        await fixture.confirm(a)
+        await finish()
+        let message = fixture.operation(a)?.errorMessage ?? "no error"
+        XCTAssertTrue(message.contains("was disconnected") && message.contains("neither ISO is on the drive"), message)
+    }
+
     // MARK: - File names
 
     /// A checksum file can list `./a-2.iso`.
@@ -194,13 +298,17 @@ final class MakingRoomTests: XCTestCase {
     // MARK: - Quitting
 
     /// An app delegate that is asked to quit, without the app behind it.
-    private func makeDelegate(_ answer: @escaping ([UpdateOperationState]) -> AppDelegate.QuitAnswer)
+    /// AppKit ignores the first `ignored` quits, as it does while a sheet is open.
+    private func makeDelegate(ignored: Int = 0, _ answer: @escaping ([UpdateOperationState]) -> AppDelegate.QuitAnswer)
         -> (delegate: AppDelegate, quits: LockedBox<Int>) {
         let delegate = AppDelegate()
         let quits = LockedBox(0)
         delegate.store = fixture.store
         delegate.askBeforeQuitting = answer
-        delegate.quit = { quits.mutate { $0 += 1 } }
+        delegate.quit = { [unowned delegate] in
+            quits.mutate { $0 += 1 }
+            if quits.value > ignored { _ = delegate.applicationShouldTerminate(NSApplication.shared) }
+        }
         return (delegate, quits)
     }
 
@@ -229,6 +337,20 @@ final class MakingRoomTests: XCTestCase {
         // The quit asks again, and nothing is in its way.
         XCTAssertEqual(askToQuit(delegate), .terminateNow)
         XCTAssertEqual(asked.count, 1)
+    }
+
+    /// A sheet opened right before `terminate` ran.
+    func testAQuitThatAppKitIgnoredIsTriedAgain() async throws {
+        let a = try track(tight: true)
+        let fixture = fixture!
+        let (delegate, quits) = makeDelegate(ignored: 1) { _ in .whenDone }
+        await fixture.confirm(a)
+        fixture.provider.download("a-2.iso").open()
+        try await fixture.whileCopying(a) { XCTAssertEqual(self.askToQuit(delegate), .terminateCancel) }
+        await finish()
+        await waitUntil { quits.value == 2 }
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertEqual(quits.value, 2)
     }
 
     func testCancellingTheQuitLeavesEverythingAsItWas() async throws {

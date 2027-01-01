@@ -13,6 +13,9 @@ struct VolumeInfo: Sendable, Equatable {
     var availableBytes: Int64?
     var isReadOnly: Bool
     var isRemovable: Bool
+    /// The largest file the format can hold; 4 GiB less one byte on FAT32.
+    var maximumFileBytes: Int64?
+    var isFAT32 = false
 }
 
 enum DriveAccessError: LocalizedError, Equatable {
@@ -47,6 +50,7 @@ enum DriveAccess {
         .volumeUUIDStringKey, .volumeNameKey, .volumeTotalCapacityKey,
         .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
         .volumeIsReadOnlyKey, .volumeIsRemovableKey, .volumeIsEjectableKey,
+        .volumeMaximumFileSizeKey, .volumeLocalizedFormatDescriptionKey,
     ]
 
     static func volumeInfo(at url: URL) throws -> VolumeInfo {
@@ -64,7 +68,9 @@ enum DriveAccess {
                           capacityBytes: values.volumeTotalCapacity.map(Int64.init),
                           availableBytes: available,
                           isReadOnly: values.volumeIsReadOnly ?? false,
-                          isRemovable: (values.volumeIsRemovable ?? false) || (values.volumeIsEjectable ?? false))
+                          isRemovable: (values.volumeIsRemovable ?? false) || (values.volumeIsEjectable ?? false),
+                          maximumFileBytes: values.volumeMaximumFileSize.map(Int64.init),
+                          isFAT32: values.volumeLocalizedFormatDescription?.contains("FAT32") == true)
     }
 
     /// Whether the volume mounted at `url` right now is the one with this UUID.

@@ -170,10 +170,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     store.isQuitting = false
                     return
                 }
-                if !isWriting, !waitedFor.contains(where: \.isActive), !isAsking, !Self.isQuitBlocked {
-                    quit()
-                    return
-                }
+                // A quit that goes through cancels this task. One that AppKit
+                // ignores, because a sheet opened just then, is tried again.
+                if !isWriting, !waitedFor.contains(where: \.isActive), !isAsking, !Self.isQuitBlocked { quit() }
                 try? await Task.sleep(nanoseconds: 500_000_000)
             }
         }

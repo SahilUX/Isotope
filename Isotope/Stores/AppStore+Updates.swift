@@ -1023,7 +1023,8 @@ extension AppStore {
                 message = "The update was stopped because Isotope was about to quit. Nothing on “\(request.driveName)” was deleted. Start the update again."
             }
             if let deletedForRoom {
-                message += " “\(deletedForRoom)” had already been deleted to make room, so neither ISO is on the drive."
+                message += " “\(deletedForRoom)” had already been deleted to make room"
+                if case .notNamed = error { message += "." } else { message += ", so neither ISO is on the drive." }
                 forgetInstalled(deletedForRoom, of: request)
             }
             mutateOperation(id: request.id) { operation in

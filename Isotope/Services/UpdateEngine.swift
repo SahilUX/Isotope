@@ -21,6 +21,10 @@ enum UpdateError: LocalizedError, Equatable {
     case downloadFailed(String)
     case extractionFailed(String)
     case copyFailed(String)
+    /// The copy is complete, but it kept the name of a partial file.
+    case notNamed(partName: String, fileName: String, driveName: String, reason: String)
+    /// More than one file can have on a volume of this format.
+    case tooLarge(fileName: String, driveName: String, isFAT32: Bool)
     case driveVanished(String)
     case cancelled
 
@@ -59,6 +63,10 @@ enum UpdateError: LocalizedError, Equatable {
             return message
         case .copyFailed(let message):
             return "The copy to the drive failed: \(message)"
+        case .notNamed(let partName, let fileName, let driveName, let reason):
+            return "The new ISO is complete on “\(driveName)”, but it could not be given its name (\(reason)). It is there as the hidden file “\(partName)”. Rename it to “\(fileName)” to use it. Or rescan the drive, which removes it, and start the update again."
+        case .tooLarge(let fileName, let driveName, let isFAT32):
+            return "“\(fileName)” is larger than a file can be on “\(driveName)”, because of how the drive is formatted\(isFAT32 ? " (FAT32)" : ""). Nothing on it was changed. To use this ISO, format the drive's data partition as exFAT, which erases everything on that partition."
         case .driveVanished(let name):
             return "“\(name)” was disconnected during the copy. Nothing usable was left behind. The partial file is cleaned up when the drive is reconnected."
         case .cancelled:
@@ -652,7 +660,7 @@ actor UpdateEngine {
     /// (Windows) paths: resolve the bookmark, take security scope, refuse a
     /// read-only mount.
     private func openDrive(_ request: UpdateRequest) async throws
-        -> (snapshot: DriveUpdateSnapshot, volume: URL, scoped: Bool) {
+        -> (snapshot: DriveUpdateSnapshot, volume: URL, scoped: Bool, info: VolumeInfo?) {
         guard let snapshot = await store.updateSnapshot(driveID: request.driveID,
                                                         assignmentID: request.assignmentID)
         else { throw UpdateError.driveNotConnected(request.driveName) }
@@ -676,11 +684,20 @@ actor UpdateEngine {
         if let refreshed = resolved.refreshedBookmark {
             await store.refreshBookmark(refreshed, for: snapshot.driveID)
         }
-        if (try? drives.volumeInfo(at: resolved.url))?.isReadOnly == true {
+        let info = try? drives.volumeInfo(at: resolved.url)
+        if info?.isReadOnly == true {
             if scoped { drives.endAccess(resolved.url) }
             throw UpdateError.driveReadOnly(snapshot.driveName)
         }
-        return (snapshot, resolved.url, scoped)
+        return (snapshot, resolved.url, scoped, info)
+    }
+
+    /// Every try would fail at the format's limit, after an old ISO was deleted
+    /// to make room.
+    private func refuseIfTooLarge(_ fileName: String, sizeBytes: Int64, for info: VolumeInfo?,
+                                  driveName: String) throws {
+        guard let info, let maximum = info.maximumFileBytes, maximum > 0, sizeBytes > maximum else { return }
+        throw UpdateError.tooLarge(fileName: fileName, driveName: driveName, isFAT32: info.isFAT32)
     }
 
     /// The user removed the assignment, or set it to "Keep as is", since they
@@ -711,6 +728,10 @@ actor UpdateEngine {
         else { throw UpdateError.noDownloadURL(entryName: request.title) }
         guard nameIsFree else {
             throw UpdateError.wouldReplace(fileName: finalName, driveName: checked.snapshot.driveName)
+        }
+        // An archive's size says nothing certain about the ISO in it.
+        if let size = request.release.sizeBytes, !DownloadArtifact.isZipArchive(Self.publishedName(of: request.release)) {
+            try refuseIfTooLarge(finalName, sizeBytes: size, for: checked.info, driveName: checked.snapshot.driveName)
         }
         let sourceURL = request.release.isoURL!
 
@@ -821,7 +842,7 @@ actor UpdateEngine {
 
     private func placeManual(_ request: UpdateRequest, sourceFile: URL,
                              fileName: String) async throws -> PlacedISO {
-        let (snapshot, volume, scoped) = try await openDrive(request)
+        let (snapshot, volume, scoped, _) = try await openDrive(request)
         defer { if scoped { drives.endAccess(volume) } }
         let access = sourceFile.startAccessingSecurityScopedResource()
         defer { if access { sourceFile.stopAccessingSecurityScopedResource() } }
@@ -864,7 +885,7 @@ actor UpdateEngine {
                        finalName: String) async throws -> PlacedISO {
         while true {
             do {
-                let (snapshot, volume, scoped) = try await openDrive(request)
+                let (snapshot, volume, scoped, _) = try await openDrive(request)
                 defer { if scoped { drives.endAccess(volume) } }
                 return try await write(local, request: request, snapshot: snapshot,
                                        volume: volume, finalName: finalName)
@@ -1002,7 +1023,9 @@ actor UpdateEngine {
 
         // Free space is re-read here, not before the download: a long download
         // gives the user plenty of time to fill the stick from elsewhere.
-        let available = (try? drives.volumeInfo(at: volume))?.availableBytes ?? 0
+        let info = try? drives.volumeInfo(at: volume)
+        try refuseIfTooLarge(finalName, sizeBytes: local.sizeBytes, for: info, driveName: snapshot.driveName)
+        let available = info?.availableBytes ?? 0
         let keptName = replacement.deletableName == nil ? snapshot.installedFileName : nil
         let plan = SpacePlan(requiredBytes: local.sizeBytes, availableBytes: available,
                              reclaimableBytes: reclaimable)
@@ -1154,21 +1177,27 @@ actor UpdateEngine {
             placedURL = Self.freeURL(besides: placedURL)
         }
         do {
-            if manager.fileExists(atPath: placedURL.path) {
+            let isReplacing = manager.fileExists(atPath: placedURL.path)
+            if isReplacing {
                 guard !request.isLocalFile else {
                     throw UpdateError.copyFailed("A file with that name appeared on the drive during the copy. Nothing was replaced.")
                 }
                 guard mayTake(placedURL, for: local, under: rule) else { throw wouldReplace }
-                try manager.removeItem(at: placedURL)
             }
-            try manager.moveItem(at: partURL, to: placedURL)
+            try drives.move(partURL, to: placedURL, replacing: isReplacing)
             writtenFiles[placedURL.path] = Self.writtenFile(placedURL, cacheKey: local.cacheKey)
         } catch let error as UpdateError {
             try? manager.removeItem(at: partURL)
             throw error
         } catch {
+            guard manager.fileExists(atPath: partURL.path) else { throw UpdateError.driveVanished(snapshot.driveName) }
+            // The old ISO is gone, so this copy is all there is.
+            if removedEarly {
+                throw UpdateError.notNamed(partName: partURL.lastPathComponent, fileName: placedURL.lastPathComponent,
+                                           driveName: snapshot.driveName, reason: error.localizedDescription)
+            }
             try? manager.removeItem(at: partURL)
-            throw UpdateError.copyFailed(error.localizedDescription)
+            throw UpdateError.copyFailed("“\(finalName)” could not be given its name (\(error.localizedDescription)). Nothing on “\(snapshot.driveName)” was replaced.")
         }
 
         var removedName: String?
