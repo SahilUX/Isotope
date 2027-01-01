@@ -555,7 +555,7 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - After a quit, the download is offered to a drive that still wanted it.
 - **F93** **What could not be deleted or ejected is not reported as done.**
   - If the old ISO can't be deleted after an update, the history says that it is still on the drive, and why.
-  - A cached ISO that can't be deleted still counts in the cache size, and the next clean-up tries again. **Clear cache** also deletes ISOs in its folder that its list does not know.
+  - A cached ISO that can't be deleted still counts in the cache size, and the next clean-up tries again. **Clear cache** also deletes ISOs in its folder that its list does not know. The size in Settings counts them too, so the button is available when only such ISOs are left.
   - If a flashed drive can't be ejected, its page says so, and says not to unplug it yet. The message goes away with the next try, or when the stick is gone.
   - An ISO unpacked from an archive is deleted with it. Before, its file could stay in the cache with nothing pointing to it.
 - **F25 (amended)** **The clean-up of unfinished copies leaves other programs' files alone.** It deleted every hidden `.name.part` in the ISO folder. Now the name inside must be an image: `.iso`, `.img`, `.wim`, `.vhd`, `.vhdx` or `.efi`. What an interrupted copy of any other file leaves has to be deleted by hand.

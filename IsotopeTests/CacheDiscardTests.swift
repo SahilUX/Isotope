@@ -74,9 +74,17 @@ final class CacheDiscardTests: XCTestCase {
     func testClearingTakesFilesTheIndexDoesNotKnow() async throws {
         let cache = ISOCache(locations: locations)
         try TestFiles.write(locations.isos.appendingPathComponent("url-1-lost.iso"), size: 4096)
+        let elsewhere = try scratchFile("elsewhere.iso")
+        try FileManager.default.createSymbolicLink(at: locations.isos.appendingPathComponent("link.iso"),
+                                                   withDestinationURL: elsewhere)
+        // What Settings shows; at zero, its Clear button is off.
+        let before = await cache.bytesOnDisk
+        XCTAssertEqual(before, 4096)
         let freed = await cache.clear()
         XCTAssertEqual(freed, 4096)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: locations.isos.path), [])
+        let after = await cache.bytesOnDisk
+        XCTAssertEqual(after, 0)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: locations.isos.path), ["link.iso"])
     }
 
     func testAnArchiveThatVanishedTakesItsISOWithItUnlessACopyReadsIt() async throws {
