@@ -126,9 +126,12 @@ final class DriveMonitor {
 
     // MARK: - Enumeration & events
 
+    /// Replaces the mounted volumes of this Mac, for tests.
+    var mountedVolumes: () -> [VolumeInfo] = DriveAccess.mountedVolumes
+
     /// Initial pass at launch: whatever is already mounted counts as a mount.
     func enumerateMountedVolumes() {
-        let mounted = DriveAccess.mountedVolumes()
+        let mounted = mountedVolumes()
         let byUUID = Dictionary(mounted.compactMap { info in
             info.volumeUUID.map { ($0, info) }
         }, uniquingKeysWith: { first, _ in first })
@@ -152,8 +155,16 @@ final class DriveMonitor {
         // exist; sweep again so a re-purposed stick is caught.
         refreshFlashedDevicesIfAny()
         guard let info = try? DriveAccess.volumeInfo(at: url) else { return }
+        volumeDidMount(info)
+    }
+
+    func volumeDidMount(_ info: VolumeInfo) {
         if let uuid = info.volumeUUID,
            let drive = store.drives.first(where: { !$0.isFlashed && $0.volumeUUID == uuid }) {
+            // A copy of the stick has the same UUID. The drive stays with the
+            // volume it is connected at while that one is mounted.
+            if let connected = connectedVolume(of: drive, in: mountedVolumes()),
+               !Self.isSamePlace(connected, info) { return }
             connect(drive: drive, info: info)
             return
         }
@@ -162,6 +173,16 @@ final class DriveMonitor {
         for drive in store.drives where !drive.isFlashed && !store.isConnected(drive) {
             checkForReplacedVolume(drive: drive, mounted: [info])
         }
+    }
+
+    /// The mounted volume that `drive` is connected at, if it is still there.
+    private func connectedVolume(of drive: ManagedDrive, in mounted: [VolumeInfo]) -> VolumeInfo? {
+        guard let connected = store.volumeInfo(for: drive) else { return nil }
+        return mounted.first { $0.volumeUUID == drive.volumeUUID && Self.isSamePlace($0, connected) }
+    }
+
+    private static func isSamePlace(_ one: VolumeInfo, _ other: VolumeInfo) -> Bool {
+        one.url.standardizedFileURL == other.url.standardizedFileURL
     }
 
     private func volumeDidUnmount(at url: URL) {
@@ -423,11 +444,13 @@ final class DriveMonitor {
             refreshDevices()
             return
         }
-        if let info = DriveAccess.volumeInfo(forVolumeUUID: drive.volumeUUID) {
+        let mounted = mountedVolumes()
+        if let info = connectedVolume(of: drive, in: mounted)
+            ?? mounted.first(where: { $0.volumeUUID == drive.volumeUUID }) {
             connect(drive: drive, info: info)
         } else {
             store.markDisconnected(volumeUUID: drive.volumeUUID)
-            checkForReplacedVolume(drive: drive, mounted: DriveAccess.mountedVolumes())
+            checkForReplacedVolume(drive: drive, mounted: mounted)
         }
     }
 }

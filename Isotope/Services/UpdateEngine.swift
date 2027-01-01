@@ -180,8 +180,6 @@ struct DriveUpdateSnapshot: Sendable {
         others.filter { Self.sameFile($0.held.installed.fileName, name) }
     }
 
-    func isHeldByAnother(_ name: String) -> Bool { !others(holding: name).isEmpty }
-
     /// exFAT ignores case, so names that differ only in case are one file.
     static func sameFile(_ one: String?, _ other: String?) -> Bool {
         guard let one, let other else { return false }
@@ -1155,10 +1153,11 @@ actor UpdateEngine {
             }
         }
         // Only what the user asked to pin: a drive-level "keep old versions"
-        // leaves the file untracked. A file that another assignment holds needs
-        // no pin of its own.
+        // leaves the file untracked. Another pin that holds the file already
+        // keeps it; an assignment that tracks a channel would delete it with its
+        // own update.
         let isRetained = request.keepReplacedAsPinned && !folderChanged && oldName.map { name in
-            !(current ?? snapshot).isHeldByAnother(name)
+            !(current ?? snapshot).others(holding: name).contains(where: \.isPinned)
                 && manager.fileExists(atPath: folder.appendingPathComponent(name).path)
         } == true
         return PlacedISO(fileName: placedURL.lastPathComponent, version: request.release.version,

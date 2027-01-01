@@ -594,7 +594,8 @@ extension AppStore {
         flashTargetDisks[request.id] = nil
         flashTargetsDetached.remove(request.id)
         // Read before `applyFlashResult` records the image.
-        let isFirstFlash = drive(id: request.driveID)?.singleAssignment?.installed == nil
+        let placement: PlacementKind = drive(id: request.driveID)?.singleAssignment?.installed == nil
+            ? .flashed : .updated
         var event: HistoryEvent
         switch result {
         case .success(let flashed):
@@ -619,7 +620,7 @@ extension AppStore {
                                  entryID: request.entryID, channelID: request.channelID,
                                  fileName: flashed.fileName, version: flashed.version,
                                  outcome: .succeeded,
-                                 message: "Flashed \(request.title) \(flashed.version.raw) to “\(request.deviceName)”\(verified)\(mirror)")
+                                 message: "\(request.title) \(flashed.version.raw) \(placement.rawValue) “\(request.deviceName)”\(verified)\(mirror)")
             // PRD F23: offer the eject now that nothing is in flight.
             flashEjectOffers.insert(request.driveID)
         case .failure(let error):
@@ -647,8 +648,7 @@ extension AppStore {
         }
         appendHistory(event)
         releaseFlashInFlight(driveID: request.driveID)
-        notifyFlashCompletion(request: request, result: result,
-                              placement: isFirstFlash ? .flashed : .updated)
+        notifyFlashCompletion(request: request, result: result, placement: placement)
     }
 
     /// PRD F27/F29: the fresh volume UUID is recorded for display, the

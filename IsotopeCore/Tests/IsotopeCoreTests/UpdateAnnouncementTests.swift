@@ -97,6 +97,28 @@ final class UpdateAnnouncementTests: XCTestCase {
                                                       releases: releases("24.04")).count, 1)
     }
 
+    func testARespelledReleaseIsNotAnnouncedAgain() {
+        XCTAssertTrue(UpdateAnnouncement.unannounced(on: drive(announced: ["ubuntu#lts@24.04"]),
+                                                     releases: releases("24.04.0")).isEmpty)
+        let windows = windows(installed: "Win11_24H2_English_x64.iso", announced: ["ubuntu#lts@25H2#1"])
+        XCTAssertTrue(UpdateAnnouncement.unannounced(on: windows, releases: releases("25h2", revision: 1)).isEmpty)
+        XCTAssertTrue(UpdateAnnouncement.unannounced(on: windows, releases: releases("25h2")).isEmpty)
+        XCTAssertEqual(UpdateAnnouncement.unannounced(on: windows, releases: releases("25h2", revision: 2)).map(\.id),
+                       ["ubuntu#lts@25h2#2"])
+    }
+
+    /// The version of a source that only says when its file changed.
+    func testAChangeDateWithATimeIsAnnouncedOnce() {
+        var drive = drive(announced: ["ubuntu#lts@2026-08-01"])
+        drive.assignments[0].installed?.version = VersionToken.parse("2026-07-01")
+        let midnight = Date(timeIntervalSince1970: 1_785_542_400)
+        let latest = [key.description: Release(version: .date(midnight.addingTimeInterval(36_000), raw: "2026-08-01"),
+                                               fileName: "u.iso")]
+        XCTAssertTrue(UpdateAnnouncement.unannounced(on: drive, releases: latest).isEmpty)
+        drive.announcedReleases = nil
+        XCTAssertEqual(UpdateAnnouncement.unannounced(on: drive, releases: latest).count, 1)
+    }
+
     func testQuietCases() {
         XCTAssertTrue(UpdateAnnouncement.unannounced(on: drive(installed: nil), releases: releases("24.04")).isEmpty)
         XCTAssertTrue(UpdateAnnouncement.unannounced(on: drive(pinned: true), releases: releases("24.04")).isEmpty)

@@ -163,9 +163,29 @@ final class CancelledDownloadTests: XCTestCase {
         let run = await start(manager, iso)
         await manager.cancel(cacheKey: iso.cacheKey)
         _ = await run.result
+        // A deletion would come after the end of the run.
+        try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(files(in: temporary), withOwn)
         let offers = await manager.resumableDownloads()
         XCTAssertEqual(offers.map(\.id), [])
+    }
+
+    /// The run ended with an offer before the data of an earlier pause arrived.
+    func testLateResumeDataLeavesTheFileOfANewerOffer() async throws {
+        let handOver = TestGate()
+        transport.holdResumeData(until: handOver)
+        transport.script("a.iso", [.hold(at: mb), stopped])
+        let manager = makeManager(), iso = request()
+        let run = await start(manager, iso)
+        await manager.pause(cacheKey: iso.cacheKey)
+        await manager.resume(cacheKey: iso.cacheKey)
+        _ = await run.result
+        let offers = await manager.resumableDownloads()
+        XCTAssertEqual(offers.map(\.id), [iso.cacheKey])
+
+        handOver.open()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(files(in: temporary), withOwn)
     }
 
     /// The resume data of a pause arrives after the cancel that followed it,

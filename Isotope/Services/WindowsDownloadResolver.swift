@@ -127,7 +127,10 @@ struct WindowsDownloadResolver: WindowsDownloadResolving {
     /// reason and the manual steps stand as after any other failure.
     static func resolution(in json: Any, catalog: WindowsMediaCatalog) -> WindowsDownloadAttempt {
         let candidates = downloads(in: json)
-        guard let first = candidates.first else { return .refused(refusal(in: json)) }
+        guard let first = candidates.first else {
+            let errors = (json as? [String: Any])?["Errors"] as? [[String: Any]] ?? []
+            return errors.isEmpty ? .failed("Microsoft answered without a download link.") : .refused(refusal(in: json))
+        }
         if let allowed = candidates.first(where: { catalog.allowsDownloadLink($0.url) }) {
             return .resolved(allowed)
         }

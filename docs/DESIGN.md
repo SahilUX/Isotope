@@ -527,3 +527,15 @@ Known limit: a paused operation whose file is in `ready` still counts as one tha
 **The attachment.** `confirmsSameDevice` can't tell two sticks apart that report no serial, or share one. `FlashDevice.registryID` is the IORegistry entry ID of the whole-disk media, from the same `settledSnapshot` listing as the busy state. macOS gives a new one each time a device is attached. Measured on a disk image: it stayed the same through an unmount, a read-write open of the raw node, its close and a mount, and changed after a detach and attach. That was not measured on a USB stick; if a stick re-enumerates by itself, the flash is refused, not misdirected. `FlashRequest.expectedRegistryID` comes from the plan's device. `flashIdentityRefusal`, every `checkDevice` and `isStillTheConfirmedStick` compare it through `isSameAttachment(confirmed:now:)`, where a missing or zero ID never matches. The refusal is `FlashError.deviceReconnected`, and the device that is there is neither written nor remounted. The ID is never stored.
 
 **The contents, during the prompt.** `execute` keeps the description that the check after the download returned, and compares its partitions (`hasSameLayout`: index, offset, size and type) with those found after the prompt. A difference is `offerWithdrawn`: the descriptor is closed, and the stick, which is the confirmed one, is mounted again. Names are not compared, because they can be missing from a reading. So a stick erased to the same layout is not noticed.
+
+## 35. Smaller fixes from the same review (implements PRD §52)
+
+**Pins before trackers.** `UpdateEngine` skips a pin for the replaced ISO only if another *pinned* assignment holds it; a tracker would delete the file with its own update. `DriveReconciler` gives a file that both record to the pin, whatever the order of the assignments, so the tracker reads as not installed after the next scan.
+
+**One volume UUID on two sticks.** `AppStore.devices(reportingVolumeUUID:)` is the one question behind `stickIdentity` and `eject`. `DriveMonitor.volumeDidMount` ignores a volume whose drive is connected at another place that is still mounted, and `rescan` looks for the connected place first. When the original is unplugged, its copy is not picked up until it mounts again or the user presses Rescan.
+
+**Ventoy read and copies.** `copyBlocker` sits beside `flashBlocker` in `ventoyCheckBlocker` and `beginVentoyRead`. Unlike that one, it counts only disks the device list can name, so a copy to an unrelated drive never blocks a check.
+
+**Told releases.** The stored ids are unchanged. `UpdateAnnouncement` compares the version in them by text or, when both texts parse, as versions. The release's own token is not used for that, because the one of a change date has a time of day that its text leaves out.
+
+**Late resume data.** Data of a pause that arrives after its run has ended is thrown away with its partial file, unless the offer made meanwhile names the same file.

@@ -137,7 +137,8 @@ public struct ReconcileResult: Sendable, Equatable {
 /// pinned — the tracker's regex matches the pinned copy too, and the highest
 /// version may well be the pinned one. Recorded ownership therefore wins, and
 /// each file is still claimed exactly once. A newer file *nobody* records is
-/// unaffected, so a hand-placed upgrade is still discovered.
+/// unaffected, so a hand-placed upgrade is still discovered. Of a pin and a
+/// tracker that record one file, the pin owns it, whatever their order.
 ///
 /// A pinned assignment (PRD F33) whose recorded file is still on the drive takes
 /// part in pass 3 alone: a pin is about that one file, and must not migrate to a
@@ -158,7 +159,8 @@ public enum DriveReconciler {
         // Files some assignment already records as installed — reserved for it
         // until pass 3 (see the doc comment).
         var recorded = [String: UUID]()
-        for input in assignments {
+        let pinsFirst = assignments.filter(\.isPinned) + assignments.filter { !$0.isPinned }
+        for input in pinsFirst {
             guard let name = input.installed?.fileName, isos.contains(name) else { continue }
             if recorded[name] == nil { recorded[name] = input.assignmentID }
         }
@@ -195,7 +197,7 @@ public enum DriveReconciler {
         }
 
         // Pass 3 — the previously recorded file.
-        for input in assignments {
+        for input in pinsFirst {
             guard chosen[input.assignmentID] == nil,
                   let name = input.installed?.fileName,
                   isos.contains(name), !claimed.contains(name) else { continue }

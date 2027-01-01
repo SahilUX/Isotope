@@ -340,6 +340,17 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertFalse(store.drivesWithOperationsInFlight.contains(drive.id))
     }
 
+    func testTheHistorySaysFlashedToOnceAndUpdatedOnAfterThat() async throws {
+        let (store, drive) = await makeStore()
+        let engine = makeEngine(store: store, io: FakeFlashDeviceIO(description: device()))
+        await run(engine, request(drive: drive))
+        await run(engine, request(drive: drive))
+        let lines = store.history.compactMap(\.message)
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines.last?.contains(" 2026.08.01 flashed to “SanDisk Cruzer Blade”") == true, "\(lines)")
+        XCTAssertTrue(lines.first?.contains(" 2026.08.01 updated on “SanDisk Cruzer Blade”") == true, "\(lines)")
+    }
+
     /// One report per chunk floods the main actor on a real stick.
     func testTheReadBackCheckReportsAFewTimesASecondAndAtTheEnd() async throws {
         let (store, drive) = await makeStore()

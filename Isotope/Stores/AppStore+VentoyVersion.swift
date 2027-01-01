@@ -279,6 +279,7 @@ extension AppStore {
         if isBusyWithOperations(drive) { return "Wait for the drive's updates to finish" }
         if isVentoyReadHolding(drive) { return Self.ventoyReadHoldReason }
         if let flash = flashBlocker(forVentoyDrive: drive) { return flash }
+        if let copy = copyBlocker(forVentoyDrive: drive) { return copy }
         if isAdmissionPending(driveID: drive.id, wholeDisk: wholeDiskName(for: drive)) {
             return Self.admissionPendingReason
         }
@@ -301,6 +302,18 @@ extension AppStore {
         let disks = Set([wholeDiskName(for: drive), foundDisk].compactMap { $0 })
         let flashedDisks = targets.union(flashing.compactMap { wholeDiskName(for: $0) })
         return disks.isEmpty || !disks.isDisjoint(with: flashedDisks) ? "Wait for the flash to finish" : nil
+    }
+
+    /// Another registration on this stick, such as its third partition, is being
+    /// written to. Only disks that are known count: a copy to another drive is no
+    /// reason to wait.
+    private func copyBlocker(forVentoyDrive drive: ManagedDrive, foundDisk: String? = nil) -> String? {
+        let disks = [wholeDiskName(for: drive), foundDisk].compactMap { $0 }
+        let isBusy = drives.contains { other in
+            other.id != drive.id && !other.isFlashed && isBusyWithOperations(other)
+                && wholeDiskName(for: other).map(disks.contains) == true
+        }
+        return isBusy ? "Wait for the updates on this stick to finish" : nil
     }
 
     // MARK: Running a check
@@ -364,6 +377,7 @@ extension AppStore {
         let wholeDisk = disk.bsdName
         if isBusyWithOperations(drive) { return "The drive became busy during the check. Check again when it is idle." }
         if let flash = flashBlocker(forVentoyDrive: drive, foundDisk: wholeDisk) { return flash }
+        if let copy = copyBlocker(forVentoyDrive: drive, foundDisk: wholeDisk) { return copy }
         if isAdmissionPending(driveID: drive.id, wholeDisk: wholeDisk) {
             return Self.admissionPendingReason + ". Check again when it is idle."
         }

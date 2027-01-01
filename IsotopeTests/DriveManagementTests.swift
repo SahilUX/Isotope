@@ -405,7 +405,94 @@ final class DriveManagementTests: XCTestCase {
         XCTAssertEqual(reloaded.drive(id: drive.id)?.keepOldVersions, true)
     }
 
+    // MARK: - Two volumes with one ID (a stick copied block by block)
+
+    /// Paths that exist on no Mac: a failing test must not reach a real drive.
+    private func clones() -> (own: VolumeInfo, copy: VolumeInfo) {
+        let path = "/Volumes/IsotopeTest-\(UUID().uuidString)"
+        return (volume(path, uuid: "UUID-A", name: "VENTOY").1, volume(path + " 1", uuid: "UUID-A", name: "VENTOY").1)
+    }
+
+    func testADriveWhoseVolumeIDIsOnTwoSticksIsNotEjected() async throws {
+        let own = clones().own
+        let store = makeStore(volumes: [own.url: own])
+        await store.loadAtLaunch()
+        let drive = try store.registerDrive(at: own.url)
+        store.attachedDevices = ["disk4", "disk5"].map { bsdName in
+            FlashDevice(bsdName: bsdName, displayName: "Stick", sizeBytes: 64 << 30, isWholeDisk: true,
+                        isExternal: true, isRemovableOrEjectable: true, isUSB: true, isBootDisk: false,
+                        hardwareID: nil, volumeNames: [], volumeUUIDs: ["uuid-a"])
+        }
+        XCTAssertThrowsError(try store.eject(driveID: drive.id)) { error in
+            XCTAssertEqual(error as? DriveAccessError, .sameVolumeID("VENTOY"))
+            XCTAssertTrue(error.localizedDescription.contains("Finder"), error.localizedDescription)
+        }
+        XCTAssertTrue(store.isConnected(drive))
+    }
+
+    func testAConnectedDriveStaysAtItsVolumeWhenACopyMounts() async throws {
+        let (own, copy) = clones()
+        let store = makeStore(volumes: [own.url: own, copy.url: copy])
+        await store.loadAtLaunch()
+        let drive = try store.registerDrive(at: own.url)
+        let monitor = DriveMonitor(store: store)
+        monitor.removePartFiles = { _ in }
+        monitor.mountedVolumes = { [copy, own] }
+
+        monitor.volumeDidMount(copy)
+        XCTAssertEqual(store.volumeInfo(for: drive)?.url, own.url)
+        monitor.rescan(driveID: drive.id)
+        XCTAssertEqual(store.volumeInfo(for: drive)?.url, own.url)
+
+        // Mounted again under another name, with the first place gone.
+        monitor.mountedVolumes = { [copy] }
+        monitor.volumeDidMount(copy)
+        XCTAssertEqual(store.volumeInfo(for: drive)?.url, copy.url)
+    }
+
+    // MARK: - Free space
+
+    func testFreeSpaceIsReadEvenWhenTheFolderCannotBe() async throws {
+        let (url, info) = volume("/Volumes/VENTOY", uuid: "UUID-A", name: "VENTOY")
+        let store = makeStore(volumes: [url: info])
+        await store.loadAtLaunch()
+        let drive = try store.registerDrive(at: url)
+        store.driveProbe.listISOs = { _, _ in throw CocoaError(.fileReadNoPermission) }
+        var fuller = info
+        fuller.availableBytes = 5
+        store.driveProbe.info = { [fuller] _ in fuller }
+        XCTAssertNil(store.scanAndReconcile(driveID: drive.id))
+        XCTAssertEqual(store.volumeInfo(for: drive)?.availableBytes, 5)
+    }
+
+    func testAReadingWithoutFreeSpaceKeepsTheLastFigure() async throws {
+        let (url, info) = volume("/Volumes/VENTOY", uuid: "UUID-A", name: "VENTOY")
+        let store = makeStore(volumes: [url: info])
+        await store.loadAtLaunch()
+        let drive = try store.registerDrive(at: url)
+        var silent = info
+        silent.availableBytes = nil
+        silent.name = "RENAMED"
+        store.driveProbe.info = { [silent] _ in silent }
+        store.refreshVolumeInfo(driveID: drive.id)
+        XCTAssertEqual(store.volumeInfo(for: drive)?.availableBytes, info.availableBytes)
+        XCTAssertEqual(store.volumeInfo(for: drive)?.name, "RENAMED")
+    }
+
     // MARK: - Path helpers
+
+    /// Recorded as empty, it would lose every ISO on the drive.
+    func testOnlyAMissingFolderReadsAsEmpty() throws {
+        let manager = FileManager.default
+        let locked = root.appendingPathComponent("locked", isDirectory: true)
+        try TestFiles.write(locked.appendingPathComponent("ISOs/a.iso"), size: 10)
+        XCTAssertEqual(try DriveAccess.isoFileNames(volume: root, isoFolder: "locked/ISOs"), ["a.iso"])
+        XCTAssertEqual(try DriveAccess.isoFileNames(volume: root, isoFolder: "locked/none"), [])
+
+        try manager.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        XCTAssertThrowsError(try DriveAccess.isoFileNames(volume: root, isoFolder: "locked/ISOs"))
+    }
 
     func testISOFolderURLResolution() {
         let volume = URL(fileURLWithPath: "/Volumes/VENTOY", isDirectory: true)

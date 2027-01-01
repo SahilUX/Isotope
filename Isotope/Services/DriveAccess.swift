@@ -18,6 +18,7 @@ struct VolumeInfo: Sendable, Equatable {
 enum DriveAccessError: LocalizedError, Equatable {
     case noVolumeUUID(String)
     case ejectFailed(String)
+    case sameVolumeID(String)
 
     var errorDescription: String? {
         switch self {
@@ -25,6 +26,8 @@ enum DriveAccessError: LocalizedError, Equatable {
             return "“\(name)” does not report a volume UUID, so Isotope cannot recognise it again after it is unplugged."
         case .ejectFailed(let message):
             return "The drive could not be ejected: \(message)"
+        case .sameVolumeID(let name):
+            return "Two connected volumes have the same ID as “\(name)”, so Isotope can't be sure which one to eject. Eject it in Finder."
         }
     }
 }
@@ -67,10 +70,6 @@ enum DriveAccess {
         let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: Array(resourceKeys),
                                                          options: [.skipHiddenVolumes]) ?? []
         return urls.compactMap { try? volumeInfo(at: $0) }
-    }
-
-    static func volumeInfo(forVolumeUUID uuid: String) -> VolumeInfo? {
-        mountedVolumes().first { $0.volumeUUID == uuid }
     }
 
     // MARK: - Bookmarks
@@ -156,10 +155,16 @@ enum DriveAccess {
     /// created it yet, and a scan must never be destructive or fatal.
     static func isoFileNames(bookmark: Data, isoFolder: String) throws -> [String] {
         let resolved = try resolveBookmark(bookmark)
-        return try withAccess(to: resolved.url) { volume in
-            let folder = isoFolderURL(volume: volume, isoFolder: isoFolder)
-            guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
-            return DriveScan.isoFileNames(in: try fileNames(inFolder: folder))
+        return try withAccess(to: resolved.url) { try isoFileNames(volume: $0, isoFolder: isoFolder) }
+    }
+
+    /// Only "no such file" means a missing folder. Any other failure is thrown,
+    /// or every ISO in a folder that can't be read would be recorded as gone.
+    static func isoFileNames(volume: URL, isoFolder: String) throws -> [String] {
+        do {
+            return DriveScan.isoFileNames(in: try fileNames(inFolder: isoFolderURL(volume: volume, isoFolder: isoFolder)))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return []
         }
     }
 

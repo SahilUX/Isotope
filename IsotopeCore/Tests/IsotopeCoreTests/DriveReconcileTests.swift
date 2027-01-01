@@ -208,6 +208,23 @@ final class DriveReconcileTests: XCTestCase {
         XCTAssertTrue(result.unknownFiles.isEmpty)
     }
 
+    func testAPinKeepsAFileThatATrackerListedBeforeItRecordsToo() throws {
+        let old = InstalledISO(fileName: "ubuntu-22.04.5-desktop-amd64.iso", version: VersionToken.parse("22.04.5"),
+                               placedByApp: true)
+        let newer = "ubuntu-24.04.4-desktop-amd64.iso"
+        for files in [[old.fileName], [old.fileName, newer]] {
+            let tracking = input(pattern: ubuntuPattern, releaseFileName: old.fileName, installed: old)
+            var pinned = input(pattern: ubuntuPattern, installed: old)
+            pinned.isPinned = true
+            let result = DriveReconciler.reconcile(fileNames: files, assignments: [tracking, pinned])
+            XCTAssertEqual(result.outcome(for: pinned.assignmentID)?.change, .unchanged)
+            XCTAssertEqual(result.outcome(for: pinned.assignmentID)?.installed, old)
+            XCTAssertEqual(result.outcome(for: tracking.assignmentID)?.installed?.fileName,
+                           files.count > 1 ? newer : nil)
+            XCTAssertEqual(result.unknownFiles, [])
+        }
+    }
+
     func testTheTrackerCannotStealThePinnedCopysFileEvenWhenItIsTheHighestVersion() throws {
         // The tracker's regex matches the pinned copy, which here is *newer*
         // than the tracker's own file — "highest version wins" would hand it

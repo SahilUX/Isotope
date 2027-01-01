@@ -338,6 +338,7 @@ extension AppStore {
         guard let drive = drive(id: driveID), !drive.isFlashed, isConnected(drive) else { return nil }
         isScanning.insert(driveID)
         defer { isScanning.remove(driveID) }
+        refreshVolumeInfo(driveID: driveID)
         let fileNames: [String]
         do {
             fileNames = try driveProbe.listISOs(drive.bookmark, drive.isoFolder)
@@ -346,7 +347,6 @@ extension AppStore {
             return nil
         }
         if case .unreadable = driveIssues[driveID] { setIssue(nil, for: driveID) }
-        refreshVolumeInfo(driveID: driveID)
         let result = DriveReconciler.reconcile(fileNames: fileNames,
                                                assignments: reconcileInputs(for: drive),
                                                now: now)
@@ -362,13 +362,16 @@ extension AppStore {
 
     /// Re-reads a connected volume's metadata, so the free space shown follows
     /// what is on the drive. Kept as it was when the volume can't be read or a
-    /// different one now sits at that path.
+    /// different one now sits at that path; so is free space that the new
+    /// reading lacks.
     func refreshVolumeInfo(driveID: UUID) {
         guard let drive = drive(id: driveID), !drive.isFlashed,
-              var url = connectedVolumes[drive.volumeUUID]?.url else { return }
+              let known = connectedVolumes[drive.volumeUUID] else { return }
+        var url = known.url
         // A URL keeps the resource values it has already read.
         url.removeAllCachedResourceValues()
-        guard let info = try? driveProbe.info(url), info.volumeUUID == drive.volumeUUID else { return }
+        guard var info = try? driveProbe.info(url), info.volumeUUID == drive.volumeUUID else { return }
+        info.availableBytes = info.availableBytes ?? known.availableBytes
         connectedVolumes[drive.volumeUUID] = info
     }
 
@@ -619,6 +622,9 @@ extension AppStore {
         guard let drive = drive(id: driveID) else { return }
         guard !hasOperationsInFlight(drive) else { return }
         guard let info = volumeInfo(for: drive) else { return }
+        guard devices(reportingVolumeUUID: drive.volumeUUID).count <= 1 else {
+            throw DriveAccessError.sameVolumeID(drive.displayName)
+        }
         try DriveAccess.eject(volumeURL: info.url)
         markDisconnected(volumeUUID: drive.volumeUUID)
     }

@@ -309,12 +309,20 @@ final class AppStore {
 
     func status(for key: ReleaseKey) -> CheckStatus { checkStatus[key.description] ?? .never }
 
+    /// Why channels could not be checked, one message each. None while a check is
+    /// running: until it ends, they mix its answers with those of the one before.
+    var catalogCheckFailures: [String] {
+        let statuses = allEntries.flatMap { entry in
+            entry.channels.map { status(for: ReleaseKey(entryID: entry.id, channelID: $0.id)) }
+        }
+        guard !isCheckingCatalog, !statuses.contains(where: \.isChecking) else { return [] }
+        return statuses.compactMap(\.errorMessage)
+    }
+
     /// Every channel that could not be checked failed because the Mac has no
     /// connection. One failure of another kind makes it a source problem.
     var catalogCheckWasOffline: Bool {
-        let failures = allEntries.flatMap { entry in
-            entry.channels.compactMap { status(for: ReleaseKey(entryID: entry.id, channelID: $0.id)).errorMessage }
-        }
+        let failures = catalogCheckFailures
         return !failures.isEmpty && failures.allSatisfy { $0 == CatalogService.offlineMessage }
     }
 

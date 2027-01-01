@@ -46,12 +46,18 @@ extension AppStore {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
+    /// More than one when a stick was copied block by block: the copy has the
+    /// same volume UUID.
+    func devices(reportingVolumeUUID uuid: String) -> [FlashDevice] {
+        attachedDevices.filter { device in
+            device.volumeUUIDs.contains { $0.caseInsensitiveCompare(uuid) == .orderedSame }
+        }
+    }
+
     /// The stick a mounted volume is on. Nil when no attached device, or more
     /// than one, reports that volume.
     func stickIdentity(forVolumeUUID uuid: String) -> StickIdentity? {
-        let devices = attachedDevices.filter { device in
-            device.volumeUUIDs.contains { $0.caseInsensitiveCompare(uuid) == .orderedSame }
-        }
+        let devices = devices(reportingVolumeUUID: uuid)
         guard devices.count == 1, let hardwareID = devices[0].hardwareID else { return nil }
         return StickIdentity(hardwareID: hardwareID, sizeBytes: devices[0].sizeBytes)
     }
