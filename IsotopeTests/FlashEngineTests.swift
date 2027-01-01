@@ -731,6 +731,23 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertTrue(store.operations.first?.errorMessage?.contains("changed after you confirmed") == true)
     }
 
+    /// Before or after the download makes no difference to what the user confirmed.
+    func testABlankStickPartitionedDuringTheDownloadIsNotTouched() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: nil)
+        let (a, b) = (device(), device {
+            $0.partitions = [PartitionInfo(index: 1, sizeBytes: 31 << 30, contentType: "Windows_NTFS", startBytes: 1 << 20)]
+        })
+        io.set(descriptionByCall: { $0 <= 1 ? a : b })
+        await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
+
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertEqual(io.unmountCount, 0)
+        XCTAssertEqual(io.writeOpenCount, 0)
+        XCTAssertTrue(store.operations.first?.errorMessage?.contains("changed after you confirmed") == true)
+        XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
+    }
+
     func testAStickMadeAVentoyDriveDuringThePromptIsNotWritten() async throws {
         let (store, drive) = await makeStore()
         let io = FakeFlashDeviceIO(description: nil)

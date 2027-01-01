@@ -290,7 +290,7 @@ actor FlashEngine {
 
         // 1 — gates before anything is downloaded, so an ineligible device is
         //     refused in a second rather than after a 4 GB download.
-        try await checkGates(request, isoSizeBytes: request.release.sizeBytes)
+        let confirmed = try await checkGates(request, isoSizeBytes: request.release.sizeBytes)
 
         // 2 — the image itself: download, checksum-verify and cache it exactly
         //     the way a Ventoy update does (PRD F29 "identical to F18").
@@ -359,7 +359,8 @@ actor FlashEngine {
         if await store.flashTargetsDetached.contains(request.id) {
             throw FlashError.deviceReconnected(deviceName: request.deviceName)
         }
-        let confirmed = try await checkGates(request, isoSizeBytes: local.sizeBytes, recheckOffer: true)
+        let downloaded = try await checkGates(request, isoSizeBytes: local.sizeBytes, recheckOffer: true)
+        try requireSameLayout(downloaded, as: confirmed)
 
         // 4 — unmount, then write. The image is opened first: one that can't be
         //     read is no reason to touch the device.
@@ -396,9 +397,7 @@ actor FlashEngine {
         // at the device once more before the first byte goes anywhere (PRD F74).
         do {
             let current = try await checkDevice(request, isoSizeBytes: local.sizeBytes, openForWriting: handle)
-            guard current.hasSameLayout(as: confirmed) else {
-                throw FlashError.offerWithdrawn("The contents of “\(request.deviceName)” changed after you confirmed, so check what is on it and confirm the flash again. If this happens again, erase the stick in Disk Utility first.")
-            }
+            try requireSameLayout(current, as: confirmed)
             if flag.isSet { throw FlashError.cancelledBeforeWriting }
         } catch {
             handle.abort()
@@ -457,6 +456,13 @@ actor FlashEngine {
             throw FlashError.offerWithdrawn(reason)
         }
         return try await checkDevice(request, isoSizeBytes: isoSizeBytes)
+    }
+
+    /// PRD §52: the partitions are still those found when the flash was confirmed.
+    private func requireSameLayout(_ current: FlashDeviceDescription, as confirmed: FlashDeviceDescription) throws {
+        guard current.hasSameLayout(as: confirmed) else {
+            throw FlashError.offerWithdrawn("The contents of “\(confirmed.displayName)” changed after you confirmed, so check what is on it and confirm the flash again. If this happens again, erase the stick in Disk Utility first.")
+        }
     }
 
     private func isStillTheConfirmedStick(_ request: FlashRequest) async -> Bool {

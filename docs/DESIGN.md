@@ -526,7 +526,7 @@ Known limit: a paused operation whose file is in `ready` still counts as one tha
 
 **The attachment.** `confirmsSameDevice` can't tell two sticks apart that report no serial, or share one. `FlashDevice.registryID` is the IORegistry entry ID of the whole-disk media, from the same `settledSnapshot` listing as the busy state. macOS gives a new one each time a device is attached. Measured on a disk image: it stayed the same through an unmount, a read-write open of the raw node, its close and a mount, and changed after a detach and attach. That was not measured on a USB stick; if a stick re-enumerates by itself, the flash is refused, not misdirected. `FlashRequest.expectedRegistryID` comes from the plan's device. `flashIdentityRefusal`, every `checkDevice` and `isStillTheConfirmedStick` compare it through `isSameAttachment(confirmed:now:)`, where a missing or zero ID never matches. The refusal is `FlashError.deviceReconnected`, and the device that is there is neither written nor remounted. The ID is never stored.
 
-**The contents, during the prompt.** `execute` keeps the description that the check after the download returned, and compares its partitions (`hasSameLayout`: index, offset, size and type) with those found after the prompt. The second list can't come from macOS. Measured on a disk image, with the raw node `/dev/rdiskN`:
+**The contents, until the first byte.** `execute` keeps the description that its first check returned, before the download, and compares its partitions (`hasSameLayout`: index, offset, size and type) with those found after the download and again after the prompt. The list after the prompt can't come from macOS. Measured on a disk image, with the raw node `/dev/rdiskN`:
 
 | Open flags | Slices listed while it is open | After the close |
 |---|---|---|
@@ -535,7 +535,7 @@ Known limit: a paused operation whose file is in `ready` still counts as one tha
 | `O_RDWR` | none | all, at once |
 | `O_RDWR \| O_SHLOCK` | all | all |
 
-So the device is opened `O_RDWR`, and `FlashDeviceWriting.partitions(deviceSizeBytes:)` reads the partition table through that handle before the first write. `pread` leaves the write position at 0. `checkDevice` puts that list in the description, so the Ventoy gate sees it too. A table that can't be read is `.partitionsUnreadable`, never "no partitions". A difference is `offerWithdrawn`. In both cases the descriptor is closed and the stick, which is the confirmed one, is mounted again. Names are not compared, because they can be missing from a reading. So a stick erased to the same layout is not noticed.
+So the device is opened `O_RDWR`, and `FlashDeviceWriting.partitions(deviceSizeBytes:)` reads the partition table through that handle before the first write. `pread` leaves the write position at 0. `checkDevice` puts that list in the description, so the Ventoy gate sees it too. A table that can't be read is `.partitionsUnreadable`, never "no partitions". A difference is `offerWithdrawn`. In both cases the stick, which is the confirmed one, is left as it was: after the download it has not been unmounted yet, and after the prompt the descriptor is closed and the stick is mounted again. Names are not compared, because they can be missing from a reading. So a stick erased to the same layout is not noticed.
 
 Rejected: opening with `O_SHLOCK`, because then volumes could mount during the write; a separate read-only open, because it asks for the password again.
 
