@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Actions by kind (sahilsaleem.com design.md §1e.3):
+// Actions by kind (SahilUX/sahil-design design.md §1e.3):
 //   primary      the one filled button on a flow or form, pinned at the bottom
 //   destructive  a filled red button, alone at the bottom, always confirmed
 //   neutral      plain text, no fill, no box

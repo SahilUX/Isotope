@@ -5,7 +5,7 @@ import SwiftUI
 // The 2026 brand system for Isotope (docs/DESIGN.md §5a, docs/redesign-2026.md).
 //
 // Every app-owned surface draws from here: colours, Archivo type, and the
-// handful of controls the page rules (sahilsaleem.com design.md §1e) need.
+// handful of controls the page rules (SahilUX/sahil-design design.md §1e) need.
 // System-owned surfaces keep their platform look: menus, title bars, the open
 // panel, the administrator prompt.
 
