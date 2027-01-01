@@ -49,6 +49,75 @@ extension ScreenSnapshotTests {
             UpdateConfirmationSheet(plan: mixed) { _ in XCTFail("Snapshot must not update") }
         }
 
+        // The drive keeps old versions, and one of them has the new ISO's name.
+        var kept = mixed
+        kept.items[0].installedFileName = kept.items[0].fileName
+        kept.items[0].driveKeepsOldVersions = true
+        var second = kept.items[1]
+        second.installedFileName = second.fileName
+        second.driveKeepsOldVersions = true
+        for (name, items) in [("44-update-confirm-kept-name", Array(kept.items.prefix(1))),
+                              ("48-update-confirm-kept-names", [kept.items[0], second]),
+                              ("45-update-confirm-kept-name-mixed", kept.items)] {
+            kept.items = items
+            try capture(name, fixture: f, size: NSSize(width: 460, height: 600)) {
+                UpdateConfirmationSheet(plan: kept) { _ in XCTFail("Snapshot must not update") }
+            }
+        }
+
+        // One ISO is kept as a pinned copy, and another update needs its name.
+        var keeping = mixed
+        keeping.items.removeLast()
+        keeping.items[0].title = "Ubuntu Desktop · LTS"
+        keeping.items[0].fromVersion = "24.04.3"
+        keeping.items[0].installedFileName = "ubuntu-24.04.3-desktop-amd64.iso"
+        keeping.items[0].toVersion = "24.04.4"
+        keeping.items[0].fileName = "ubuntu-24.04.4-desktop-amd64.iso"
+        keeping.items[1].title = "Ubuntu Desktop · Latest"
+        keeping.items[1].fromVersion = "24.04.4"
+        keeping.items[1].installedFileName = keeping.items[0].fileName
+        keeping.items[1].toVersion = "25.10"
+        keeping.items[1].fileName = "ubuntu-25.10-desktop-amd64.iso"
+        for index in keeping.items.indices {
+            keeping.items[index].isVerifiable = true
+            keeping.items[index].replacesFileName = keeping.items[index].installedFileName
+            keeping.items[index].sharedOldISO = nil
+        }
+        let held = HeldISO(assignmentID: keeping.items[1].id,
+                           installed: InstalledISO(fileName: keeping.items[0].fileName, version: .parse("24.04.4"), placedByApp: true))
+        keeping.items[0].nameHolder = .init(held: [held], fileName: keeping.items[0].fileName,
+                                            title: keeping.items[1].title, isKeptAsIs: false)
+        try capture("49-update-confirm-kept-not-ticked", fixture: f, size: NSSize(width: 460, height: 600)) {
+            UpdateConfirmationSheet(plan: keeping) { _ in XCTFail("Snapshot must not update") }
+        }
+        keeping.items[1].keepReplacedAsPinned = true
+        try capture("50-update-confirm-being-kept", fixture: f, size: NSSize(width: 460, height: 600)) {
+            UpdateConfirmationSheet(plan: keeping) { _ in XCTFail("Snapshot must not update") }
+        }
+        // The one that keeps it is under way already.
+        keeping.items.removeLast()
+        keeping.items[0].nameHolder?.isBeingKept = true
+        try capture("51-update-confirm-being-kept-alone", fixture: f, size: NSSize(width: 460, height: 600)) {
+            UpdateConfirmationSheet(plan: keeping) { _ in XCTFail("Snapshot must not update") }
+        }
+
+        // The same for a Windows ISO: the file chosen by hand, and the one Microsoft offered.
+        var windows = try XCTUnwrap(mixed.manualItems.first)
+        windows.installedFileName = "Win11_25H2_English_x64.iso"
+        windows.driveKeepsOldVersions = true
+        let chosen = FoundISO(url: URL(fileURLWithPath: "/nonexistent/fixture/Win11_25H2_English_x64.iso"),
+                              fileName: "Win11_25H2_English_x64.iso", sizeBytes: 7 << 30, modifiedAt: date)
+        let offered = WindowsAutoDownloadFlow()
+        await offered.run { .resolved(WindowsResolvedDownload(url: URL(string: "https://example.invalid/windows.iso")!,
+                                                              fileName: chosen.fileName, sha256: nil)) }
+        for (name, selected, flow) in [("46-windows-kept-name-chosen", chosen, WindowsAutoDownloadFlow()),
+                                       ("47-windows-kept-name-offered", nil, offered)] {
+            try capture(name, fixture: f, size: NSSize(width: 500, height: 900)) {
+                WindowsManualSheet(item: windows, downloadPage: URL(string: "https://example.invalid/windows"),
+                                   selected: selected, flow: flow)
+            }
+        }
+
         // A local image: unverified, with the raw-flash bootability warning.
         var local = try XCTUnwrap(f.store.flashPlan(driveID: f.rescue.id))
         local.isVerifiable = false

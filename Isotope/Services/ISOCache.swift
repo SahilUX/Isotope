@@ -30,6 +30,10 @@ actor ISOCache {
     var snapshot: CacheIndex { index }
 
     var totalBytes: Int64 { index.totalBytes }
+    /// With the files that the index does not know, which `clear()` deletes too.
+    var bytesOnDisk: Int64 {
+        unlistedFiles().compactMap(PartialFiles.regularFileSize).reduce(index.totalBytes, +)
+    }
 
     /// The cache limit; `<= 0` means none.
     var capacityBytes: Int64 { index.capacityBytes }
@@ -201,11 +205,13 @@ actor ISOCache {
     }
 
     private func deleteUnlisted() -> Int64 {
+        unlistedFiles().compactMap(PartialFiles.removeRegularFile).reduce(0, +)
+    }
+
+    private func unlistedFiles() -> [URL] {
         let listed = Set(index.artifacts.map(\.fileName))
         let names = (try? FileManager.default.contentsOfDirectory(atPath: locations.isos.path)) ?? []
-        return names.filter { !listed.contains($0) }
-            .compactMap { PartialFiles.removeRegularFile(locations.isos.appendingPathComponent($0)) }
-            .reduce(0, +)
+        return names.filter { !listed.contains($0) }.map { locations.isos.appendingPathComponent($0) }
     }
 
     private func persist() {

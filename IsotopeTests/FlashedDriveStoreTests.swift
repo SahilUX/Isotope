@@ -7,6 +7,8 @@ import XCTest
 @MainActor
 final class FlashedDriveStoreTests: XCTestCase {
     private var root: URL!
+    private let suite = "IsotopeFlashedStoreSettings-\(UUID().uuidString)"
+    private var settings: AppSettings { AppSettings(defaults: UserDefaults(suiteName: suite)!) }
 
     override func setUpWithError() throws {
         root = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -14,11 +16,12 @@ final class FlashedDriveStoreTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        UserDefaults().removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
     }
 
     private func makeStore() async -> AppStore {
-        let store = AppStore(locations: StoreLocations(root: root), catalogResourceURL: nil)
+        let store = AppStore(locations: StoreLocations(root: root), catalogResourceURL: nil, settings: settings)
         await store.loadAtLaunch()
         store.notifications = RecordingNotificationService()
         store.addCustomEntry(CatalogEntry(
@@ -144,7 +147,7 @@ final class FlashedDriveStoreTests: XCTestCase {
         XCTAssertTrue(drive.bookmark.isEmpty)          // PRD F28: no folder, no bookmark
 
         // Survives a relaunch as a flashed drive.
-        let reloaded = AppStore(locations: StoreLocations(root: root), catalogResourceURL: nil)
+        let reloaded = AppStore(locations: StoreLocations(root: root), catalogResourceURL: nil, settings: settings)
         await reloaded.loadAtLaunch()
         XCTAssertEqual(reloaded.drives.first?.kind, .flashed)
         XCTAssertEqual(reloaded.drives.first?.hardwareID, drive.hardwareID)

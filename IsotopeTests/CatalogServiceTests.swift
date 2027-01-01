@@ -161,6 +161,28 @@ final class AppStoreCatalogTests: XCTestCase {
         XCTAssertTrue(store.catalogCheckWasOffline)
     }
 
+    /// Half the answers of a running check are still those of the last one.
+    func testNoCheckProblemIsReportedWhileACheckRuns() async throws {
+        let service = CatalogService(resolver: StubProvider(behaviours: [
+            .checksumFile: .offline, .pageScrape: .hang
+        ]))
+        let store = try makeStore(service: service, catalog: [
+            makeEntry(id: "one", mechanism: .checksumFile),
+            makeEntry(id: "slow", mechanism: .pageScrape)
+        ])
+        await store.loadAtLaunch()
+        let check = Task { await store.refreshCatalog() }
+        let one = ReleaseKey(entryID: "one", channelID: "default")
+        await waitUntil { store.status(for: one).errorMessage != nil }
+        XCTAssertTrue(store.isCheckingCatalog)
+        XCTAssertFalse(store.catalogCheckWasOffline)
+        XCTAssertEqual(store.catalogCheckFailures, [])
+
+        check.cancel()
+        await check.value
+        XCTAssertEqual(store.catalogCheckFailures.count, 2)
+    }
+
     func testABrokenSourceIsNotReportedAsBeingOffline() async throws {
         let service = CatalogService(resolver: StubProvider(behaviours: [
             .checksumFile: .offline,

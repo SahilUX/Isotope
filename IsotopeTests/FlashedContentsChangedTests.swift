@@ -9,6 +9,8 @@ import XCTest
 @MainActor
 final class FlashedContentsChangedTests: XCTestCase {
     private var root: URL!
+    private let suite = "IsotopeContentsSettings-\(UUID().uuidString)"
+    private var settings: AppSettings { AppSettings(defaults: UserDefaults(suiteName: suite)!) }
 
     override func setUpWithError() throws {
         root = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -16,6 +18,7 @@ final class FlashedContentsChangedTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        UserDefaults().removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
     }
 
@@ -26,7 +29,7 @@ final class FlashedContentsChangedTests: XCTestCase {
     /// Clonezilla's real label pattern: a dd-flashed image is labelled
     /// "3.3.3-37-amd64".
     private func makeStore(labelPattern: String? = "^(\\d+\\.\\d+\\.\\d+-\\d+)-amd64$") async -> AppStore {
-        let store = AppStore(locations: StoreLocations(root: root), catalogResourceURL: nil)
+        let store = AppStore(locations: StoreLocations(root: root), catalogResourceURL: nil, settings: settings)
         await store.loadAtLaunch()
         store.notifications = RecordingNotificationService()
         store.addCustomEntry(CatalogEntry(
@@ -54,6 +57,7 @@ final class FlashedContentsChangedTests: XCTestCase {
                     volumeNames: labels, volumeUUIDs: ["VOL-1"])
         stick.partitionLabels = partitions
         stick.partitions = layout
+        stick.registryID = 41
         stick.partitionsReadable = readable
         stick.partitionsScanned = scanned
         return stick
@@ -850,7 +854,7 @@ final class FlashedContentsChangedTests: XCTestCase {
     private func registeredTrueNAS() async throws -> (AppStore, ManagedDrive) {
         let catalog = try XCTUnwrap(Bundle.main.url(forResource: "catalog", withExtension: "json"),
                                     "catalog.json must be bundled with the app")
-        let store = AppStore(locations: StoreLocations(root: root), catalogResourceURL: catalog)
+        let store = AppStore(locations: StoreLocations(root: root), catalogResourceURL: catalog, settings: settings)
         await store.loadAtLaunch()
         store.notifications = RecordingNotificationService()
         store.setRelease(Release(version: VersionToken.parse("27.0.1")!,

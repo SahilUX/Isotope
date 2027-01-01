@@ -21,7 +21,7 @@ struct DriveDetailView: View {
     /// D3: the assignment whose sheet is open.
     @State private var openAssignment: IdentifiedID?
     /// PRD F71: the row context menu's Remove… shortcut.
-    @State private var removingAssignment: Assignment?
+    @State private var removingAssignment: AssignmentRemoval?
     @State private var showingSettings = false
     @State private var showingFiles = false
     /// Work that has to wait until a sheet has gone: macOS shows one sheet at
@@ -68,8 +68,8 @@ struct DriveDetailView: View {
             }
             .environment(store)
         }
-        .sheet(item: $removingAssignment, onDismiss: runAfterSheet) { assignment in
-            AssignmentRemovalConfirm(assignment: assignment, driveID: driveID) { error in
+        .sheet(item: $removingAssignment, onDismiss: runAfterSheet) { removal in
+            AssignmentRemovalConfirm(removal: removal, driveID: driveID) { error in
                 if let error { afterSheet = { actionError = error } }
             }
             .environment(store)
@@ -199,7 +199,7 @@ struct DriveDetailView: View {
                     AssignmentRow(assignment: assignment, driveID: drive.id,
                                   onOpen: { openAssignment = IdentifiedID(id: assignment.id) },
                                   onUpdate: { requestUpdate(assignmentID: assignment.id) },
-                                  onRemove: { removingAssignment = assignment })
+                                  onRemove: { removingAssignment = AssignmentRemoval(assignment, on: drive) })
                 }
             }
         }

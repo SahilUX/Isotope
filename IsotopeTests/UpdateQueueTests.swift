@@ -83,6 +83,26 @@ final class UpdateQueueTests: XCTestCase {
         XCTAssertEqual(try fixture.files(), ["a-2.iso", "b-2.iso"])
     }
 
+    func testASharedOldISOKeptAsAPinnedCopyOutlivesTheOthersUpdate() async throws {
+        for isRescanned in [true, false] {
+            fixture.tearDown()
+            fixture = try await MidUpdateDrive()
+            let (a, b) = try shareOldISO()
+            await fixture.confirm(a, keepingOldAsPinned: true)
+            await fixture.finish()
+            func pins() -> [String?] { fixture.drive.assignments.filter(\.isPinned).map(\.installed?.fileName) }
+            XCTAssertEqual(pins(), ["old.iso"])
+
+            if isRescanned { fixture.rescan() }
+            XCTAssertEqual(pins(), ["old.iso"])
+            await fixture.confirm(b)
+            await fixture.finish()
+            XCTAssertEqual(fixture.operation(b)?.phase, .completed)
+            XCTAssertEqual(try fixture.files(), ["a-2.iso", "b-2.iso", "old.iso"])
+            XCTAssertEqual(pins(), ["old.iso"])
+        }
+    }
+
     func testASharedOldISOIsNotDeletedToMakeRoomAndTheMessageNamesTheOther() async throws {
         let (a, b) = try shareOldISO()
         fixture.writer.volumeCapacity = Int64(MidUpdateDrive.isoSize + 16 * 1024)

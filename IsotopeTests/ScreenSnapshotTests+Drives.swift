@@ -43,7 +43,7 @@ extension ScreenSnapshotTests {
             DriveFileSheet(driveID: field.id, item: .unrecognised("mystery.iso"))
         }
         try captureSheet("27-remove-confirm", fixture: f, width: 460) {
-            AssignmentRemovalConfirm(assignment: field.assignments[0], driveID: field.id) { _ in
+            AssignmentRemovalConfirm(removal: AssignmentRemoval(field.assignments[0], on: field), driveID: field.id) { _ in
                 XCTFail("Snapshot must not remove")
             }
         }
@@ -68,6 +68,17 @@ extension ScreenSnapshotTests {
         f.store.selection = .drive(field.id)
         try capture("32-ventoy-busy", fixture: f) { RootView() }
         try captureSheet("33-assignment-busy", fixture: f, width: 520) {
+            AssignmentSheet(assignmentID: field.assignments[0].id, driveID: field.id) {
+                XCTFail("Snapshot must not update")
+            }
+        }
+        // The old ISO had to go first, so this copy can't be cancelled.
+        let busy = try XCTUnwrap(f.store.operations.firstIndex {
+            $0.assignmentID == field.assignments[0].id && $0.isActive
+        })
+        f.store.operations[busy].phase = .copying
+        f.store.operations[busy].isMakingRoom = true
+        try captureSheet("34-assignment-making-room", fixture: f, width: 520) {
             AssignmentSheet(assignmentID: field.assignments[0].id, driveID: field.id) {
                 XCTFail("Snapshot must not update")
             }

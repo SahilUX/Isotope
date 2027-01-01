@@ -338,6 +338,7 @@ extension AppStore {
         guard let drive = drive(id: driveID), !drive.isFlashed, isConnected(drive) else { return nil }
         isScanning.insert(driveID)
         defer { isScanning.remove(driveID) }
+        refreshVolumeInfo(driveID: driveID)
         let fileNames: [String]
         do {
             fileNames = try driveProbe.listISOs(drive.bookmark, drive.isoFolder)
@@ -346,7 +347,6 @@ extension AppStore {
             return nil
         }
         if case .unreadable = driveIssues[driveID] { setIssue(nil, for: driveID) }
-        refreshVolumeInfo(driveID: driveID)
         let result = DriveReconciler.reconcile(fileNames: fileNames,
                                                assignments: reconcileInputs(for: drive),
                                                now: now)
@@ -362,13 +362,16 @@ extension AppStore {
 
     /// Re-reads a connected volume's metadata, so the free space shown follows
     /// what is on the drive. Kept as it was when the volume can't be read or a
-    /// different one now sits at that path.
+    /// different one now sits at that path; so is free space that the new
+    /// reading lacks.
     func refreshVolumeInfo(driveID: UUID) {
         guard let drive = drive(id: driveID), !drive.isFlashed,
-              var url = connectedVolumes[drive.volumeUUID]?.url else { return }
+              let known = connectedVolumes[drive.volumeUUID] else { return }
+        var url = known.url
         // A URL keeps the resource values it has already read.
         url.removeAllCachedResourceValues()
-        guard let info = try? driveProbe.info(url), info.volumeUUID == drive.volumeUUID else { return }
+        guard var info = try? driveProbe.info(url), info.volumeUUID == drive.volumeUUID else { return }
+        info.availableBytes = info.availableBytes ?? known.availableBytes
         connectedVolumes[drive.volumeUUID] = info
     }
 
@@ -527,13 +530,19 @@ extension AppStore {
 
     /// Removes tracking for one assignment. By default the ISO stays on the
     /// drive (PRD F22) and shows up under "Found on this drive" on the next
-    /// scan; `deletingFile` deletes it first (PRD F71). If that delete fails the
-    /// assignment is kept, so the row the user acted on is still there.
-    func removeAssignment(id assignmentID: UUID, from driveID: UUID, deletingFile: Bool = false) throws {
+    /// scan; `confirmed` is the ISO to delete first (PRD F71), nil to keep the
+    /// file. If that delete fails the assignment is kept, so the row the user
+    /// acted on is still there.
+    func removeAssignment(id assignmentID: UUID, from driveID: UUID, deleting confirmed: ConfirmedISODeletion?) throws {
         guard var drive = drive(id: driveID),
               let assignment = drive.assignments.first(where: { $0.id == assignmentID }) else { return }
-        if deletingFile, let fileName = assignment.installed?.fileName {
-            try deleteISO(fileName: fileName, on: driveID, removingAssignment: assignment, rescan: false)
+        if let confirmed {
+            guard drive.isoFolder == confirmed.isoFolder, let installed = assignment.installed,
+                  HeldISO(assignmentID: assignmentID, installed: installed)
+                      .isStill(HeldISO(assignmentID: assignmentID, installed: confirmed.installed))
+            else { throw ISODeletionError.changedSinceConfirmed(fileName: confirmed.installed.fileName) }
+            try deleteISO(fileName: installed.fileName, confirmedFolder: confirmed.isoFolder, on: driveID,
+                          removingAssignment: assignment, rescan: false)
             drive = self.drive(id: driveID) ?? drive
         }
         drive.assignments.removeAll { $0.id == assignmentID }
@@ -562,15 +571,19 @@ extension AppStore {
 
     /// Deletes one ISO from a connected drive, records it in Activity, and
     /// rescans. A file an assignment still holds is refused unless that
-    /// assignment is the one being removed with it.
-    func deleteISO(fileName: String, on driveID: UUID, removingAssignment assignment: Assignment? = nil,
-                   rescan: Bool = true) throws {
+    /// assignment is the one being removed with it. `confirmedFolder` is the
+    /// drive's ISO folder when the user was asked.
+    func deleteISO(fileName: String, confirmedFolder: String?, on driveID: UUID,
+                   removingAssignment assignment: Assignment? = nil, rescan: Bool = true) throws {
         guard let drive = drive(id: driveID) else { return }
+        guard drive.isoFolder == confirmedFolder else {
+            throw ISODeletionError.changedSinceConfirmed(fileName: fileName)
+        }
         if let reason = deleteBlocker(fileName: fileName, on: drive, assignmentID: assignment?.id) {
             throw ISODeletionError.blocked(reason)
         }
         let size = isoSize(fileName: fileName, on: driveID)
-        try driveProbe.deleteISO(drive.bookmark, drive.isoFolder, fileName)
+        try driveProbe.deleteISO(drive.bookmark, drive.volumeUUID, drive.isoFolder, fileName)
         let freed = size.map { " · freed \(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file))" } ?? ""
         appendHistory(HistoryEvent(driveID: driveID, driveName: drive.displayName,
                                    entryID: assignment?.entryID ?? "", channelID: assignment?.channelID ?? "",
@@ -614,18 +627,34 @@ extension AppStore {
         guard let drive = drive(id: driveID) else { return }
         guard !hasOperationsInFlight(drive) else { return }
         guard let info = volumeInfo(for: drive) else { return }
+        guard devices(reportingVolumeUUID: drive.volumeUUID).count <= 1 else {
+            throw DriveAccessError.sameVolumeID(drive.displayName)
+        }
         try DriveAccess.eject(volumeURL: info.url)
         markDisconnected(volumeUUID: drive.volumeUUID)
     }
 }
 
+/// The ISO that "Delete ISO" named, and the folder it was in. Taken when the
+/// question is asked: an update or a rescan can point the assignment at another
+/// file while it is open.
+struct ConfirmedISODeletion: Equatable, Sendable {
+    var installed: InstalledISO
+    var isoFolder: String
+}
+
 enum ISODeletionError: LocalizedError, Equatable {
     case blocked(String)
+    /// The assignment holds another ISO, or the drive another ISO folder, than
+    /// when the user was asked.
+    case changedSinceConfirmed(fileName: String)
 
     var errorDescription: String? {
         switch self {
         case .blocked(let reason):
             return "The ISO was not deleted: \(Self.midSentence(reason))."
+        case .changedSinceConfirmed(let fileName):
+            return "Nothing was deleted, because this drive changed after you were asked about “\(fileName)”. Check what is on it now, then try again."
         }
     }
 

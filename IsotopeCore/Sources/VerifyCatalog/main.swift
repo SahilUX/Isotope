@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import IsotopeCore
 
 // Developer script (DESIGN §7): runs every catalog channel against the live

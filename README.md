@@ -20,7 +20,7 @@ Requires macOS 14 or later. Universal binary (Apple Silicon + Intel). No third-p
 
 | | |
 |---|---|
-| **Ubuntu** | Ubuntu Desktop, Ubuntu Server, Kubuntu, Xubuntu, Lubuntu, Ubuntu MATE, Ubuntu Budgie, Ubuntu Studio, Ubuntu Cinnamon, Ubuntu Unity, Ubuntu Kylin, Edubuntu (LTS + Latest channels) |
+| **Ubuntu** | Ubuntu Desktop, Ubuntu Server, Kubuntu, Xubuntu, Lubuntu, Ubuntu MATE, Ubuntu Budgie, Ubuntu Studio, Ubuntu Cinnamon, Ubuntu Unity, Ubuntu Kylin, Edubuntu (LTS + Latest channels; Ubuntu MATE has LTS only) |
 | **Debian family** | Debian (netinst + DVD), Debian Live (6 desktops), Linux Mint Cinnamon/MATE/Xfce, LMDE, Pop!_OS (Intel + NVIDIA), Kali Linux (installer, netinst, purple), MX Linux (Xfce, KDE, Fluxbox), Parrot OS |
 | **Fedora** | Workstation, KDE Plasma, Server (DVD + netinst), Everything, Silverblue, Kinoite, and a Spins entry covering Xfce, Cinnamon, MATE, LXQt, LXDE, Sway, Budgie, i3 and COSMIC |
 | **Enterprise** | Rocky Linux, AlmaLinux (Minimal/DVD/Boot), CentOS Stream (DVD + Boot), Proxmox VE, Proxmox Backup Server, Proxmox Mail Gateway, Proxmox Datacenter Manager |
@@ -118,7 +118,7 @@ If a registered stick later holds something else (it was re-imaged elsewhere, or
 
 ## Adding and updating
 
-An ISO you have assigned but that is not on the drive yet is something to **add**, not an update. Its button says **Add**, the counts read "1 to add", "2 updates available" or both, and the button for a whole drive reads **Add All**, **Update All** or **Add and Update All**. History and the finished notice say "added to" or "updated on" to match, and the notice about a plugged-in drive lists only ISOs that were already on it. While an ISO is downloading, its own sheet and its row's right-click menu have the same **Pause**, **Resume** and **Cancel** as Activity. The download for a flash can be paused too; once the drive is being written, it can only be cancelled.
+An ISO you have assigned but that is not on the drive yet is something to **add**, not an update. Its button says **Add**, the counts read "1 to add", "2 updates available" or both, and the button for a whole drive reads **Add All**, **Update All** or **Add and Update All**. History and the finished notice say "added to" or "updated on" to match, and the notice about a plugged-in drive lists only ISOs that were already on it. While an ISO is downloading, its own sheet and its row's right-click menu have the same **Pause**, **Resume** and **Cancel** as Activity. If the drive has no room for both ISOs, the old one is deleted before the copy, and from then on that copy can't be cancelled. If you quit Isotope during it, Isotope asks first, and can quit when the copy is done. The download for a flash can be paused too; once the drive is being written, it can only be cancelled.
 
 ---
 
@@ -251,7 +251,7 @@ Microsoft's product-data, registration and download-link requests carry a random
 
 ## Status
 
-The shape is settled and the guts are tested. 502 unit tests in `IsotopeCore`, 720 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
+The shape is settled and the guts are tested. 514 unit tests in `IsotopeCore`, 812 in the app layer, all offline. What it has not been through is anyone else's hands or anyone else's hardware.
 
 What that means in practice:
 

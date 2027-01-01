@@ -229,7 +229,7 @@ struct SettingsView: View {
 
     private func refreshCacheSize() async {
         guard let cache = store.isoCache else { return }
-        cacheBytes = await cache.totalBytes
+        cacheBytes = await cache.bytesOnDisk
     }
 
     private func clearCache() {

@@ -102,7 +102,8 @@ final class UpdateEngineTests: XCTestCase {
                        driveID: drive.id, assignmentID: assignment.id, release: release)
     }
 
-    private func run(_ fixture: Fixture, keepReplacedAsPinned: Bool = false) async {
+    private func run(_ fixture: Fixture, keepReplacedAsPinned: Bool = false,
+                     onceConfirmed change: () -> Void = {}) async {
         // What the confirmation would have shown.
         let item = fixture.store.updatePlan(driveID: fixture.driveID, assignmentIDs: [fixture.assignmentID])
             .items.first
@@ -114,6 +115,7 @@ final class UpdateEngineTests: XCTestCase {
                                     replacesFileName: item?.replacesFileName,
                                     replacesHeld: item?.nameHolder?.held ?? [],
                                     keepReplacedAsPinned: keepReplacedAsPinned)
+        change()
         await fixture.engine.enqueue([request])
         await fixture.engine.drain()
     }
@@ -283,6 +285,28 @@ final class UpdateEngineTests: XCTestCase {
             atPath: volume.appendingPathComponent("ubuntu-24.04.4-desktop-amd64.iso").path))
     }
 
+    /// Two files can't have one name, so "keep" can only be honoured by not
+    /// starting. Found before the download, whatever the setting is by then.
+    func testAKeptOldISOWithTheNewNameIsRefusedBeforeTheDownload() async throws {
+        let name = "ubuntu-24.04.4-desktop-amd64.iso"
+        for turnedOffSince in [false, true] {
+            let fixture = try await makeFixture(installed: InstalledISO(fileName: name, version: .parse("24.04.1"),
+                                                                        placedByApp: true),
+                                                keepOldVersions: true)
+            let old = try Data(contentsOf: volume.appendingPathComponent(name))
+            await run(fixture) {
+                if turnedOffSince { fixture.store.setKeepOldVersions(false, for: fixture.driveID) }
+            }
+
+            let message = fixture.store.operations.first?.errorMessage ?? "no error"
+            XCTAssertTrue(message.contains("nothing was replaced"), message)
+            XCTAssertEqual(fixture.provider.requests.count, 0)
+            XCTAssertEqual(try Data(contentsOf: volume.appendingPathComponent(name)), old)
+            XCTAssertEqual(fixture.store.drive(id: fixture.driveID)?.assignments.first?.installed?.fileName, name)
+            try FileManager.default.removeItem(at: root.appendingPathComponent("state"))
+        }
+    }
+
     // MARK: - Keep the replaced ISO as a pinned copy (PRD F35)
 
     func testKeepingTheReplacedISOAsAPinnedCopyLeavesTheFileAndAddsAnAssignment() async throws {
@@ -415,6 +439,7 @@ final class UpdateEngineTests: XCTestCase {
         await waitUntil { fixture.store.operations.first?.isActive == false }
 
         XCTAssertEqual(fixture.store.operations.first?.phase, .completed)
+        XCTAssertEqual(fixture.store.operations.first?.keepsOldISO, true)
         XCTAssertTrue(onDrive(oldISO.fileName))
         XCTAssertTrue(onDrive(fixture.release.fileName))
         let assignments = fixture.store.drive(id: fixture.driveID)!.assignments
@@ -449,6 +474,19 @@ final class UpdateEngineTests: XCTestCase {
         XCTAssertEqual(fixture.store.interruptedDownloads, [download])
         XCTAssertTrue(fixture.store.operations.isEmpty)
         XCTAssertTrue(fixture.provider.requests.isEmpty)
+    }
+
+    /// An earlier build could confirm and download this, though it could not be placed.
+    func testAResumeThatCouldNotKeepTheOldISOSaysSo() async throws {
+        let fixture = try await makeFixture(installed: InstalledISO(fileName: "ubuntu-24.04.4-desktop-amd64.iso",
+                                                                    version: .parse("24.04.1"), placedByApp: true),
+                                            keepOldVersions: true)
+        let download = try interrupted(fixture)
+        XCTAssertFalse(fixture.store.resumeInterruptedDownload(download))
+        guard case .unavailable(let reason) = fixture.store.resumeAnswer(for: download) else {
+            return XCTFail("it was offered")
+        }
+        XCTAssertTrue(reason.contains("The old version on “VENTOY” has the same file name"), reason)
     }
 
     /// What earlier builds recorded can't prove what was confirmed.

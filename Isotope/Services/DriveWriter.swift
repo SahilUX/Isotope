@@ -16,6 +16,11 @@ protocol DriveWriting: Sendable {
     /// `DriveAccess.resolveBookmark`).
     func resolveVolume(bookmark: Data) throws -> ResolvedVolume
     func volumeInfo(at url: URL) throws -> VolumeInfo
+    /// Whether the volume mounted at `url` right now is the one with this UUID.
+    func isVolume(_ uuid: String, at url: URL) -> Bool
+    /// Gives a finished copy its name. With `replacing`, a file that has the name
+    /// goes in the same step. A failure can still have taken that file on FAT.
+    func move(_ part: URL, to destination: URL, replacing: Bool) throws
     /// Security scope must be held for the whole copy, so begin/end are separate.
     func beginAccess(_ url: URL) -> Bool
     func endAccess(_ url: URL)
@@ -35,6 +40,15 @@ struct LiveDriveWriter: DriveWriting {
 
     func volumeInfo(at url: URL) throws -> VolumeInfo {
         try DriveAccess.volumeInfo(at: url)
+    }
+
+    func isVolume(_ uuid: String, at url: URL) -> Bool { DriveAccess.isVolume(uuid, at: url) }
+
+    func move(_ part: URL, to destination: URL, replacing: Bool) throws {
+        guard replacing else { return try FileManager.default.moveItem(at: part, to: destination) }
+        guard rename(part.path, destination.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
 
     func beginAccess(_ url: URL) -> Bool { url.startAccessingSecurityScopedResource() }

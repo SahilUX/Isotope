@@ -100,7 +100,7 @@ final class VentoyReadReservationTests: XCTestCase {
         FlashDevice(bsdName: bsd, displayName: "Stick \(bsd)", sizeBytes: size, isWholeDisk: true,
                     isExternal: true, isRemovableOrEjectable: true, isUSB: true, isBootDisk: false,
                     hardwareID: HardwareID(vendorID: vendor, productID: 1, serialNumber: serial),
-                    volumeNames: [], volumeUUIDs: volumeUUIDs)
+                    volumeNames: [], volumeUUIDs: volumeUUIDs, registryID: 41)
     }
 
     private func makeStore(reader: VentoyVersionProbing, folder: String = "state") async throws -> (AppStore, ManagedDrive) {
@@ -114,7 +114,7 @@ final class VentoyReadReservationTests: XCTestCase {
                 return found
             },
             bookmark: { Data($0.path.utf8) }, listISOs: { _, _ in [] },
-            deleteISO: { _, _, name in deleted.mutate { $0.append(name) } })
+            deleteISO: { _, _, _, name in deleted.mutate { $0.append(name) } })
         await store.loadAtLaunch()
         store.ventoyVersionReader = reader
         let drive = try store.registerDrive(at: mountA)
@@ -179,7 +179,7 @@ final class VentoyReadReservationTests: XCTestCase {
         XCTAssertEqual(store.busyReason(for: drive), AppStore.ventoyReadHoldReason, file: file, line: line)
         XCTAssertEqual(store.deleteBlocker(fileName: "a.iso", on: drive), AppStore.ventoyReadHoldReason,
                        file: file, line: line)
-        XCTAssertThrowsError(try store.deleteISO(fileName: "a.iso", on: drive.id), file: file, line: line)
+        XCTAssertThrowsError(try store.deleteISO(fileName: "a.iso", confirmedFolder: drive.isoFolder, on: drive.id), file: file, line: line)
         let before = refusedStarts(store)
         store.startUpdates(plan(for: drive))
         XCTAssertEqual(refusedStarts(store), before + 1, "update refused", file: file, line: line)
@@ -835,6 +835,40 @@ final class VentoyReadReservationTests: XCTestCase {
         task.cancel()
         await task.value
         XCTAssertTrue(store.admittedOperations.isEmpty)
+    }
+
+    /// Two registrations on one stick: the Ventoy partition and the one after it.
+    func testACopyToAnotherPartitionOfTheStickKeepsAReadFromStarting() async throws {
+        let (store, drive) = try await makeStore(reader: StagedReader())
+        let other = try addSecondDrive(store)
+        store.attachedDevices = [device("disk4", volumeUUIDs: [VentoySnapshots.uuid, other.volumeUUID], serial: "V", vendor: 3)]
+        XCTAssertNil(store.ventoyCheckBlocker(for: drive))
+        let copy = request(for: other)
+        store.beginOperation(for: copy)
+        XCTAssertEqual(store.ventoyCheckBlocker(for: drive), "Wait for the updates on this stick to finish")
+        XCTAssertNil(store.checkVentoyVersion(driveID: drive.id))
+
+        // On a stick of its own it is no reason to wait, nor where nobody knows.
+        store.attachedDevices = [device("disk4", volumeUUIDs: [VentoySnapshots.uuid], serial: "V", vendor: 3),
+                                 device("disk9", volumeUUIDs: [other.volumeUUID], serial: "W", vendor: 3)]
+        XCTAssertNil(store.ventoyCheckBlocker(for: drive))
+        store.attachedDevices = []
+        XCTAssertNil(store.ventoyCheckBlocker(for: drive))
+    }
+
+    /// The device list learns of the stick only after the button was pressed.
+    func testACopyOnTheDiskTheReaderFoundStopsTheRead() async throws {
+        let (store, drive) = try await makeStore(reader: StagedReader())
+        let other = try addSecondDrive(store)
+        store.attachedDevices = [device("disk4", volumeUUIDs: [other.volumeUUID], serial: "V", vendor: 3)]
+        let token = UUID()
+        store.ventoyChecks[drive.id] = token
+        store.ventoyReadHolds[token] = VentoyReadHold(driveID: drive.id)
+        store.beginOperation(for: request(for: other))
+        let found = { VentoyHeldDisk(bsdName: $0, hardwareID: nil, sizeBytes: nil) }
+        XCTAssertEqual(store.beginVentoyRead(token: token, disk: found("disk4")),
+                       "Wait for the updates on this stick to finish")
+        XCTAssertNil(store.beginVentoyRead(token: token, disk: found("disk5")))
     }
 
     func testAnOperationOnAnotherDiskDoesNotKeepAReadFromStarting() async throws {

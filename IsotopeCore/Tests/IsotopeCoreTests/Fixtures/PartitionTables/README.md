@@ -45,5 +45,15 @@ against Ventoy 1.1.18's own `ventoy.disk.img`: 33,554,432 bytes, FAT16,
 volume label `VTOYEFI`. The device size (31.9 GB, a common "32 GB" stick) is
 recorded in the manifest.
 
-Both partition tables of a hybrid image (MBR and GPT) are tested, because it
-is not known which of the two macOS presents for a given image.
+Both partition tables of a hybrid image (MBR and GPT) are tested against the
+Ventoy check. macOS shows the GPT when it is valid and the MBR otherwise (see
+below).
+
+## What macOS lists
+
+`measured.json` holds 103 tables and the slices that macOS 27 listed for each
+(IOKit: index, offset, size, type), measured on **2027-01-01**. Every table was
+written to a raw image file of its own, which was attached read-only and not
+mounted. The `*.table` files above are among them, each on a device of its
+image's size. The rest are small constructed cases and 24 random ones (`rnd`).
+`sectors` holds the bytes that are not zero, as offset and base64.

@@ -148,10 +148,12 @@ enum AuthopenClient {
 
     /// Stops a child: `SIGTERM`, a bounded wait, then `SIGKILL`, so waiting for
     /// it to exit can never block for good on a process that ignores `SIGTERM`.
-    static func stop(_ process: Process, grace: TimeInterval = 5) {
+    /// `now` can't be the wall clock: setting that would end or stretch the wait.
+    static func stop(_ process: Process, grace: TimeInterval = 5,
+                     now: () -> ContinuousClock.Instant = { .now }) {
         process.terminate()
-        let deadline = Date().addingTimeInterval(grace)
-        while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        let deadline = now().advanced(by: .seconds(grace))
+        while process.isRunning && now() < deadline { Thread.sleep(forTimeInterval: 0.02) }
         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         process.waitUntilExit()
     }
@@ -159,10 +161,11 @@ enum AuthopenClient {
     /// Waits until `socket` is readable or at end of file, for at most `timeout`
     /// seconds. True when something (a descriptor, or the end of the stream
     /// because authopen exited) can be received without blocking.
-    static func waitReadable(socket: Int32, timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
+    static func waitReadable(socket: Int32, timeout: TimeInterval,
+                             now: () -> ContinuousClock.Instant = { .now }) -> Bool {
+        let deadline = now().advanced(by: .seconds(timeout))
         while true {
-            let remaining = deadline.timeIntervalSinceNow
+            let remaining = now().duration(to: deadline) / .seconds(1)
             guard remaining > 0 else { return false }
             var item = pollfd(fd: socket, events: Int16(POLLIN), revents: 0)
             let result = poll(&item, 1, Int32(min(remaining * 1000, 1000)))

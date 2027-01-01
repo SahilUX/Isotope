@@ -157,4 +157,24 @@ final class FlashSafetyTests: XCTestCase {
         bigger.sizeBytes = 64 << 30
         XCTAssertNil(FlashSafetyGate.evaluate(device: bigger, isoSizeBytes: 4 << 30))
     }
+
+    func testAnAttachmentIsTheSameOnlyWhenItsNumberIsKnownAndEqual() {
+        XCTAssertTrue(FlashDeviceDescription.isSameAttachment(confirmed: 41, now: 41))
+        for (confirmed, now) in [(41, 42), (41, 0), (41, nil), (nil, 41), (nil, nil), (0, 0)] as [(UInt64?, UInt64?)] {
+            XCTAssertFalse(FlashDeviceDescription.isSameAttachment(confirmed: confirmed, now: now))
+        }
+    }
+
+    func testALayoutIsTheSameWhateverItsPartitionsAreCalled() {
+        let one = device {
+            $0.partitions = [PartitionInfo(index: 1, sizeBytes: 31 << 30, contentType: "Windows_NTFS", startBytes: 1 << 20)]
+        }
+        var other = one
+        other.partitions[0].volumeName = "PHOTOS"
+        XCTAssertTrue(one.hasSameLayout(as: other))
+        other.partitions[0].startBytes = 2 << 20
+        XCTAssertFalse(one.hasSameLayout(as: other))
+        other.partitions = []
+        XCTAssertFalse(one.hasSameLayout(as: other))
+    }
 }

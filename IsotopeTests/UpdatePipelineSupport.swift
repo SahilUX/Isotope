@@ -18,6 +18,12 @@ final class FakeDriveWriter: DriveWriting, @unchecked Sendable {
     private(set) var accessBalance = 0
     /// Runs whenever the free space is read, the last step before a copy.
     var onVolumeInfo: (@Sendable () -> Void)?
+    /// Answers whether the drive's own volume is still there.
+    var onIsVolume: (@Sendable (String) -> Bool)?
+    /// Runs before a finished copy gets its name.
+    var onMove: (@Sendable () throws -> Void)?
+    var maximumFileBytes: Int64?
+    var isFAT32 = false
 
     init(availableBytes: Int64 = 64 << 30, isReadOnly: Bool = false) {
         self._availableBytes = availableBytes
@@ -68,8 +74,16 @@ final class FakeDriveWriter: DriveWriting, @unchecked Sendable {
         onVolumeInfo?()
         return VolumeInfo(url: url, volumeUUID: "FAKE-UUID", name: url.lastPathComponent,
                           capacityBytes: 64 << 30, availableBytes: freeBytes(at: url),
-                          isReadOnly: isReadOnly, isRemovable: true)
+                          isReadOnly: isReadOnly, isRemovable: true,
+                          maximumFileBytes: maximumFileBytes, isFAT32: isFAT32)
     }
+
+    func move(_ part: URL, to destination: URL, replacing: Bool) throws {
+        try onMove?()
+        try LiveDriveWriter().move(part, to: destination, replacing: replacing)
+    }
+
+    func isVolume(_ uuid: String, at url: URL) -> Bool { onIsVolume?(uuid) ?? true }
 
     func beginAccess(_ url: URL) -> Bool {
         lock.withLock { accessBalance += 1 }

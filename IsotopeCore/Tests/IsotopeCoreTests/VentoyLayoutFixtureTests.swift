@@ -8,8 +8,7 @@ import XCTest
 /// layouts constructed from Ventoy's documented shape; see
 /// `Fixtures/PartitionTables/README.md`. A dd-flashed hybrid ISO is tested on
 /// sticks of several sizes, including one exactly the size of the image, and
-/// under both its MBR and its GPT reading, because it is not known which of the
-/// two macOS presents.
+/// under both its MBR and its GPT reading.
 final class VentoyLayoutFixtureTests: XCTestCase {
     private struct Entry: Decodable {
         var file: String

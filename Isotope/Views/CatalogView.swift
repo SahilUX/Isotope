@@ -57,10 +57,7 @@ struct CatalogView: View {
         .sheet(item: $selectedEntry) { CatalogEntrySheet(entry: $0) }
     }
 
-    private var failedCount: Int {
-        store.allEntries.flatMap { entry in entry.channels.map { ReleaseKey(entryID: entry.id, channelID: $0.id) } }
-            .filter { store.status(for: $0).errorMessage != nil }.count
-    }
+    private var failedCount: Int { store.catalogCheckFailures.count }
 
     private func sourceGroup(_ title: String, entries: [CatalogEntry]) -> some View {
         VStack(alignment: .leading, spacing: Space.xs) {

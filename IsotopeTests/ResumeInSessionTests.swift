@@ -181,6 +181,24 @@ final class ResumeInSessionTests: XCTestCase {
         XCTAssertEqual(transport.starts(newName), ["origin.test", "origin.test"])
     }
 
+    /// The offer stands, but macOS has deleted what was downloaded.
+    func testAnOfferWithoutItsBytesSaysThatItStartsOver() async throws {
+        let store = try await makeFixture().store
+        XCTAssertTrue(interruptedSummary(InterruptedDownload(id: "a", sourceURL: URL(string: "https://origin.test/a.iso")!,
+                                                             fileName: "a.iso", bytesDownloaded: 40 << 20))
+            .hasPrefix("Interrupted at 41"))
+        let gone = InterruptedDownload(id: "a", sourceURL: URL(string: "https://origin.test/a.iso")!, fileName: "a.iso",
+                                       bytesDownloaded: 0, driveName: "VENTOY", wasPaused: true)
+        XCTAssertTrue(interruptedSummary(gone).hasPrefix("Paused, starts from the beginning · for “VENTOY” · "),
+                      interruptedSummary(gone))
+        var failed = UpdateOperationState(id: UUID(), driveID: UUID(), driveName: "VENTOY", assignmentID: UUID(),
+                                          entryID: "a", channelID: "main", title: "a", fileName: "a.iso", version: "1")
+        failed.cacheKey = "a"
+        failed.failedDownload = .init(confirmed: nil)
+        store.interruptedDownloads = [gone]
+        XCTAssertNil(store.keptDownload(for: failed))
+    }
+
     func testConfirmingAgainTakesTheFailedOnesPlace() async throws {
         let fixture = try await makeFixture()
         let store = fixture.store
@@ -371,6 +389,46 @@ final class ResumeInSessionTests: XCTestCase {
             store.updateDrive(drive)
         }
         XCTAssertEqual(transport.starts(newName).count, 5, "nothing was downloaded")
+    }
+
+    func testAskingAgainRemembersThatTheOldISOIsKept() async throws {
+        let fixture = try await makeFixture()
+        let store = fixture.store
+        transport.script(newName, [.lose(at: kept), .drop, .drop, .drop, .drop])
+        var confirmed = store.updatePlan(driveID: fixture.driveID, assignmentIDs: [fixture.assignmentID])
+        confirmed.items[0].keepReplacedAsPinned = true
+        store.startUpdates(confirmed)
+        await waitUntil { !store.interruptedDownloads.isEmpty }
+        let failed = try XCTUnwrap(store.operations.first)
+
+        let newest = "ubuntu-24.04.5-desktop-amd64.iso"
+        var newer = fixture.release
+        newer.version = .parse("24.04.5")!
+        newer.fileName = newest
+        newer.sha256 = nil
+        newer.sizeBytes = nil
+        newer.isoURL = URL(string: "https://origin.test/\(newest)")
+        store.setRelease(newer, for: ReleaseKey(entryID: "ubuntu", channelID: "lts"))
+        func planToConfirm() throws -> UpdatePlan {
+            guard case .confirm(let plan, _)? = store.resumeAnswer(for: failed) else { throw CocoaError(.featureUnsupported) }
+            return plan
+        }
+
+        // The choice was about the ISO that was installed then.
+        let original = try XCTUnwrap(store.drive(id: fixture.driveID))
+        var drive = original
+        drive.assignments[0].installed?.fileName = "other.iso"
+        store.updateDrive(drive)
+        XCTAssertEqual(try planToConfirm().items.map(\.keepReplacedAsPinned), [false])
+        store.updateDrive(original)
+
+        let plan = try planToConfirm()
+        XCTAssertEqual(plan.items.map(\.keepReplacedAsPinned), [true])
+        transport.script(newest, [.deliver])
+        store.startUpdates(plan)
+        await waitUntil { store.operations.last?.phase == .completed }
+        XCTAssertTrue(onDrive(oldName))
+        XCTAssertTrue(onDrive(newest))
     }
 
     func testWhatAConfirmationCannotSolveIsRefused() async throws {

@@ -521,13 +521,41 @@ final class VentoyOpenerTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(politeStart), 2)
     }
 
+    /// Starts now and is `seconds` further on at every later look.
+    private func clock(jumping seconds: Double) -> () -> ContinuousClock.Instant {
+        let start = ContinuousClock.now, looks = LockedBox(0)
+        return {
+            looks.mutate { $0 += 1 }
+            return looks.value == 1 ? start : start.advanced(by: .seconds(seconds))
+        }
+    }
+
+    func testTheWaitsGoByTheClockTheyAreGiven() throws {
+        var pair: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair), 0)
+        defer { close(pair[0]); close(pair[1]) }
+        let started = ContinuousClock.now
+        XCTAssertFalse(AuthopenClient.waitReadable(socket: pair[0], timeout: 180, now: clock(jumping: 181)))
+        XCTAssertEqual(write(pair[1], "x", 1), 1)
+        XCTAssertTrue(AuthopenClient.waitReadable(socket: pair[0], timeout: 180, now: clock(jumping: 179)))
+
+        let stubborn = Process()
+        stubborn.executableURL = URL(fileURLWithPath: "/bin/sh")
+        stubborn.arguments = ["-c", "trap '' TERM; while :; do :; done"]
+        try stubborn.run()
+        Thread.sleep(forTimeInterval: 0.5)          // let the shell install its trap
+        AuthopenClient.stop(stubborn, grace: 60, now: clock(jumping: 61))
+        XCTAssertEqual(stubborn.terminationStatus, SIGKILL)
+        XCTAssertLessThan(started.duration(to: .now), .seconds(10))
+    }
+
     func testTheFlashPathStillWaitsAsLongAsTheUserDoes() {
         // `open` has no timeout unless asked: the flash call sites pass none.
         XCTAssertEqual(AuthopenClient.readOnlyPromptTimeout, 180)
         let source = try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Isotope/Services/FlashDeviceIO.swift"), encoding: .utf8)
         if let source {
-            XCTAssertTrue(source.contains("AuthopenClient.open(devicePath: path, flags: O_WRONLY)"))
+            XCTAssertTrue(source.contains("AuthopenClient.open(devicePath: path, flags: O_RDWR)"))
             XCTAssertFalse(source.contains("timeout"))
         }
     }

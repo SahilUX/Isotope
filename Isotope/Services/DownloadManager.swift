@@ -220,6 +220,9 @@ actor DownloadManager: ISOProviding {
     private let beforeNextSource: (@Sendable () async -> Void)?
     private var pauseWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     private var interrupted: [String: InterruptedDownload] = [:]
+    /// The list on disk could not be read or moved aside, so it is copied before
+    /// it is replaced.
+    private var isManifestUnreadable = false
 
     init(cache: ISOCache,
          locations: CacheLocations,
@@ -250,8 +253,13 @@ actor DownloadManager: ISOProviding {
         self.beforeNextSource = beforeNextSource
         self.transport = transport ?? URLSessionTransport(configuration: sessionConfiguration,
                                                           staging: locations.resume)
-        let stored = JSONStore.loadKeepingUnreadable([InterruptedDownload].self, from: locations.resumeManifest)
-        self.interrupted = Self.withCurrentKeys(stored ?? [], in: locations, partialFiles: partialFiles)
+        var stored: [InterruptedDownload] = []
+        do {
+            stored = try JSONStore.loadMovingUnreadable([InterruptedDownload].self, from: locations.resumeManifest) ?? []
+        } catch {
+            isManifestUnreadable = true
+        }
+        self.interrupted = Self.withCurrentKeys(stored, in: locations, partialFiles: partialFiles)
     }
 
     private static func removeStagedFiles(in folder: URL) -> Int64 {
@@ -303,11 +311,18 @@ actor DownloadManager: ISOProviding {
     // MARK: - Resume offers (PRD F19)
 
     /// Interrupted downloads with resume data still on disk, newest first. A
-    /// paused or reconnecting one has a record too, but is not over.
+    /// paused or reconnecting one has a record too, but is not over. One whose
+    /// partial file is gone counts no bytes: URLSession then starts from zero.
     func resumableDownloads() -> [InterruptedDownload] {
         interrupted.values
             .filter { inFlight[$0.id] == nil && FileManager.default.fileExists(atPath: resumeFileURL(key: $0.id).path) }
             .sorted { $0.interruptedAt > $1.interruptedAt }
+            .map { record in
+                guard let data = loadResumeData(key: record.id), partialFiles.isMissing(namedIn: data) else { return record }
+                var emptied = record
+                emptied.bytesDownloaded = 0
+                return emptied
+            }
     }
 
     /// The user gave up on an offer. A download in flight is not one: its
@@ -317,20 +332,15 @@ actor DownloadManager: ISOProviding {
         dropResumable(key: key)
     }
 
-    /// Only for a download without a running transfer. `isConsumed`: URLSession
-    /// has moved the partial file away, as the finished one or as an error page.
-    private func dropResumable(key: String, isConsumed: Bool = false) {
+    /// Only for a download without a running transfer. Its partial file goes too.
+    /// URLSession can leave one even when the download has finished: it does if
+    /// the server sent the whole file again into a new one.
+    private func dropResumable(key: String) {
         let resumeData = loadResumeData(key: key)
         interrupted[key] = nil
         try? FileManager.default.removeItem(at: resumeFileURL(key: key))
         persistInterrupted()
-        guard let resumeData else { return }
-        if isConsumed {
-            // One is left if the server sent the whole file again into a new one.
-            partialFiles.remove(namedIn: resumeData)
-        } else {
-            discardPartial(resumeData)
-        }
+        discardPartial(resumeData)
     }
 
     /// Deletes the partial file behind resume data that nothing will use. When
@@ -647,7 +657,7 @@ actor DownloadManager: ISOProviding {
         let (downloaded, source) = try await download(request)
         // The partial file is now the whole one, so its resume data is void
         // whether or not the file passes.
-        dropResumable(key: key, isConsumed: true)
+        dropResumable(key: key)
         do {
             try await verify(downloaded, request: request)
         } catch {
@@ -748,7 +758,7 @@ actor DownloadManager: ISOProviding {
         while true {
             if cancelledKeys.contains(key) {
                 // As for a running transfer: a cancelled download leaves nothing.
-                if reconnecting.contains(key) { dropResumable(key: key) }
+                dropResumable(key: key)
                 throw DownloadError.cancelled
             }
             // The last one that had not paused it left between two transfers.
@@ -766,7 +776,7 @@ actor DownloadManager: ISOProviding {
             // Cancelled while it waited for the slot it has just been given.
             if cancelledKeys.contains(key) {
                 releaseSlot()
-                if isRetry { dropResumable(key: key) }
+                dropResumable(key: key)
                 throw DownloadError.cancelled
             }
             // Paused with the slot already on its way to this retry, or left to
@@ -801,12 +811,13 @@ actor DownloadManager: ISOProviding {
                 return result
             } catch let error as DownloadPause {
                 releaseSlot()
-                resumeData = error.resumeData ?? loadResumeData(key: key)
                 await parkUntilResumed(key: key)
                 if cancelledKeys.contains(key) {
                     dropResumable(key: key)
                     throw DownloadError.cancelled
                 }
+                // The data can come after the transfer's end.
+                resumeData = error.resumeData ?? loadResumeData(key: key)
             } catch let refusal as PartialRefused {
                 releaseSlot()
                 guard !startedOver else { throw refusal.error }
@@ -1001,7 +1012,7 @@ actor DownloadManager: ISOProviding {
             }
             // The server answered with an error page: nothing to resume.
             if let downloadError = error as? DownloadError {
-                dropResumable(key: key, isConsumed: true)
+                dropResumable(key: key)
                 // PRD F85: a fresh request may well be answered. The partial
                 // file is gone either way: URLSession has put the error page in
                 // its place.
@@ -1144,8 +1155,13 @@ actor DownloadManager: ISOProviding {
     /// because `finishTransfer` may end the paused attempt first.
     private func storeResumeData(_ data: Data?, key: String, from run: Task<LocalISO, Error>?) {
         guard let data else { return }
-        guard !cancelledKeys.contains(key), inFlight[key] == run else { return discardPartial(data) }
-        storeResumeDataSync(data, key: key)
+        if !cancelledKeys.contains(key), inFlight[key] == run { return storeResumeDataSync(data, key: key) }
+        // An offer made since then can be about the same file.
+        if let offer = loadResumeData(key: key) {
+            partialFiles.remove(namedIn: data, replacedBy: offer)
+        } else {
+            discardPartial(data)
+        }
     }
 
     private func storeResumeDataSync(_ data: Data, key: String) {
@@ -1182,7 +1198,15 @@ actor DownloadManager: ISOProviding {
     }
 
     private func persistInterrupted() {
-        try? JSONStore.save(Array(interrupted.values), to: locations.resumeManifest)
+        do {
+            if isManifestUnreadable {
+                try JSONStore.keepUnreadable(locations.resumeManifest)
+                isManifestUnreadable = false
+            }
+            try JSONStore.save(Array(interrupted.values), to: locations.resumeManifest)
+        } catch {
+            // They are still offered until Isotope quits.
+        }
     }
 
     private func emit(_ key: String, _ stage: DownloadStage, _ progress: TransferProgress) {

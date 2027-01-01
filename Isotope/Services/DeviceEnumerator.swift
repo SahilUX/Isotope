@@ -53,6 +53,8 @@ struct FlashDevice: Identifiable, Hashable, Sendable {
     /// ran, read everything and found no partitions at all is evidence (a blank
     /// device); a device that was never scanned says nothing.
     var partitionsScanned: Bool = false
+    /// See `FlashDeviceDescription.registryID`. Never stored.
+    var registryID: UInt64?
 
     var id: String { bsdName }
 
@@ -90,7 +92,8 @@ struct FlashDevice: Identifiable, Hashable, Sendable {
                                volumeLabels: allVolumeLabels,
                                partitionsReadable: partitionsReadable,
                                partitions: partitions,
-                               hardwareID: hardwareID)
+                               hardwareID: hardwareID,
+                               registryID: registryID)
     }
 
     var isEligibleForRegistration: Bool {
@@ -185,7 +188,7 @@ final class DeviceEnumerator {
         // the same media, cannot have been publishing slices that the listing missed.
         let snapshot = Self.settledSnapshot(listMedia: Self.wholeDiskMedia, listSlices: Self.sliceBSDNames)
         let sliceNames = snapshot.slices
-        return snapshot.disks.compactMap { (bsdName, busy) in
+        return snapshot.disks.compactMap { (bsdName, busy, registryID) in
             guard let disk = DADiskCreateFromBSDName(kCFAllocatorDefault, session, bsdName),
                   let description = DADiskCopyDescription(disk) as? [String: Any] else { return nil }
             var device = Self.makeDevice(bsdName: bsdName,
@@ -195,6 +198,7 @@ final class DeviceEnumerator {
                                          volumes: volumes[bsdName] ?? [],
                                          storedOn: Self.physicalDisks(below: bsdName))
             device.untracedMountPoints = untraced
+            device.registryID = registryID
             if device.qualifiesForPartitionScan {
                 let slices = sliceNames?.filter { Self.wholeDiskName(forDeviceNode: $0.bsdName) == bsdName }
                     .map { slice in
@@ -337,15 +341,15 @@ final class DeviceEnumerator {
     /// publish something between the reads.
     nonisolated static func settledSnapshot(listMedia: () -> [WholeDiskMedia],
                                             listSlices: () -> [(bsdName: String, base: Int64?)]?)
-        -> (disks: [(bsdName: String, busy: Bool)], slices: [(bsdName: String, base: Int64?)]?) {
+        -> (disks: [(bsdName: String, busy: Bool, registryID: UInt64)], slices: [(bsdName: String, base: Int64?)]?) {
         let before = listMedia()
         let slices = listSlices()
         let after = listMedia()
         let earlier = Dictionary(before.map { ($0.bsdName, $0) }, uniquingKeysWith: { first, _ in first })
-        let disks = after.map { now -> (bsdName: String, busy: Bool) in
-            guard let then = earlier[now.bsdName] else { return (now.bsdName, true) }
+        let disks = after.map { now -> (bsdName: String, busy: Bool, registryID: UInt64) in
+            guard let then = earlier[now.bsdName] else { return (now.bsdName, true, now.registryID) }
             let settled = !then.busy && !now.busy && then.registryID == now.registryID
-            return (now.bsdName, !settled)
+            return (now.bsdName, !settled, now.registryID)
         }
         return (disks, slices)
     }

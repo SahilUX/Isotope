@@ -38,13 +38,18 @@ public struct FlashDeviceDescription: Hashable, Sendable {
     /// evaluated at write time can tell that the stick behind a BSD name is
     /// still the one the user confirmed. Nil when it could not be read.
     public var hardwareID: HardwareID?
+    /// The registry entry of the whole-disk media: one number for as long as the
+    /// device stays attached, another one each time it is attached again. Nil
+    /// or 0 when it could not be read.
+    public var registryID: UInt64?
 
     public init(bsdName: String, displayName: String, sizeBytes: Int64,
                 isAttached: Bool = true, isWholeDisk: Bool = true, isExternal: Bool = true,
                 isRemovableOrEjectable: Bool = true, isUSB: Bool = true, isBootDisk: Bool = false,
                 isBootDiskKnown: Bool = true,
                 volumeLabels: [String] = [], partitionsReadable: Bool = true,
-                partitions: [PartitionInfo] = [], hardwareID: HardwareID? = nil) {
+                partitions: [PartitionInfo] = [], hardwareID: HardwareID? = nil,
+                registryID: UInt64? = nil) {
         self.bsdName = bsdName
         self.displayName = displayName
         self.sizeBytes = sizeBytes
@@ -59,6 +64,27 @@ public struct FlashDeviceDescription: Hashable, Sendable {
         self.partitionsReadable = partitionsReadable
         self.partitions = partitions
         self.hardwareID = hardwareID
+        self.registryID = registryID
+    }
+
+    /// Whether `now` is the attachment that was `confirmed`. Two identical
+    /// sticks can report the same identity, and only this tells them apart.
+    public static func isSameAttachment(confirmed: UInt64?, now: UInt64?) -> Bool {
+        guard let confirmed, confirmed != 0 else { return false }
+        return now == confirmed
+    }
+
+    /// The same partitions in the same places. Names are left out: they can be
+    /// read only some of the time.
+    public func hasSameLayout(as other: FlashDeviceDescription) -> Bool {
+        func layout(_ partitions: [PartitionInfo]) -> [PartitionInfo] {
+            partitions.map { partition in
+                var unnamed = partition
+                unnamed.volumeName = nil
+                return unnamed
+            }
+        }
+        return layout(partitions) == layout(other.partitions)
     }
 }
 

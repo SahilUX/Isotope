@@ -114,7 +114,10 @@ enum ChunkedCopy {
     }
 
     /// Copies `source` to `destination`, calling `control` and `progress` once
-    /// per chunk. On cancellation or disconnection the partial file is removed.
+    /// per chunk. The partial file of a copy that fails or is cancelled is removed,
+    /// but not once the drive is gone: the path can then lead to another one.
+    /// `mayRemove` says whether it still leads to this drive, and is asked before
+    /// each removal and before the file is created.
     /// `willSynchronize` fires once the last byte has been written and the
     /// flush begins. Without it the UI sits at 100% saying "Copying" while the
     /// drive finishes, which reads as a hang — the one thing a progress display
@@ -122,23 +125,32 @@ enum ChunkedCopy {
     static func run(from source: URL, to destination: URL,
                     chunkSize: Int = defaultChunkSize,
                     control: @Sendable () -> Control,
+                    mayRemove: @Sendable () -> Bool = { true },
                     progress: @Sendable (Int64) -> Void,
                     willSynchronize: (@Sendable () -> Void)? = nil) throws {
         let manager = FileManager.default
+        func removePartial() throws {
+            guard control() != .driveGone, mayRemove() else { throw Failure.driveGone }
+            try? manager.removeItem(at: destination)
+        }
+        guard mayRemove() else { throw Failure.driveGone }
         if manager.fileExists(atPath: destination.path) {
             try? manager.removeItem(at: destination)
         }
-        guard manager.createFile(atPath: destination.path, contents: nil) else {
+        // `FileManager.createFile` writes a file with a longer name first, which
+        // fails if the path has room only for this one.
+        let created = open(destination.path, O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, 0o644)
+        guard created >= 0 else {
             throw Failure.io("Could not create “\(destination.lastPathComponent)” on the drive.")
         }
+        close(created)
         let input: FileHandle
         let output: FileHandle
         do {
             input = try FileHandle(forReadingFrom: source)
             output = try FileHandle(forWritingTo: destination)
         } catch {
-            try? manager.removeItem(at: destination)
-            if control() == .driveGone { throw Failure.driveGone }
+            try removePartial()
             throw Failure.io(error.localizedDescription)
         }
         // PRD F65: honest progress starts here.
@@ -155,11 +167,9 @@ enum ChunkedCopy {
             case .proceed: break
             case .cancel:
                 try? output.close()
-                try? manager.removeItem(at: destination)
+                if mayRemove() { try? manager.removeItem(at: destination) }
                 throw Failure.cancelled
             case .driveGone:
-                try? output.close()
-                try? manager.removeItem(at: destination)
                 throw Failure.driveGone
             }
             // One pool per chunk, or every chunk read stays in RAM until the
@@ -169,7 +179,7 @@ enum ChunkedCopy {
                 do {
                     chunk = try input.read(upToCount: chunkSize) ?? Data()
                 } catch {
-                    try? manager.removeItem(at: destination)
+                    if mayRemove() { try? manager.removeItem(at: destination) }
                     throw Failure.io("The cached ISO could not be read: \(error.localizedDescription)")
                 }
                 if chunk.isEmpty { return 0 }
@@ -177,11 +187,10 @@ enum ChunkedCopy {
                     try output.write(contentsOf: chunk)
                 } catch {
                     let outOfSpace = Self.isOutOfSpace(error)
-                    try? manager.removeItem(at: destination)
                     // A full or vanished volume both surface here, and they need
                     // different words: one is "free some space", the other is
                     // "plug it back in".
-                    if control() == .driveGone { throw Failure.driveGone }
+                    try removePartial()
                     throw outOfSpace
                         ? Failure.driveFull(bytesWritten: written)
                         : Failure.io("Writing to the drive failed: \(error.localizedDescription)")
@@ -197,7 +206,7 @@ enum ChunkedCopy {
             try output.synchronize()
         } catch {
             let outOfSpace = Self.isOutOfSpace(error)
-            try? manager.removeItem(at: destination)
+            try removePartial()
             // Where a buffered write hides a full disk until the very end.
             throw outOfSpace
                 ? Failure.driveFull(bytesWritten: written)

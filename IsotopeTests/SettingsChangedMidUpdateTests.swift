@@ -175,7 +175,7 @@ final class SettingsChangedMidUpdateTests: XCTestCase {
     func testNothingIsCopiedForARemovedAssignment() async throws {
         try await everyCase { moment, tight, oldIsGone, label in
             let a = try await update(changedDuring: moment, tight: tight) { fixture, a in
-                try fixture.store.removeAssignment(id: a, from: fixture.driveID)
+                try fixture.store.removeAssignment(id: a, from: fixture.driveID, deleting: nil)
             }
             let expected = oldIsGone ? "a-2.iso" : "a-1.iso"
             if oldIsGone { assertCompleted(a, label) } else { assertFailed(a, saying: "was removed from", label) }
@@ -209,7 +209,7 @@ final class SettingsChangedMidUpdateTests: XCTestCase {
         for moment in Moment.allCases {
             var added: UUID?
             let a = try await update(changedDuring: moment) { fixture, a in
-                try fixture.store.removeAssignment(id: a, from: fixture.driveID)
+                try fixture.store.removeAssignment(id: a, from: fixture.driveID, deleting: nil)
                 added = fixture.store.addAssignment(entryID: "a", channelID: "main", to: fixture.driveID)?.id
             }
             assertFailed(a, saying: "was removed from", "\(moment)")

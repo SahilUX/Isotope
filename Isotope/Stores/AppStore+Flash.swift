@@ -495,7 +495,10 @@ extension AppStore {
                                    deviceName: plan.device.displayName,
                                    verifyAfterWrite: verify, localFile: plan.localFile,
                                    expectedHardwareID: hardwareID,
-                                   expectedSizeBytes: plan.device.sizeBytes)
+                                   expectedSizeBytes: plan.device.sizeBytes,
+                                   expectedRegistryID: plan.device.registryID,
+                                   confirmedDevice: plan.device.partitionsScanned && plan.device.partitionsReadable
+                                       ? plan.device.gateDescription() : nil)
         // PRD F76: the check and the admission are one synchronous step.
         if let refusal = admitFlash(request, hardwareID: hardwareID,
                                     sizeBytes: plan.device.sizeBytes) { return refusal }
@@ -531,6 +534,9 @@ extension AppStore {
         guard let current = attachedDevice(for: drive), current.bsdName == plan.device.bsdName,
               current.hardwareID == plan.device.hardwareID else {
             return "“\(plan.device.displayName)” is not the device you confirmed any more. Nothing was written. Check the device and confirm again."
+        }
+        guard FlashDeviceDescription.isSameAttachment(confirmed: plan.device.registryID, now: current.registryID) else {
+            return FlashError.deviceReconnected(deviceName: plan.device.displayName).errorDescription
         }
         return nil
     }
@@ -590,7 +596,8 @@ extension AppStore {
         flashTargetDisks[request.id] = nil
         flashTargetsDetached.remove(request.id)
         // Read before `applyFlashResult` records the image.
-        let isFirstFlash = drive(id: request.driveID)?.singleAssignment?.installed == nil
+        let placement: PlacementKind = drive(id: request.driveID)?.singleAssignment?.installed == nil
+            ? .flashed : .updated
         var event: HistoryEvent
         switch result {
         case .success(let flashed):
@@ -615,7 +622,7 @@ extension AppStore {
                                  entryID: request.entryID, channelID: request.channelID,
                                  fileName: flashed.fileName, version: flashed.version,
                                  outcome: .succeeded,
-                                 message: "Flashed \(request.title) \(flashed.version.raw) to “\(request.deviceName)”\(verified)\(mirror)")
+                                 message: "\(request.title) \(flashed.version.raw) \(placement.rawValue) “\(request.deviceName)”\(verified)\(mirror)")
             // PRD F23: offer the eject now that nothing is in flight.
             flashEjectOffers.insert(request.driveID)
         case .failure(let error):
@@ -643,8 +650,7 @@ extension AppStore {
         }
         appendHistory(event)
         releaseFlashInFlight(driveID: request.driveID)
-        notifyFlashCompletion(request: request, result: result,
-                              placement: isFirstFlash ? .flashed : .updated)
+        notifyFlashCompletion(request: request, result: result, placement: placement)
     }
 
     /// PRD F27/F29: the fresh volume UUID is recorded for display, the

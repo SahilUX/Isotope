@@ -10,6 +10,8 @@ import XCTest
 @MainActor
 final class FlashedAnnouncementTests: XCTestCase {
     private var root: URL!
+    private let suite = "IsotopeAnnounceSettings-\(UUID().uuidString)"
+    private var settings: AppSettings { AppSettings(defaults: UserDefaults(suiteName: suite)!) }
 
     override func setUpWithError() throws {
         root = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -17,11 +19,12 @@ final class FlashedAnnouncementTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        UserDefaults().removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
     }
 
     private func makeStore() async throws -> (AppStore, ManagedDrive, RecordingNotificationService) {
-        let store = AppStore(locations: StoreLocations(root: root), catalogResourceURL: nil)
+        let store = AppStore(locations: StoreLocations(root: root), catalogResourceURL: nil, settings: settings)
         await store.loadAtLaunch()
         let recorder = RecordingNotificationService()
         store.notifications = recorder

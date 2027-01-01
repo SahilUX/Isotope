@@ -13,11 +13,16 @@ struct VolumeInfo: Sendable, Equatable {
     var availableBytes: Int64?
     var isReadOnly: Bool
     var isRemovable: Bool
+    /// The largest file the format can hold; 4 GiB less one byte on FAT32.
+    var maximumFileBytes: Int64?
+    var isFAT32 = false
 }
 
 enum DriveAccessError: LocalizedError, Equatable {
     case noVolumeUUID(String)
     case ejectFailed(String)
+    case sameVolumeID(String)
+    case anotherVolume
 
     var errorDescription: String? {
         switch self {
@@ -25,6 +30,10 @@ enum DriveAccessError: LocalizedError, Equatable {
             return "“\(name)” does not report a volume UUID, so Isotope cannot recognise it again after it is unplugged."
         case .ejectFailed(let message):
             return "The drive could not be ejected: \(message)"
+        case .sameVolumeID(let name):
+            return "Two connected volumes have the same ID as “\(name)”, so Isotope can't be sure which one to eject. Eject it in Finder."
+        case .anotherVolume:
+            return "Isotope can't confirm that the drive connected here is still the same one, so nothing was deleted. Unplug it, plug it in again and try again."
         }
     }
 }
@@ -41,6 +50,7 @@ enum DriveAccess {
         .volumeUUIDStringKey, .volumeNameKey, .volumeTotalCapacityKey,
         .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
         .volumeIsReadOnlyKey, .volumeIsRemovableKey, .volumeIsEjectableKey,
+        .volumeMaximumFileSizeKey, .volumeLocalizedFormatDescriptionKey,
     ]
 
     static func volumeInfo(at url: URL) throws -> VolumeInfo {
@@ -58,7 +68,18 @@ enum DriveAccess {
                           capacityBytes: values.volumeTotalCapacity.map(Int64.init),
                           availableBytes: available,
                           isReadOnly: values.volumeIsReadOnly ?? false,
-                          isRemovable: (values.volumeIsRemovable ?? false) || (values.volumeIsEjectable ?? false))
+                          isRemovable: (values.volumeIsRemovable ?? false) || (values.volumeIsEjectable ?? false),
+                          maximumFileBytes: values.volumeMaximumFileSize.map(Int64.init),
+                          isFAT32: values.volumeLocalizedFormatDescription?.contains("FAT32") == true)
+    }
+
+    /// Whether the volume mounted at `url` right now is the one with this UUID.
+    /// Another stick can have taken its place, and its mount point, since the URL
+    /// was resolved. False when the UUID can't be read.
+    static func isVolume(_ uuid: String, at url: URL) -> Bool {
+        // A URL keeps the values it has read, so ask a new one.
+        let fresh = URL(fileURLWithPath: url.path, isDirectory: true)
+        return (try? volumeInfo(at: fresh))?.volumeUUID == uuid
     }
 
     /// Currently mounted volumes, used for the initial enumeration at launch
@@ -67,10 +88,6 @@ enum DriveAccess {
         let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: Array(resourceKeys),
                                                          options: [.skipHiddenVolumes]) ?? []
         return urls.compactMap { try? volumeInfo(at: $0) }
-    }
-
-    static func volumeInfo(forVolumeUUID uuid: String) -> VolumeInfo? {
-        mountedVolumes().first { $0.volumeUUID == uuid }
     }
 
     // MARK: - Bookmarks
@@ -156,10 +173,18 @@ enum DriveAccess {
     /// created it yet, and a scan must never be destructive or fatal.
     static func isoFileNames(bookmark: Data, isoFolder: String) throws -> [String] {
         let resolved = try resolveBookmark(bookmark)
-        return try withAccess(to: resolved.url) { volume in
-            let folder = isoFolderURL(volume: volume, isoFolder: isoFolder)
-            guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
-            return DriveScan.isoFileNames(in: try fileNames(inFolder: folder))
+        return try withAccess(to: resolved.url) { try isoFileNames(volume: $0, isoFolder: isoFolder) }
+    }
+
+    /// Only "no such file" on a volume that is still there means a missing folder.
+    /// Any other failure is thrown, or every ISO in a folder that can't be read
+    /// would be recorded as gone.
+    static func isoFileNames(volume: URL, isoFolder: String) throws -> [String] {
+        do {
+            return DriveScan.isoFileNames(in: try fileNames(inFolder: isoFolderURL(volume: volume, isoFolder: isoFolder)))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            guard FileManager.default.fileExists(atPath: volume.path) else { throw error }
+            return []
         }
     }
 
@@ -167,12 +192,13 @@ enum DriveAccess {
     /// the Trash: on a USB stick that only moves the file into `.Trashes` on
     /// the same volume, and freeing the space is the reason to delete at all.
     /// `fileName` must be a bare name — a path is refused rather than resolved.
-    static func deleteISO(bookmark: Data, isoFolder: String, fileName: String) throws {
+    static func deleteISO(bookmark: Data, volumeUUID: String, isoFolder: String, fileName: String) throws {
         guard !fileName.isEmpty, !fileName.contains("/"), fileName != ".", fileName != ".." else {
             throw CocoaError(.fileNoSuchFile)
         }
         let volume = try resolveBookmark(bookmark).url
         try withAccess(to: volume) { volume in
+            guard isVolume(volumeUUID, at: volume) else { throw DriveAccessError.anotherVolume }
             let file = isoFolderURL(volume: volume, isoFolder: isoFolder).appendingPathComponent(fileName)
             try FileManager.default.removeItem(at: file)
         }
@@ -210,8 +236,8 @@ struct DriveProbe: Sendable {
         DriveAccess.isoSizes(bookmark: bookmark, isoFolder: folder)
     }
     /// (bookmark, isoFolder, fileName) → delete that ISO (PRD F71).
-    var deleteISO: @Sendable (Data, String, String) throws -> Void = { bookmark, folder, fileName in
-        try DriveAccess.deleteISO(bookmark: bookmark, isoFolder: folder, fileName: fileName)
+    var deleteISO: @Sendable (Data, String, String, String) throws -> Void = { bookmark, uuid, folder, fileName in
+        try DriveAccess.deleteISO(bookmark: bookmark, volumeUUID: uuid, isoFolder: folder, fileName: fileName)
     }
     var windowsBuild: @Sendable (Data, String, String) -> String? = { bookmark, folder, fileName in
         guard let resolved = try? DriveAccess.resolveBookmark(bookmark) else { return nil }

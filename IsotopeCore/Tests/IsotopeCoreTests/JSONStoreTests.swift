@@ -42,6 +42,18 @@ final class JSONStoreTests: XCTestCase {
         XCTAssertEqual(JSONStore.load([ManagedDrive].self, from: url, default: []), [])
     }
 
+    /// Not being allowed to look is no proof that the file is missing.
+    func testAFileInAClosedFolderIsNotMissing() throws {
+        let url = directory.appendingPathComponent("drives.json")
+        XCTAssertNil(try JSONStore.keepUnreadable(url))
+        try JSONStore.save(["kept"], to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: directory.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        try XCTSkipIf(FileManager.default.fileExists(atPath: url.path), "running as root")
+        XCTAssertThrowsError(try JSONStore.load([String].self, from: url))
+        XCTAssertThrowsError(try JSONStore.keepUnreadable(url))
+    }
+
     func testLoadCorruptFileThrows() throws {
         let url = directory.appendingPathComponent("bad.json")
         try Data("{ not json".utf8).write(to: url)

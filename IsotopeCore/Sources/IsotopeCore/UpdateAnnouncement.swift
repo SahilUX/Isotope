@@ -29,24 +29,27 @@ public struct UpdateAnnouncement: Equatable, Sendable {
     /// a different issue of the media.
     private static func verdict(on release: Release, for key: ReleaseKey,
                                 installed: InstalledISO, among announced: Set<String>) -> Verdict {
+        let prefix = "\(key.description)@"
+        let told = announced.filter { $0.hasPrefix(prefix) }.map { id -> (raw: String, revision: Int?) in
+            let parts = id.dropFirst(prefix.count).split(separator: "#").map(String.init)
+            return (parts.first ?? "", parts.count > 1 ? Int(parts[1]) : nil)
+        }
         // The same lookup failing can name an older release than the one told.
-        let toldNewer = announced.contains { id in
-            guard id.hasPrefix("\(key.description)@"),
-                  let raw = id.dropFirst(key.description.count + 1).split(separator: "#").first,
-                  let told = VersionToken.parse(String(raw)) else { return false }
-            return sameKind(told, release.version) && told > release.version
+        let toldNewer = told.contains { id in
+            guard let version = VersionToken.parse(id.raw) else { return false }
+            return sameKind(version, release.version) && version > release.version
         }
         if toldNewer { return .alreadyTold }
 
-        let bare = "\(key.description)@\(release.version.raw)"
-        let revisions = announced.compactMap { id in
-            id.hasPrefix(bare + "#") ? Int(id.dropFirst(bare.count + 1)) : nil
-        }
-        guard let revision = release.mediaRevision else {
-            return announced.contains(bare) || !revisions.isEmpty ? .alreadyTold : .news
-        }
+        // A source can respell 24.04 as 24.04.0. Both sides are parsed from their
+        // text, because a change date also has a time that the text leaves out.
+        let raw = release.version.raw, version = VersionToken.parse(raw)
+        let same = told.filter { $0.raw == raw || (version != nil && VersionToken.parse($0.raw) == version) }
+        guard !same.isEmpty else { return .news }
+        guard let revision = release.mediaRevision else { return .alreadyTold }
+        let revisions = same.compactMap(\.revision)
         if revisions.contains(where: { $0 >= revision }) { return .alreadyTold }
-        guard revisions.isEmpty, announced.contains(bare) else { return .news }
+        guard revisions.isEmpty else { return .news }
         // Told of this version without its revision: news only to a drive that
         // holds this very version in an older issue.
         let holdsOlderIssue = installed.version == release.version

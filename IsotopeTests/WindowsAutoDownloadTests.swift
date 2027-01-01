@@ -399,6 +399,16 @@ final class WindowsAutoDownloadTests: XCTestCase {
                        "Sentinel marked this request as rejected.")
     }
 
+    func testAnAnswerWithNeitherALinkNorAnErrorIsNoRefusal() throws {
+        for (body, isRefusal) in [("{}", false), (#"{"Errors":null}"#, false), (#"{"Errors":[]}"#, false),
+                                  (#"{"Errors":[{"Type":8}]}"#, true)] {
+            let json = try JSONSerialization.jsonObject(with: Data(body.utf8))
+            let message = "Microsoft answered without a download link."
+            XCTAssertEqual(WindowsDownloadResolver.resolution(in: json, catalog: mediaCatalog),
+                           isRefusal ? .refused(message) : .failed(message), body)
+        }
+    }
+
     func testARefusalWithNoMessageStillSaysSomething() throws {
         let json = try JSONSerialization.jsonObject(with: Data("{\"Errors\":null}".utf8))
         XCTAssertEqual(WindowsDownloadResolver.refusal(in: json),

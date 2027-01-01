@@ -25,8 +25,8 @@ final class MidUpdateDrive {
 
     var volume: URL { root.appendingPathComponent("VENTOY", isDirectory: true) }
 
-    init() async throws {
-        root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(defaultsName)
+    init(in parent: URL = URL(fileURLWithPath: NSTemporaryDirectory())) async throws {
+        root = parent.appendingPathComponent(defaultsName)
         let volume = root.appendingPathComponent("VENTOY", isDirectory: true)
         try FileManager.default.createDirectory(at: volume, withIntermediateDirectories: true)
         let info = Self.info(volume)

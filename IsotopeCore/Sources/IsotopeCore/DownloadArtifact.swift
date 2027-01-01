@@ -28,13 +28,15 @@ public enum DownloadArtifact {
     }
 
     /// The name the finished ISO takes on the drive: the release's filename,
-    /// unwrapped when the release is distributed as an archive.
+    /// unwrapped when the release is distributed as an archive. A checksum file
+    /// can list it with a path (`./x.iso`), which the drive never sees.
     public static func placedFileName(for release: Release) -> String? {
         let candidate = release.fileName.isEmpty
             ? release.isoURL?.lastPathComponent
             : release.fileName
         guard let candidate, !candidate.isEmpty else { return nil }
-        return isoName(fromArchive: candidate)
+        guard let name = candidate.split(separator: "/").last, name != ".", name != ".." else { return nil }
+        return isoName(fromArchive: String(name))
     }
 
     /// PRD F25: copy to a hidden temporary name, rename on completion, so a

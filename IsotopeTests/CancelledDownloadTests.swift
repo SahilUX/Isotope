@@ -33,16 +33,16 @@ final class CancelledDownloadTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func makeManager() -> DownloadManager {
+    private func makeManager(maxConcurrent: Int = 2) -> DownloadManager {
         let clock = self.clock!
         return DownloadManager(cache: ISOCache(locations: locations), locations: locations,
-                               hashing: CryptoKitHashing(), transport: transport,
+                               hashing: CryptoKitHashing(), maxConcurrent: maxConcurrent, transport: transport,
                                partialFiles: PartialFiles(folder: temporary),
                                reconnectWait: { await clock.wait($0) }, probesMirrors: false)
     }
 
-    private func request(version: String = "1") -> ISORequest {
-        ISORequest(sourceURL: URL(string: "https://origin.test/a.iso")!, fileName: "a.iso",
+    private func request(version: String = "1", name: String = "a.iso") -> ISORequest {
+        ISORequest(sourceURL: URL(string: "https://origin.test/\(name)")!, fileName: name,
                    context: DownloadContext(driveID: UUID(), driveName: "VENTOY", entryID: "a",
                                             channelID: "main", assignmentID: UUID(), version: version))
     }
@@ -89,6 +89,53 @@ final class CancelledDownloadTests: XCTestCase {
 
         await waitUntil { self.files(in: self.temporary) == self.withoutOwn }
         XCTAssertEqual(files(in: locations.resume), ["interrupted.json"])
+    }
+
+    /// Cancels `iso` while it waits for the only slot, which `b.iso` has.
+    private func cancelInTheQueue(_ iso: ISORequest, in manager: DownloadManager,
+                                  after ask: () async -> Task<LocalISO, Error>) async {
+        transport.script("b.iso", [.hold(at: mb)])
+        let other = request(name: "b.iso")
+        let otherRun = Task { try await manager.ensureLocalISO(other) { _, _ in } }
+        await waitUntil { self.transport.starts("b.iso").count == 1 }
+        let run = await ask()
+        let deadline = Date().addingTimeInterval(5)
+        while await manager.queuedCount != 1, Date() < deadline { await Task.yield() }
+        let queued = await manager.queuedCount
+        XCTAssertEqual(queued, 1)
+        XCTAssertEqual(files(in: temporary), withOwn)
+
+        await manager.cancel(cacheKey: iso.cacheKey)
+        _ = await run.result
+
+        XCTAssertEqual(files(in: temporary), withoutOwn)
+        XCTAssertEqual(files(in: locations.resume), ["interrupted.json"])
+        let offers = await manager.resumableDownloads()
+        XCTAssertEqual(offers.map(\.id), [])
+        await manager.cancel(cacheKey: other.cacheKey)
+        _ = await otherRun.result
+    }
+
+    /// Resumed, but another download has the only slot by then.
+    func testCancellingAResumedDownloadThatWaitsForASlotLeavesNothing() async throws {
+        transport.script("a.iso", [.hold(at: mb)])
+        let manager = makeManager(maxConcurrent: 1), iso = request()
+        let run = await start(manager, iso)
+        await manager.pause(cacheKey: iso.cacheKey)
+        await waitUntil { self.files(in: self.locations.resume).contains("\(iso.cacheKey).resume") }
+        await cancelInTheQueue(iso, in: manager) {
+            await manager.resume(cacheKey: iso.cacheKey)
+            return run
+        }
+    }
+
+    func testCancellingAnInterruptedDownloadThatWaitsForASlotLeavesNothing() async throws {
+        transport.script("a.iso", [stopped])
+        let manager = makeManager(maxConcurrent: 1), iso = request()
+        _ = try? await manager.ensureLocalISO(iso) { _, _ in }
+        let offers = await manager.resumableDownloads()
+        XCTAssertEqual(offers.map(\.id), [iso.cacheKey])
+        await cancelInTheQueue(iso, in: manager) { Task { try await manager.ensureLocalISO(iso) { _, _ in } } }
     }
 
     /// The quit comes before the cancelled transfer has reported its end.
@@ -163,9 +210,29 @@ final class CancelledDownloadTests: XCTestCase {
         let run = await start(manager, iso)
         await manager.cancel(cacheKey: iso.cacheKey)
         _ = await run.result
+        // A deletion would come after the end of the run.
+        try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(files(in: temporary), withOwn)
         let offers = await manager.resumableDownloads()
         XCTAssertEqual(offers.map(\.id), [])
+    }
+
+    /// The run ended with an offer before the data of an earlier pause arrived.
+    func testLateResumeDataLeavesTheFileOfANewerOffer() async throws {
+        let handOver = TestGate()
+        transport.holdResumeData(until: handOver)
+        transport.script("a.iso", [.hold(at: mb), stopped])
+        let manager = makeManager(), iso = request()
+        let run = await start(manager, iso)
+        await manager.pause(cacheKey: iso.cacheKey)
+        await manager.resume(cacheKey: iso.cacheKey)
+        _ = await run.result
+        let offers = await manager.resumableDownloads()
+        XCTAssertEqual(offers.map(\.id), [iso.cacheKey])
+
+        handOver.open()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(files(in: temporary), withOwn)
     }
 
     /// The resume data of a pause arrives after the cancel that followed it,
@@ -235,6 +302,23 @@ final class CancelledDownloadTests: XCTestCase {
         XCTAssertEqual(files(in: temporary), withoutOwn)
     }
 
+    /// The data arrives while the download is paused, after its transfer ended.
+    func testAResumeCarriesOnFromDataThatCameAfterThePause() async throws {
+        let handOver = TestGate()
+        transport.holdResumeData(until: handOver)
+        transport.script("a.iso", [.hold(at: mb), .deliver])
+        let manager = makeManager(), iso = request()
+        let run = await start(manager, iso)
+        await manager.pause(cacheKey: iso.cacheKey)
+        let deadline = Date().addingTimeInterval(5)
+        while await manager.runningCount != 0, Date() < deadline { await Task.yield() }
+        handOver.open()
+        await waitUntil { self.files(in: self.locations.resume).contains("\(iso.cacheKey).resume") }
+        await manager.resume(cacheKey: iso.cacheKey)
+        _ = try await run.value
+        XCTAssertEqual(transport.starts("a.iso").last, "resume \(mb)")
+    }
+
     // MARK: - Offers that end
 
     func testDiscardingAnOfferDeletesItsPartialFile() async throws {
@@ -246,6 +330,41 @@ final class CancelledDownloadTests: XCTestCase {
         await manager.discardResumable(key: iso.cacheKey)
         XCTAssertEqual(files(in: temporary), withoutOwn)
         XCTAssertEqual(files(in: locations.resume), ["interrupted.json"])
+    }
+
+    /// macOS cleared the temporary folder. `URLSession` then starts from zero by
+    /// itself (measured), so the resume is still asked for.
+    func testAnOfferWhosePartialFileIsGoneStartsFromTheBeginning() async throws {
+        for isGone in [true, false] {
+            transport = ScriptedTransport(folder: root)
+            transport.setPartialFiles([own], for: "a.iso")
+            transport.script("a.iso", [stopped, .deliver])
+            try TestFiles.write(temporary.appendingPathComponent(own), size: 1024)
+            _ = try? await makeManager().ensureLocalISO(request()) { _, _ in }
+            if isGone { try FileManager.default.removeItem(at: temporary.appendingPathComponent(own)) }
+            let record = try Data(contentsOf: locations.resumeManifest)
+
+            let manager = makeManager()
+            let offers = await manager.resumableDownloads()
+            XCTAssertEqual(offers.map(\.bytesDownloaded), [isGone ? 0 : 40 * mb])
+            XCTAssertEqual(try Data(contentsOf: locations.resumeManifest), record)
+
+            let local = try await manager.ensureLocalISO(request()) { _, _ in }
+            XCTAssertEqual(transport.starts("a.iso"), ["origin.test", "resume \(40 * mb)"])
+            let left = await manager.resumableDownloads()
+            XCTAssertEqual(left.map(\.id), [])
+            await manager.endUse(cacheKey: local.cacheKey, discard: true)
+        }
+    }
+
+    /// Resume data without a certain name says nothing about a missing file.
+    func testAnOfferWithoutACertainNameKeepsItsBytes() async throws {
+        transport.setPartialFiles(["../tmp/\(own)"], for: "a.iso")
+        transport.script("a.iso", [stopped])
+        let manager = makeManager()
+        _ = try? await manager.ensureLocalISO(request()) { _, _ in }
+        let offers = await manager.resumableDownloads()
+        XCTAssertEqual(offers.map(\.bytesDownloaded), [40 * mb])
     }
 
     func testStartingANewerReleaseDeletesTheOldOnesPartialFile() async throws {

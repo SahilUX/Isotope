@@ -17,7 +17,7 @@ struct WindowsManualSheet: View {
     @State private var hashError: String?
     @State private var placeRefusal: String?
     /// PRD F49: where the opt-in "ask Microsoft directly" attempt has got to.
-    @State private var flow = WindowsAutoDownloadFlow()
+    @State private var flow: WindowsAutoDownloadFlow
 
     /// Where the attempt is, and the sheet says which.
     enum AutoAttempt: Equatable {
@@ -50,6 +50,16 @@ struct WindowsManualSheet: View {
     let item: UpdatePlanItem
     let downloadPage: URL?
 
+    /// `selected` and `flow` let a render start at a later step.
+    @MainActor
+    init(item: UpdatePlanItem, downloadPage: URL?, selected: FoundISO? = nil,
+         flow: WindowsAutoDownloadFlow? = nil) {
+        self.item = item
+        self.downloadPage = downloadPage
+        _selected = State(initialValue: selected)
+        _flow = State(initialValue: flow ?? WindowsAutoDownloadFlow())
+    }
+
     var body: some View {
         BrandSheet("Get \(item.title) \(item.toVersion)",
                    subtitle: "Microsoft's download links are generated per session and expire, so this one step is manual.",
@@ -71,19 +81,25 @@ struct WindowsManualSheet: View {
                     fileChoice(selected)
                 }
             }
-            if let selected, let holder = store.nameHolder(for: selected, placedFor: item) {
-                NameHolderCallout(holder: holder)
-            }
+            if let message = selectedKeptName { KeptNameCallout(message: message) }
+            if let selectedHolder { NameHolderCallout(holder: selectedHolder) }
             if selected != nil { checksumSection }
         } footer: {
             Button("Close", role: .cancel) { dismiss() }
                 .buttonStyle(.plainAction)
                 .keyboardShortcut(.cancelAction)
             Spacer()
+            if selectedKeptName != nil {
+                HelpText("Same file name as the old version").fixedSize()
+            } else if selectedHolder?.isBeingKept == true {
+                HelpText("File name already taken").fixedSize()
+            }
             Button("Place on Drive") { place() }
                 .buttonStyle(.primary)
+                .fixedSize()
                 .keyboardShortcut(.defaultAction)
-                .disabled(selected == nil || isHashing)
+                .disabled(selected == nil || isHashing || selectedKeptName != nil
+                          || selectedHolder?.isBeingKept == true)
         }
         .onAppear {
             watcher.pattern = Self.pattern(
@@ -95,6 +111,13 @@ struct WindowsManualSheet: View {
             tryAutomaticDownload()
         }
         .onDisappear { watcher.stop() }
+    }
+
+    /// Why the chosen file can't be placed beside the old version.
+    private var selectedKeptName: String? { selected.flatMap { item.keptNameMessage(for: $0.fileName) } }
+
+    private var selectedHolder: UpdatePlanItem.NameHolder? {
+        selected.flatMap { store.nameHolder(for: $0, placedFor: item) }
     }
 
     /// PRD F49. Shown only when the user turned the attempt on: it is off by
@@ -157,9 +180,14 @@ struct WindowsManualSheet: View {
     /// anything; Cancel or Close starts nothing.
     private func confirmation(_ resolved: WindowsResolvedDownload) -> some View {
         let verified = resolved.sha256 != nil
+        let keptName = item.keptNameMessage(for: resolved.fileName)
+        let holder = store.nameHolder(for: resolved, placedFor: item)
+        let canStart = keptName == nil && holder?.isBeingKept != true
         return VStack(alignment: .leading, spacing: Space.xs) {
-            statusLine(.good, "Microsoft answered with a download link")
-            HelpText("Nothing has been downloaded yet. Confirm to download this file and place it on the drive.")
+            statusLine(canStart ? .good : .idle, "Microsoft answered with a download link")
+            HelpText(canStart
+                     ? "Nothing has been downloaded yet. Confirm to download this file and place it on the drive."
+                     : "Nothing has been downloaded.")
             SheetFieldLabel("File").padding(.top, Space.xs)
             Text(resolved.fileName)
                 .font(.bodyStrong).foregroundStyle(Brand.ink)
@@ -168,15 +196,18 @@ struct WindowsManualSheet: View {
             SheetFieldLabel("Drive").padding(.top, Space.xs)
             Text("“\(item.driveName)”")
                 .font(.bodyStrong).foregroundStyle(Brand.ink)
-            if let replaced = item.replacesFileName {
+            if let keptName {
+                KeptNameCallout(message: keptName)
+                    .padding(.vertical, Space.m)
+            } else if let replaced = item.replacesFileName {
                 HelpText("Replaces “\(replaced)” on the drive.")
             } else if let installed = item.installedFileName {
                 HelpText("“\(installed)” stays on the drive.")
             }
-            if let holder = store.nameHolder(for: resolved, placedFor: item) {
-                NameHolderCallout(holder: holder)
-            }
-            if verified {
+            if let holder { NameHolderCallout(holder: holder) }
+            if !canStart {
+                // Nothing can start from here, so there is nothing to say about the download.
+            } else if verified {
                 StatusLabel(.good, "Verified").padding(.top, Space.xs)
                 HelpText("A SHA-256 came with the link. The file is checked against it before it is placed.")
             } else {
@@ -188,19 +219,21 @@ struct WindowsManualSheet: View {
                         message: refusal + ". Then press the button again.")
                     .padding(.top, Space.xs)
             }
-            HStack(spacing: Space.m) {
-                Button("Cancel") { flow.cancel() }
-                    .buttonStyle(.plainAction)
-                Button(verified ? "Download and Place" : "Download Unverified and Place") {
-                    flow.confirm {
-                        store.startResolvedWindowsDownload(
-                            $0, for: item, replacing: store.nameHolder(for: $0, placedFor: item)
-                        ) ? nil : store.startRefusal(of: item)
+            if canStart {
+                HStack(spacing: Space.m) {
+                    Button("Cancel") { flow.cancel() }
+                        .buttonStyle(.plainAction)
+                    Button(verified ? "Download and Place" : "Download Unverified and Place") {
+                        flow.confirm {
+                            store.startResolvedWindowsDownload(
+                                $0, for: item, replacing: store.nameHolder(for: $0, placedFor: item)
+                            ) ? nil : store.startRefusal(of: item)
+                        }
                     }
+                    .buttonStyle(.primary)
                 }
-                .buttonStyle(.primary)
+                .padding(.top, Space.xs)
             }
-            .padding(.top, Space.xs)
         }
     }
 

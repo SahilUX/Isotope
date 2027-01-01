@@ -27,6 +27,9 @@ final class AppStore {
     /// been looked at, which the monitor knows and the store does not.
     var announceConnectedDrive: ((UUID) -> Void)?
     private(set) var isCheckingCatalog = false
+    /// The app is about to quit, perhaps only once a copy is done. Until then no
+    /// old ISO may be deleted to make room, because the new one might not follow.
+    var isQuitting = false
     /// What went wrong with the app's own files, one sentence per file.
     var lastLoadError: String? {
         let problems = (Array(readProblems) + Array(saveProblems)).sorted { $0.key < $1.key }
@@ -309,12 +312,20 @@ final class AppStore {
 
     func status(for key: ReleaseKey) -> CheckStatus { checkStatus[key.description] ?? .never }
 
+    /// Why channels could not be checked, one message each. None while a check is
+    /// running: until it ends, they mix its answers with those of the one before.
+    var catalogCheckFailures: [String] {
+        let statuses = allEntries.flatMap { entry in
+            entry.channels.map { status(for: ReleaseKey(entryID: entry.id, channelID: $0.id)) }
+        }
+        guard !isCheckingCatalog, !statuses.contains(where: \.isChecking) else { return [] }
+        return statuses.compactMap(\.errorMessage)
+    }
+
     /// Every channel that could not be checked failed because the Mac has no
     /// connection. One failure of another kind makes it a source problem.
     var catalogCheckWasOffline: Bool {
-        let failures = allEntries.flatMap { entry in
-            entry.channels.compactMap { status(for: ReleaseKey(entryID: entry.id, channelID: $0.id)).errorMessage }
-        }
+        let failures = catalogCheckFailures
         return !failures.isEmpty && failures.allSatisfy { $0 == CatalogService.offlineMessage }
     }
 
@@ -504,11 +515,8 @@ final class AppStore {
         let name = url.lastPathComponent
         do {
             if unreadableFiles.contains(url) {
-                if FileManager.default.fileExists(atPath: url.path) {
-                    let copy = try JSONStore.keepUnreadable(url)
-                    readProblems[name] = "\(name) could not be read. Isotope started a new one and kept the old file as \(copy.lastPathComponent)."
-                } else {
-                    readProblems[name] = nil
+                readProblems[name] = try JSONStore.keepUnreadable(url).map {
+                    "\(name) could not be read. Isotope started a new one and kept the old file as \($0.lastPathComponent)."
                 }
                 unreadableFiles.remove(url)
             }
