@@ -567,3 +567,5 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - **Update All** lists such an ISO as "Not started" and updates the others.
   - If the setting is turned off after the confirmation, the old ISO is still kept.
   - An interrupted download that an earlier version started in this situation can't be resumed until one of the two is done, and the reason is shown.
+- **F74 (amended)** **A flash belongs to the stick as it was attached when it was confirmed.** Two sticks of one model can report the same identity, so one put in the other's place while macOS asked for the password could be erased. Any disconnection between the confirmation and the first byte now ends the flash with nothing written, and the stick that is there is left alone.
+  - The same goes for the confirmed stick itself if its partitions are changed in that time, for example in Disk Utility: nothing is written, and the message asks to check what is on it and confirm again.

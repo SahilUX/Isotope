@@ -13,8 +13,8 @@ enum FlashError: LocalizedError, Equatable {
     /// PRD F74: the device behind the BSD name is not the one the user
     /// confirmed (it was swapped, or the name was reassigned).
     case deviceChanged(deviceName: String)
-    /// PRD F74: the device dropped out while the image was downloading, so what
-    /// is at its address now may be another stick that looks the same.
+    /// PRD F74: the device dropped out after the confirmation, so what is at its
+    /// address now may be another stick that looks the same.
     case deviceReconnected(deviceName: String)
     /// PRD F74: the flash offer was withdrawn after the confirmation (the
     /// device's contents changed, or it is a Ventoy drive).
@@ -124,6 +124,9 @@ struct FlashRequest: Sendable, Identifiable {
     /// report the same one (`HardwareID.confirmsSameDevice`).
     var expectedHardwareID: HardwareID
     var expectedSizeBytes: Int64
+    /// The attachment the user confirmed. Checked with the identity above, which
+    /// two identical sticks can share.
+    var expectedRegistryID: UInt64?
 }
 
 /// What a finished flash writes back to the drive record.
@@ -356,7 +359,7 @@ actor FlashEngine {
         if await store.flashTargetsDetached.contains(request.id) {
             throw FlashError.deviceReconnected(deviceName: request.deviceName)
         }
-        try await checkGates(request, isoSizeBytes: local.sizeBytes, recheckOffer: true)
+        let confirmed = try await checkGates(request, isoSizeBytes: local.sizeBytes, recheckOffer: true)
 
         // 4 — unmount, then write. The image is opened first: one that can't be
         //     read is no reason to touch the device.
@@ -392,7 +395,10 @@ actor FlashEngine {
         // the descriptor it hands back is for whatever is at that node *now*: look
         // at the device once more before the first byte goes anywhere (PRD F74).
         do {
-            try await checkDevice(request, isoSizeBytes: local.sizeBytes)
+            let current = try await checkDevice(request, isoSizeBytes: local.sizeBytes)
+            guard current.hasSameLayout(as: confirmed) else {
+                throw FlashError.offerWithdrawn("The contents of “\(request.deviceName)” changed after you confirmed, so check what is on it and confirm the flash again.")
+            }
             if flag.isSet { throw FlashError.cancelledBeforeWriting }
         } catch {
             handle.abort()
@@ -400,7 +406,7 @@ actor FlashEngine {
             // user confirmed (a transient refusal, such as an unreadable partition
             // table), leave it as it was found; a different stick is not ours to touch.
             switch error as? FlashError {
-            case .deviceChanged?, .deviceNotFound?: break
+            case .deviceChanged?, .deviceNotFound?, .deviceReconnected?: break
             default: _ = await io.remount(bsdName: request.bsdName)
             }
             throw error
@@ -437,8 +443,9 @@ actor FlashEngine {
 
     /// PRD F29/F31: the gates run against the device's *current* state, every
     /// time, never against what registration recorded.
+    @discardableResult
     private func checkGates(_ request: FlashRequest, isoSizeBytes: Int64?,
-                            recheckOffer: Bool = false) async throws {
+                            recheckOffer: Bool = false) async throws -> FlashDeviceDescription {
         if let source = request.localFile {
             guard await store.localFlashTargetIsCurrent(driveID: request.driveID, bsdName: request.bsdName) else {
                 throw FlashError.confirmationExpired
@@ -449,7 +456,7 @@ actor FlashEngine {
         } else if recheckOffer, let reason = await store.flashOfferWithdrawnReason(driveID: request.driveID) {
             throw FlashError.offerWithdrawn(reason)
         }
-        try await checkDevice(request, isoSizeBytes: isoSizeBytes)
+        return try await checkDevice(request, isoSizeBytes: isoSizeBytes)
     }
 
     private func isStillTheConfirmedStick(_ request: FlashRequest) async -> Bool {
@@ -457,11 +464,12 @@ actor FlashEngine {
               let actual = description.hardwareID else { return false }
         return request.expectedHardwareID.confirmsSameDevice(actual, sizeBytes: request.expectedSizeBytes,
                                                              candidateSizeBytes: description.sizeBytes)
+            && FlashDeviceDescription.isSameAttachment(confirmed: request.expectedRegistryID, now: description.registryID)
     }
 
     /// A fresh look at the device behind the BSD name: it must still be the one
     /// the user confirmed (PRD F27 identity), and still pass every gate.
-    private func checkDevice(_ request: FlashRequest, isoSizeBytes: Int64?) async throws {
+    private func checkDevice(_ request: FlashRequest, isoSizeBytes: Int64?) async throws -> FlashDeviceDescription {
         guard let description = await io.describe(bsdName: request.bsdName) else {
             throw FlashError.deviceNotFound(driveName: request.deviceName)
         }
@@ -470,9 +478,14 @@ actor FlashEngine {
                                                             candidateSizeBytes: description.sizeBytes) else {
             throw FlashError.deviceChanged(deviceName: request.deviceName)
         }
+        guard FlashDeviceDescription.isSameAttachment(confirmed: request.expectedRegistryID,
+                                                      now: description.registryID) else {
+            throw FlashError.deviceReconnected(deviceName: request.deviceName)
+        }
         if let failure = FlashSafetyGate.evaluate(device: description, isoSizeBytes: isoSizeBytes) {
             throw FlashError.gate(failure)
         }
+        return description
     }
 
     // MARK: Streaming

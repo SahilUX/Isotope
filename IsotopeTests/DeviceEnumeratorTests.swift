@@ -186,7 +186,7 @@ final class DeviceEnumeratorTests: XCTestCase {
 
     private typealias Media = DeviceEnumerator.WholeDiskMedia
 
-    private func busy(in snapshot: (disks: [(bsdName: String, busy: Bool)], slices: [(bsdName: String, base: Int64?)]?),
+    private func busy(in snapshot: (disks: [(bsdName: String, busy: Bool, registryID: UInt64)], slices: [(bsdName: String, base: Int64?)]?),
                       _ name: String = "disk4") -> Bool? {
         snapshot.disks.first { $0.bsdName == name }?.busy
     }
@@ -195,6 +195,7 @@ final class DeviceEnumeratorTests: XCTestCase {
         let media = [Media(bsdName: "disk4", busy: false, registryID: 7)]
         let snapshot = DeviceEnumerator.settledSnapshot(listMedia: { media }, listSlices: { [("disk4s1", 0)] })
         XCTAssertEqual(busy(in: snapshot), false)
+        XCTAssertEqual(snapshot.disks.map(\.registryID), [7])
         XCTAssertEqual(snapshot.slices?.count, 1)
     }
 

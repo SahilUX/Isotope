@@ -54,6 +54,7 @@ final class FlashedContentsChangedTests: XCTestCase {
                     volumeNames: labels, volumeUUIDs: ["VOL-1"])
         stick.partitionLabels = partitions
         stick.partitions = layout
+        stick.registryID = 41
         stick.partitionsReadable = readable
         stick.partitionsScanned = scanned
         return stick

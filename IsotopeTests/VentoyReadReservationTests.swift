@@ -100,7 +100,7 @@ final class VentoyReadReservationTests: XCTestCase {
         FlashDevice(bsdName: bsd, displayName: "Stick \(bsd)", sizeBytes: size, isWholeDisk: true,
                     isExternal: true, isRemovableOrEjectable: true, isUSB: true, isBootDisk: false,
                     hardwareID: HardwareID(vendorID: vendor, productID: 1, serialNumber: serial),
-                    volumeNames: [], volumeUUIDs: volumeUUIDs)
+                    volumeNames: [], volumeUUIDs: volumeUUIDs, registryID: 41)
     }
 
     private func makeStore(reader: VentoyVersionProbing, folder: String = "state") async throws -> (AppStore, ManagedDrive) {

@@ -495,7 +495,8 @@ extension AppStore {
                                    deviceName: plan.device.displayName,
                                    verifyAfterWrite: verify, localFile: plan.localFile,
                                    expectedHardwareID: hardwareID,
-                                   expectedSizeBytes: plan.device.sizeBytes)
+                                   expectedSizeBytes: plan.device.sizeBytes,
+                                   expectedRegistryID: plan.device.registryID)
         // PRD F76: the check and the admission are one synchronous step.
         if let refusal = admitFlash(request, hardwareID: hardwareID,
                                     sizeBytes: plan.device.sizeBytes) { return refusal }
@@ -531,6 +532,9 @@ extension AppStore {
         guard let current = attachedDevice(for: drive), current.bsdName == plan.device.bsdName,
               current.hardwareID == plan.device.hardwareID else {
             return "“\(plan.device.displayName)” is not the device you confirmed any more. Nothing was written. Check the device and confirm again."
+        }
+        guard FlashDeviceDescription.isSameAttachment(confirmed: plan.device.registryID, now: current.registryID) else {
+            return FlashError.deviceReconnected(deviceName: plan.device.displayName).errorDescription
         }
         return nil
     }

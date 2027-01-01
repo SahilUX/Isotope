@@ -54,7 +54,8 @@ final class FlashEngineTests: XCTestCase {
         var description = FlashDeviceDescription(bsdName: "disk4",
                                                  displayName: "SanDisk Cruzer Blade",
                                                  sizeBytes: sizeBytes,
-                                                 hardwareID: confirmedStick)
+                                                 hardwareID: confirmedStick,
+                                                 registryID: attachment)
         mutate(&description)
         return description
     }
@@ -71,7 +72,8 @@ final class FlashEngineTests: XCTestCase {
                      title: "Arch Linux", release: makeRelease(), bsdName: "disk4",
                      deviceName: "SanDisk Cruzer Blade", verifyAfterWrite: verify,
                      confirmedAt: confirmedAt,
-                     expectedHardwareID: confirmedStick, expectedSizeBytes: 32 << 30)
+                     expectedHardwareID: confirmedStick, expectedSizeBytes: 32 << 30,
+                     expectedRegistryID: attachment)
     }
 
     private func run(_ engine: FlashEngine, _ request: FlashRequest) async {
@@ -86,7 +88,8 @@ final class FlashEngineTests: XCTestCase {
                                             isRemovableOrEjectable: true, isUSB: true, isBootDisk: false,
                                             hardwareID: store.drives.first?.hardwareID,
                                             volumeNames: [], volumeUUIDs: [],
-                                            volumeMountPoints: mount.map { [$0] } ?? [])]
+                                            volumeMountPoints: mount.map { [$0] } ?? [],
+                                            registryID: attachment)]
     }
 
     /// The buttons, as Activity presses them: the download is held and carries on,
@@ -523,7 +526,7 @@ final class FlashEngineTests: XCTestCase {
     /// check runs on a fresh enumeration, before the engine unmounts anything.
     func testAnUnmountedVentoyStickIsRefusedAtTheWriteTimeCheck() async throws {
         let (store, drive) = await makeStore()
-        let enumerated = DeviceEnumerator.makeDevice(
+        var enumerated = DeviceEnumerator.makeDevice(
             bsdName: "disk4",
             description: [kDADiskDescriptionDeviceVendorKey as String: "SanDisk ",
                           kDADiskDescriptionDeviceModelKey as String: "Cruzer Blade",
@@ -534,6 +537,7 @@ final class FlashEngineTests: XCTestCase {
                           kDADiskDescriptionMediaSizeKey as String: NSNumber(value: 32 << 30)],
             hardwareID: drive.hardwareID, bootDiskNames: [], volumes: [],
             partitionLabels: ["Ventoy", "VTOYEFI"])
+        enumerated.registryID = attachment
         XCTAssertTrue(enumerated.volumeNames.isEmpty)
         let io = FakeFlashDeviceIO(description: enumerated.gateDescription())
         let engine = makeEngine(store: store, io: io)
@@ -584,6 +588,7 @@ final class FlashEngineTests: XCTestCase {
 
     // MARK: - The confirmed stick is the stick written (PRD F74)
 
+    private let attachment: UInt64 = 41
     private let confirmedStick = HardwareID(vendorID: 0x0781, productID: 0x5583, serialNumber: "SERIAL-1")
     private let otherStick = HardwareID(vendorID: 0x0781, productID: 0x5583, serialNumber: "SERIAL-2")
 
@@ -636,6 +641,80 @@ final class FlashEngineTests: XCTestCase {
         XCTAssertFalse(io.finished)
         XCTAssertTrue(store.operations.first?.errorMessage?.contains("no longer") == true)
         XCTAssertNil(store.drive(id: drive.id)?.flashFailure, "nothing was written, so nothing is half-written")
+    }
+
+    /// Two sticks that no identity tells apart: without a serial, or with one
+    /// that the maker gave to all of them. Nothing at all is done to the second.
+    func testAnIdenticalStickSwappedInDuringThePromptIsRefusedAndNotTouched() async throws {
+        for id in [silentStick, confirmedStick] {
+            for other in [attachment + 1, 0, nil] as [UInt64?] {
+                let (store, drive) = await makeStore()
+                let io = FakeFlashDeviceIO(description: nil)
+                let (a, b) = (stick(id), device { $0.hardwareID = id; $0.registryID = other })
+                io.set(descriptionByCall: { $0 <= 2 ? a : b })
+                var request = confirmedRequest(drive: drive)
+                request.expectedHardwareID = id
+                await run(makeEngine(store: store, io: io), request)
+
+                XCTAssertEqual(io.writeOpenCount, 1, "the prompt was answered")
+                XCTAssertTrue(io.written.isEmpty)
+                XCTAssertTrue(io.aborted)
+                XCTAssertEqual(io.remountCount, 0)
+                XCTAssertEqual(store.operations.first?.errorMessage,
+                               FlashError.deviceReconnected(deviceName: "SanDisk Cruzer Blade").errorDescription)
+                XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
+            }
+        }
+    }
+
+    /// The prompt is cancelled after the swap.
+    func testACancelledPromptDoesNotRemountAnIdenticalStick() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: nil)
+        let (a, b) = (stick(confirmedStick), device { $0.registryID = 42 })
+        io.set(descriptionByCall: { $0 <= 2 ? a : b })
+        io.set(openBehaviour: .authorizationCancelled)
+        await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
+        XCTAssertEqual(io.unmountCount, 1)
+        XCTAssertEqual(io.remountCount, 0)
+    }
+
+    func testAnAttachmentThatWasNeverKnownIsNotFlashed() async throws {
+        for unknown in [nil, 0] as [UInt64?] {
+            let (store, drive) = await makeStore()
+            let io = FakeFlashDeviceIO(description: device { $0.registryID = unknown })
+            var request = confirmedRequest(drive: drive)
+            request.expectedRegistryID = unknown
+            await run(makeEngine(store: store, io: io), request)
+            XCTAssertTrue(io.written.isEmpty)
+            XCTAssertEqual(io.unmountCount, 0)
+        }
+    }
+
+    /// The very stick that was confirmed, erased in Disk Utility meanwhile.
+    func testAStickGivenOtherPartitionsDuringThePromptIsNotWritten() async throws {
+        let before = [PartitionInfo(index: 1, sizeBytes: 31 << 30, contentType: "Windows_NTFS", startBytes: 1 << 20)]
+        var renamed = before, moved = before, resized = before, retyped = before
+        renamed[0].volumeName = "PHOTOS"
+        moved[0].startBytes = 2 << 20
+        resized[0].sizeBytes = 30 << 30
+        retyped[0].contentType = "Apple_HFS"
+        for (after, isRefused) in [(before, false), (renamed, false), (moved, true), (resized, true), (retyped, true), ([], true)] {
+            let (store, drive) = await makeStore()
+            let io = FakeFlashDeviceIO(description: nil)
+            let (a, b) = (device { $0.partitions = before }, device { $0.partitions = after })
+            io.set(descriptionByCall: { $0 <= 2 ? a : b })
+            await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
+
+            XCTAssertEqual(io.written.isEmpty, isRefused, "\(after)")
+            guard isRefused else { continue }
+            XCTAssertTrue(io.aborted)
+            XCTAssertEqual(io.remountCount, 1, "it is the confirmed stick, so it is left as it was found")
+            let message = store.operations.first?.errorMessage ?? ""
+            XCTAssertTrue(message.contains("changed after you confirmed"), message)
+            XCTAssertTrue(message.contains("Nothing was written"), message)
+            XCTAssertNil(store.drive(id: drive.id)?.flashFailure)
+        }
     }
 
     func testAStickThatReportsNoIdentityAtAllIsNotTakenForTheConfirmedOne() async throws {
