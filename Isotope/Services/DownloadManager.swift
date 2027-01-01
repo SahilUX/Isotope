@@ -796,12 +796,13 @@ actor DownloadManager: ISOProviding {
                 return result
             } catch let error as DownloadPause {
                 releaseSlot()
-                resumeData = error.resumeData ?? loadResumeData(key: key)
                 await parkUntilResumed(key: key)
                 if cancelledKeys.contains(key) {
                     dropResumable(key: key)
                     throw DownloadError.cancelled
                 }
+                // The data can come after the transfer's end.
+                resumeData = error.resumeData ?? loadResumeData(key: key)
             } catch let refusal as PartialRefused {
                 releaseSlot()
                 guard !startedOver else { throw refusal.error }

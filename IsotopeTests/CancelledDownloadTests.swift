@@ -255,6 +255,23 @@ final class CancelledDownloadTests: XCTestCase {
         XCTAssertEqual(files(in: temporary), withoutOwn)
     }
 
+    /// The data arrives while the download is paused, after its transfer ended.
+    func testAResumeCarriesOnFromDataThatCameAfterThePause() async throws {
+        let handOver = TestGate()
+        transport.holdResumeData(until: handOver)
+        transport.script("a.iso", [.hold(at: mb), .deliver])
+        let manager = makeManager(), iso = request()
+        let run = await start(manager, iso)
+        await manager.pause(cacheKey: iso.cacheKey)
+        let deadline = Date().addingTimeInterval(5)
+        while await manager.runningCount != 0, Date() < deadline { await Task.yield() }
+        handOver.open()
+        await waitUntil { self.files(in: self.locations.resume).contains("\(iso.cacheKey).resume") }
+        await manager.resume(cacheKey: iso.cacheKey)
+        _ = try await run.value
+        XCTAssertEqual(transport.starts("a.iso").last, "resume \(mb)")
+    }
+
     // MARK: - Offers that end
 
     func testDiscardingAnOfferDeletesItsPartialFile() async throws {

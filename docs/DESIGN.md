@@ -565,4 +565,4 @@ So it never led to the other volume, and the check when the drive is opened is a
 
 **Told releases.** The stored ids are unchanged. `UpdateAnnouncement` compares the version in them by text or, when both texts parse, as versions. The release's own token is not used for that, because the one of a change date has a time of day that its text leaves out.
 
-**Late resume data.** Data of a pause that arrives after its run has ended is thrown away with its partial file, unless the offer made meanwhile names the same file.
+**Late resume data.** `download` looks for the saved data of a pause when it is resumed, not when it is paused, because the data can arrive after the transfer's end. Data of a pause that arrives after its run has ended is thrown away with its partial file, unless the offer made meanwhile names the same file.
