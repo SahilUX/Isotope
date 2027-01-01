@@ -395,9 +395,9 @@ actor FlashEngine {
         // the descriptor it hands back is for whatever is at that node *now*: look
         // at the device once more before the first byte goes anywhere (PRD F74).
         do {
-            let current = try await checkDevice(request, isoSizeBytes: local.sizeBytes)
+            let current = try await checkDevice(request, isoSizeBytes: local.sizeBytes, openForWriting: handle)
             guard current.hasSameLayout(as: confirmed) else {
-                throw FlashError.offerWithdrawn("The contents of “\(request.deviceName)” changed after you confirmed, so check what is on it and confirm the flash again.")
+                throw FlashError.offerWithdrawn("The contents of “\(request.deviceName)” changed after you confirmed, so check what is on it and confirm the flash again. If this happens again, erase the stick in Disk Utility first.")
             }
             if flag.isSet { throw FlashError.cancelledBeforeWriting }
         } catch {
@@ -468,9 +468,12 @@ actor FlashEngine {
     }
 
     /// A fresh look at the device behind the BSD name: it must still be the one
-    /// the user confirmed (PRD F27 identity), and still pass every gate.
-    private func checkDevice(_ request: FlashRequest, isoSizeBytes: Int64?) async throws -> FlashDeviceDescription {
-        guard let description = await io.describe(bsdName: request.bsdName) else {
+    /// the user confirmed (PRD F27 identity), and still pass every gate. While
+    /// it is open for writing, macOS lists no partitions, so they are read
+    /// through the handle.
+    private func checkDevice(_ request: FlashRequest, isoSizeBytes: Int64?,
+                             openForWriting handle: FlashDeviceWriting? = nil) async throws -> FlashDeviceDescription {
+        guard var description = await io.describe(bsdName: request.bsdName) else {
             throw FlashError.deviceNotFound(driveName: request.deviceName)
         }
         guard let actual = description.hardwareID,
@@ -481,6 +484,11 @@ actor FlashEngine {
         guard FlashDeviceDescription.isSameAttachment(confirmed: request.expectedRegistryID,
                                                       now: description.registryID) else {
             throw FlashError.deviceReconnected(deviceName: request.deviceName)
+        }
+        if let handle {
+            let read = try? handle.partitions(deviceSizeBytes: description.sizeBytes)
+            description.partitions = read ?? []
+            description.partitionsReadable = read != nil
         }
         if let failure = FlashSafetyGate.evaluate(device: description, isoSizeBytes: isoSizeBytes) {
             throw FlashError.gate(failure)

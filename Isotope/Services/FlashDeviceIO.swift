@@ -27,6 +27,9 @@ enum FlashIOError: LocalizedError, Equatable {
 
 /// An open write handle on `/dev/rdiskN`.
 protocol FlashDeviceWriting: AnyObject, Sendable {
+    /// The partitions on the device, read through this handle: macOS lists none
+    /// while a raw device is open for writing. For use before the first `write`.
+    func partitions(deviceSizeBytes: Int64) throws -> [PartitionInfo]
     /// Writes one chunk. Raw devices only accept block-aligned writes, so a
     /// short final chunk is padded by the implementation.
     func write(_ chunk: Data) throws
@@ -91,7 +94,7 @@ struct LiveFlashDeviceIO: FlashDeviceIO {
 
     func openForWriting(bsdName: String) async throws -> FlashDeviceWriting {
         let path = DeviceEnumerator.rawDevicePath(bsdName: bsdName)
-        let descriptor = try AuthopenClient.open(devicePath: path, flags: O_WRONLY)
+        let descriptor = try AuthopenClient.open(devicePath: path, flags: O_RDWR)
         return RawDeviceWriter(descriptor: descriptor, blockSize: Self.blockSize)
     }
 
@@ -151,14 +154,50 @@ enum DiskUtil {
 /// Writes to an authopen-provided descriptor. `@unchecked Sendable`: the
 /// descriptor is only ever touched by one task at a time (the pipeline hands the
 /// handle to a single write loop) and the lock makes that explicit.
-private final class RawDeviceWriter: FlashDeviceWriting, @unchecked Sendable {
+final class RawDeviceWriter: FlashDeviceWriting, @unchecked Sendable {
     private let lock = NSLock()
     private var descriptor: Int32
     private let blockSize: Int
+    private let sectorSize: Int?
 
-    init(descriptor: Int32, blockSize: Int) {
+    /// `sectorSize` is asked of the device unless given; a plain file has none.
+    init(descriptor: Int32, blockSize: Int, sectorSize: Int? = nil) {
         self.descriptor = descriptor
         self.blockSize = blockSize
+        self.sectorSize = sectorSize
+    }
+
+    /// `pread` leaves the position alone, so the first `write` still goes to byte 0.
+    func partitions(deviceSizeBytes: Int64) throws -> [PartitionInfo] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard descriptor >= 0 else { throw FlashIOError.deviceVanished }
+        let descriptor = self.descriptor
+        return try PartitionTable.partitions(deviceSizeBytes: deviceSizeBytes,
+                                             sectorSize: sectorSize ?? Self.sectorSize(of: descriptor)) { offset, count in
+            var buffer = [UInt8](repeating: 0, count: count)
+            var done = 0
+            while done < count {
+                let read = buffer.withUnsafeMutableBytes {
+                    pread(descriptor, $0.baseAddress! + done, count - done, off_t(offset) + off_t(done))
+                }
+                if read < 0 {
+                    if errno == EINTR { continue }
+                    throw FlashIOError.mapping(errno: errno)
+                }
+                if read == 0 { break }
+                done += read
+            }
+            return Data(buffer.prefix(done))
+        }
+    }
+
+    private static func sectorSize(of descriptor: Int32) throws -> Int {
+        let DKIOCGETBLOCKSIZE: UInt = 0x4004_6418   // <sys/disk.h>; Swift can't import the macro
+        var size: UInt32 = 0
+        guard ioctl(descriptor, DKIOCGETBLOCKSIZE, &size) == 0 else { throw FlashIOError.mapping(errno: errno) }
+        guard size >= 512, size % 512 == 0 else { throw FlashIOError.io("The device reports no usable sector size.") }
+        return Int(size)
     }
 
     func write(_ chunk: Data) throws {

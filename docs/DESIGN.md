@@ -271,7 +271,7 @@ Each phase compiles and is demoable on its own; Opus 5 agents execute phases seq
   1. Safety gates (re-run at flash time, not just registration): external, removable, USB, not a disk macOS runs from (§32), attached, `deviceSize ≥ isoSize`. Typed `FlashError` per gate.
   2. Confirmation is collected by UI beforehand; engine asserts a fresh confirmation token.
   3. `diskutil unmountDisk force? no — plain unmountDisk` via `Process`, parse exit.
-  4. Acquire fd: spawn `/usr/libexec/authopen -stdoutpipe -o <O_WRONLY> /dev/rdiskN` style invocation — receive the file descriptor over the socketpair (SCM_RIGHTS). macOS shows the admin auth prompt. Wrap in `AuthopenClient` with a small C-shim-free Swift implementation (CMSG parsing via `recvmsg`).
+  4. Acquire fd: spawn `/usr/libexec/authopen -stdoutpipe -o <O_RDWR> /dev/rdiskN` style invocation — receive the file descriptor over the socketpair (SCM_RIGHTS). macOS shows the admin auth prompt. Wrap in `AuthopenClient` with a small C-shim-free Swift implementation (CMSG parsing via `recvmsg`).
   5. Stream-write cached ISO → fd in 4 MiB chunks aligned writes; hash while writing; progress (bytes, speed, ETA) → AppStore operations list (reuse `UpdateOperationState` phases; add `.flashing`, `.verifyingDevice`).
   6. Read-back verify (default on, `AppSettings.flashVerification`): reopen device read-only via authopen (or reuse fd if seekable — reopen is cleaner), read written byte count, SHA-256, compare to ISO hash.
   7. `diskutil eject` (or remount to read new volume UUID first: mount → read `volumeUUIDString` → record → optional eject per F23-style offer).
@@ -520,17 +520,30 @@ Known limit: a paused operation whose file is in `ready` still counts as one tha
 
 ## 34. What a confirmation covers (implements PRD §52)
 
-`removeAssignment(deleting:)` takes a `ConfirmedISODeletion`: the `InstalledISO` and the ISO folder that `AssignmentRemoval` copied when the question opened. It compares them with the record through `HeldISO.isStill`, as the update engine does for the files it may overwrite.
+`deleteISO(confirmedFolder:)` refuses when the drive's ISO folder is not the one it had when the file's sheet opened. `removeAssignment(deleting:)` takes a `ConfirmedISODeletion`: the `InstalledISO` and the ISO folder that `AssignmentRemoval` copied when the question opened. It compares them with the record through `HeldISO.isStill`, as the update engine does for the files it may overwrite.
 
 `UpdatePlanItem.keptNameMessage` says why an ISO can't be placed beside a kept one of the same name. `UpdatePlan.automatableItems` leaves such an item out, so nothing starts it, and both sheets show the message instead of their start button. The file name of a Windows ISO is known only when a file is chosen or Microsoft has answered, so that sheet asks `keptNameMessage(for:)` then. The engine's own refusal (§29) comes before the download. Keeping both by renaming one was rejected: a renamed file no longer fits the channel's file-name pattern, so the next scan would lose it.
 
 **The attachment.** `confirmsSameDevice` can't tell two sticks apart that report no serial, or share one. `FlashDevice.registryID` is the IORegistry entry ID of the whole-disk media, from the same `settledSnapshot` listing as the busy state. macOS gives a new one each time a device is attached. Measured on a disk image: it stayed the same through an unmount, a read-write open of the raw node, its close and a mount, and changed after a detach and attach. That was not measured on a USB stick; if a stick re-enumerates by itself, the flash is refused, not misdirected. `FlashRequest.expectedRegistryID` comes from the plan's device. `flashIdentityRefusal`, every `checkDevice` and `isStillTheConfirmedStick` compare it through `isSameAttachment(confirmed:now:)`, where a missing or zero ID never matches. The refusal is `FlashError.deviceReconnected`, and the device that is there is neither written nor remounted. The ID is never stored.
 
-**The contents, during the prompt.** `execute` keeps the description that the check after the download returned, and compares its partitions (`hasSameLayout`: index, offset, size and type) with those found after the prompt. A difference is `offerWithdrawn`: the descriptor is closed, and the stick, which is the confirmed one, is mounted again. Names are not compared, because they can be missing from a reading. So a stick erased to the same layout is not noticed.
+**The contents, during the prompt.** `execute` keeps the description that the check after the download returned, and compares its partitions (`hasSameLayout`: index, offset, size and type) with those found after the prompt. The second list can't come from macOS. Measured on a disk image, with the raw node `/dev/rdiskN`:
+
+| Open flags | Slices listed while it is open | After the close |
+|---|---|---|
+| `O_RDONLY` | all | all |
+| `O_WRONLY` | none | all, at once |
+| `O_RDWR` | none | all, at once |
+| `O_RDWR \| O_SHLOCK` | all | all |
+
+So the device is opened `O_RDWR`, and `FlashDeviceWriting.partitions(deviceSizeBytes:)` reads the partition table through that handle before the first write. `pread` leaves the write position at 0. `checkDevice` puts that list in the description, so the Ventoy gate sees it too. A table that can't be read is `.partitionsUnreadable`, never "no partitions". A difference is `offerWithdrawn`. In both cases the descriptor is closed and the stick, which is the confirmed one, is mounted again. Names are not compared, because they can be missing from a reading. So a stick erased to the same layout is not noticed.
+
+Rejected: opening with `O_SHLOCK`, because then volumes could mount during the write; a separate read-only open, because it asks for the password again.
+
+`PartitionTable` (IsotopeCore) turns the sectors into the list that macOS would give, because any difference refuses a flash. Its rules are measured, not taken from a specification: macOS's list was compared with the parser's for 431 tables on disk images (the catalog ISOs' own, damaged ones and random ones), and 103 of them are the fixture `PartitionTables/measured.json`. All had 512-byte sectors. A scheme that `PartitionTable` does not know, or a device with 4096-byte sectors that macOS reads differently, would be refused every time, which is why the message names a way out: erase the stick first.
 
 ## 35. Smaller fixes from the same review (implements PRD §52)
 
-**Pins before trackers.** `UpdateEngine` skips a pin for the replaced ISO only if another *pinned* assignment holds it; a tracker would delete the file with its own update. `DriveReconciler` gives a file that both record to the pin, whatever the order of the assignments, so the tracker reads as not installed after the next scan.
+**Pins before trackers.** `UpdateEngine` skips a pin for the replaced ISO only if another *pinned* assignment holds it; a tracker would delete the file with its own update. `DriveReconciler` gives a file that both record to the pin, whatever the order of the assignments, so the tracker reads as not installed after the next scan. `recordReconcileHistory` says nothing then, because the file is still on the drive.
 
 **One volume UUID on two sticks.** `AppStore.devices(reportingVolumeUUID:)` is the one question behind `stickIdentity` and `eject`. `DriveMonitor.volumeDidMount` ignores a volume whose drive is connected at another place that is still mounted, and `rescan` looks for the connected place first. When the original is unplugged, its copy is not picked up until it mounts again or the user presses Rescan.
 

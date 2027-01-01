@@ -702,6 +702,52 @@ final class FlashEngineTests: XCTestCase {
         }
     }
 
+    /// As most sticks are: partitioned, and listed as empty while it is open for writing.
+    func testAPartitionedStickIsFlashedWhenNothingChanged() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: device {
+            $0.partitions = [PartitionInfo(index: 1, sizeBytes: 31 << 30, contentType: "Windows_NTFS",
+                                           volumeName: "PHOTOS", startBytes: 1 << 20)]
+            $0.volumeLabels = ["PHOTOS"]
+        })
+        await run(makeEngine(store: store, io: io), request(drive: drive))
+
+        XCTAssertEqual(io.written, try Data(contentsOf: isoURL))
+        XCTAssertTrue(io.finished)
+        XCTAssertEqual(store.operations.first?.phase, .completed, store.operations.first?.errorMessage ?? "")
+    }
+
+    func testABlankStickPartitionedDuringThePromptIsNotWritten() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: nil)
+        let (a, b) = (device(), device {
+            $0.partitions = [PartitionInfo(index: 1, sizeBytes: 31 << 30, contentType: "Windows_NTFS", startBytes: 1 << 20)]
+        })
+        io.set(descriptionByCall: { $0 <= 2 ? a : b })
+        await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
+
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertTrue(io.aborted)
+        XCTAssertTrue(store.operations.first?.errorMessage?.contains("changed after you confirmed") == true)
+    }
+
+    func testAStickMadeAVentoyDriveDuringThePromptIsNotWritten() async throws {
+        let (store, drive) = await makeStore()
+        let io = FakeFlashDeviceIO(description: nil)
+        let (a, b) = (device(), device {
+            $0.partitions = [PartitionInfo(index: 1, sizeBytes: (32 << 30) - (33 << 20),
+                                           contentType: "Windows_NTFS", startBytes: 1 << 20),
+                             PartitionInfo(index: 2, sizeBytes: 32 << 20, contentType: "0xEF",
+                                           startBytes: (32 << 30) - (32 << 20))]
+        })
+        io.set(descriptionByCall: { $0 <= 2 ? a : b })
+        await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
+
+        XCTAssertTrue(io.written.isEmpty)
+        XCTAssertTrue(io.aborted)
+        XCTAssertTrue(store.operations.first?.errorMessage?.contains("Ventoy") == true)
+    }
+
     /// The very stick that was confirmed, erased in Disk Utility meanwhile.
     func testAStickGivenOtherPartitionsDuringThePromptIsNotWritten() async throws {
         let before = [PartitionInfo(index: 1, sizeBytes: 31 << 30, contentType: "Windows_NTFS", startBytes: 1 << 20)]
@@ -804,9 +850,8 @@ final class FlashEngineTests: XCTestCase {
     /// for a moment) leaves the same stick as it was found.
     func testATransientRefusalAfterThePromptRemountsTheSameStick() async throws {
         let (store, drive) = await makeStore()
-        let io = FakeFlashDeviceIO(description: nil)
-        let (good, unreadable) = (stick(confirmedStick), device { $0.partitionsReadable = false })
-        io.set(descriptionByCall: { $0 <= 2 ? good : unreadable })
+        let io = FakeFlashDeviceIO(description: stick(confirmedStick))
+        io.set(tableError: FlashIOError.io("Input/output error"))
         await run(makeEngine(store: store, io: io), confirmedRequest(drive: drive))
 
         XCTAssertTrue(io.written.isEmpty)

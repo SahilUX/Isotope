@@ -555,7 +555,7 @@ final class VentoyOpenerTests: XCTestCase {
         let source = try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Isotope/Services/FlashDeviceIO.swift"), encoding: .utf8)
         if let source {
-            XCTAssertTrue(source.contains("AuthopenClient.open(devicePath: path, flags: O_WRONLY)"))
+            XCTAssertTrue(source.contains("AuthopenClient.open(devicePath: path, flags: O_RDWR)"))
             XCTAssertFalse(source.contains("timeout"))
         }
     }
