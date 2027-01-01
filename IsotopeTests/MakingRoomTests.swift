@@ -96,6 +96,198 @@ final class MakingRoomTests: XCTestCase {
         XCTAssertEqual(fixture.store.history.map(\.outcome), [.succeeded])
     }
 
+    // MARK: - Quitting
+
+    /// An app delegate that is asked to quit, without the app behind it.
+    private func makeDelegate(_ answer: @escaping ([UpdateOperationState]) -> AppDelegate.QuitAnswer)
+        -> (delegate: AppDelegate, quits: LockedBox<Int>) {
+        let delegate = AppDelegate()
+        let quits = LockedBox(0)
+        delegate.store = fixture.store
+        delegate.askBeforeQuitting = answer
+        delegate.quit = { quits.mutate { $0 += 1 } }
+        return (delegate, quits)
+    }
+
+    private func askToQuit(_ delegate: AppDelegate) -> NSApplication.TerminateReply {
+        delegate.applicationShouldTerminate(NSApplication.shared)
+    }
+
+    func testQuitWhenDoneQuitsOnceTheCopyHasFinished() async throws {
+        let a = try track(tight: true)
+        let fixture = fixture!
+        var asked: [[String]] = []
+        let (delegate, quits) = makeDelegate { asked.append($0.map(\.title)); return .whenDone }
+        await fixture.confirm(a)
+        fixture.provider.download("a-2.iso").open()
+        try await fixture.whileCopying(a) {
+            XCTAssertEqual(self.askToQuit(delegate), .terminateCancel)
+            XCTAssertTrue(fixture.store.isQuitting)
+            XCTAssertEqual(quits.value, 0)
+        }
+        await finish()
+        XCTAssertEqual(asked, [[try XCTUnwrap(fixture.operation(a)).title]])
+        await waitUntil { quits.value == 1 }
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertEqual(quits.value, 1)
+        XCTAssertEqual(try fixture.files(), ["a-2.iso"])
+        // The quit asks again, and nothing is in its way.
+        XCTAssertEqual(askToQuit(delegate), .terminateNow)
+        XCTAssertEqual(asked.count, 1)
+    }
+
+    func testCancellingTheQuitLeavesEverythingAsItWas() async throws {
+        let a = try track(tight: true)
+        let fixture = fixture!
+        var answers: [AppDelegate.QuitAnswer] = [.whenDone, .cancel]
+        let (delegate, quits) = makeDelegate { _ in answers.removeFirst() }
+        await fixture.confirm(a)
+        fixture.provider.download("a-2.iso").open()
+        try await fixture.whileCopying(a) {
+            XCTAssertEqual(self.askToQuit(delegate), .terminateCancel)
+            XCTAssertEqual(self.askToQuit(delegate), .terminateCancel)
+            XCTAssertFalse(fixture.store.isQuitting)
+        }
+        await finish()
+        XCTAssertEqual(answers, [])
+        XCTAssertEqual(fixture.operation(a)?.phase, .completed)
+
+        fixture.store.setRelease(Release(version: .parse("3")!, isoURL: URL(string: "https://example.test/a-3.iso"),
+                                         fileName: "a-3.iso", sha256: nil, sizeBytes: Int64(MidUpdateDrive.isoSize)),
+                                 for: ReleaseKey(entryID: "a", channelID: "main"))
+        fixture.store.clearFinishedOperations()
+        fixture.provider.download("a-3.iso").open()
+        await fixture.confirm(a)
+        await finish()
+        XCTAssertEqual(try fixture.files(), ["a-3.iso"])
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(quits.value, 0)
+    }
+
+    func testQuitAnywayGoesOn() async throws {
+        let a = try track(tight: true)
+        let fixture = fixture!
+        let (delegate, quits) = makeDelegate { _ in .anyway }
+        await fixture.confirm(a)
+        fixture.provider.download("a-2.iso").open()
+        try await fixture.whileCopying(a) {
+            XCTAssertEqual(self.askToQuit(delegate), .terminateNow)
+            XCTAssertTrue(fixture.store.isQuitting)
+        }
+        await finish()
+        XCTAssertEqual(quits.value, 0)
+    }
+
+    func testASecondQuitWhileTheQuestionIsOpenAsksNothing() async throws {
+        let a = try track(tight: true)
+        let fixture = fixture!
+        var questions = 0
+        let asked = AppDelegate()
+        asked.store = fixture.store
+        asked.askBeforeQuitting = { [unowned asked] _ in
+            questions += 1
+            XCTAssertEqual(asked.applicationShouldTerminate(NSApplication.shared), .terminateCancel)
+            return .cancel
+        }
+        await fixture.confirm(a)
+        fixture.provider.download("a-2.iso").open()
+        try await fixture.whileCopying(a) { XCTAssertEqual(self.askToQuit(asked), .terminateCancel) }
+        await finish()
+        XCTAssertEqual(questions, 1)
+    }
+
+    /// The quit began, and the old ISO is about to go.
+    func testNoOldISOIsDeletedOnceTheAppIsQuitting() async throws {
+        let a = try track(tight: true)
+        let fixture = fixture!
+        await fixture.confirm(a)
+        await waitUntil { fixture.provider.hasStarted("a-2.iso") }
+        let looks = LockedBox(0)
+        fixture.writer.onVolumeInfo = {
+            looks.mutate { $0 += 1 }
+            guard looks.value == 2 else { return }
+            DispatchQueue.main.sync { MainActor.assumeIsolated { fixture.store.isQuitting = true } }
+        }
+        fixture.provider.download("a-2.iso").open()
+        await finish()
+        XCTAssertEqual(fixture.operation(a)?.phase, .cancelled)
+        XCTAssertEqual(try fixture.files(), ["a-1.iso"])
+        let message = fixture.store.history.first?.message ?? "no message"
+        XCTAssertTrue(message.contains("about to quit") && message.contains("Nothing on “VENTOY” was deleted"), message)
+    }
+
+    func testACopyBesideTheOldISOIsNotAskedAbout() async throws {
+        let a = try track(tight: false)
+        let fixture = fixture!
+        let (delegate, quits) = makeDelegate { _ in XCTFail("nothing to ask"); return .cancel }
+        await fixture.confirm(a)
+        fixture.provider.download("a-2.iso").open()
+        try await fixture.whileCopying(a) {
+            XCTAssertEqual(fixture.store.copiesThatMustFinish.map(\.id), [])
+            XCTAssertEqual(self.askToQuit(delegate), .terminateNow)
+            XCTAssertTrue(fixture.store.isQuitting)
+        }
+        await finish()
+        XCTAssertEqual(quits.value, 0)
+    }
+
+    func testAFailedCopyCallsTheQuitOff() async throws {
+        let a = try track(tight: true)
+        let fixture = fixture!
+        let (delegate, quits) = makeDelegate { _ in .whenDone }
+        await fixture.confirm(a)
+        fixture.provider.download("a-2.iso").open()
+        try await fixture.whileCopying(a) {
+            XCTAssertEqual(self.askToQuit(delegate), .terminateCancel)
+            try FileManager.default.removeItem(at: fixture.volume)
+        }
+        await finish()
+        await waitUntil { !fixture.store.isQuitting }
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(quits.value, 0)
+        XCTAssertFalse(fixture.store.isQuitting)
+        let message = fixture.operation(a)?.errorMessage ?? "no error"
+        XCTAssertTrue(message.contains("neither ISO is on the drive"), message)
+    }
+
+    /// An update that the user starts during the wait is not cut short either.
+    func testAQuitWaitsForACopyThatBeganMeanwhile() async throws {
+        let a = try track(tight: true)
+        let b = try fixture.track("b")
+        let fixture = fixture!
+        let (delegate, quits) = makeDelegate { _ in .whenDone }
+        let gate = fixture.provider.holdDrive(after: "b-2.iso")
+        await fixture.confirm(a)
+        fixture.provider.download("a-2.iso").open()
+        try await fixture.whileCopying(a) {
+            XCTAssertEqual(self.askToQuit(delegate), .terminateCancel)
+            fixture.writer.volumeCapacity = nil
+        }
+        fixture.provider.download("b-2.iso").open()
+        await fixture.confirm(b)
+        await waitUntil { gate.waiting == 1 }
+        XCTAssertEqual(fixture.operation(a)?.phase, .completed)
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertEqual(quits.value, 0)
+        gate.open()
+        await finish()
+        await waitUntil { quits.value == 1 }
+        XCTAssertEqual(try fixture.files(), ["a-2.iso", "b-2.iso"])
+    }
+
+    func testTheQuestionNamesEveryCopy() {
+        func copy(_ title: String, _ drive: String) -> UpdateOperationState {
+            UpdateOperationState(id: UUID(), driveID: UUID(), driveName: drive, assignmentID: UUID(),
+                                 entryID: "", channelID: "", title: title, fileName: "", version: "")
+        }
+        let one = AppDelegate.question(about: [copy("Ubuntu", "VENTOY")])
+        XCTAssertEqual(one.title, "“Ubuntu” is still being copied to “VENTOY”")
+        XCTAssertEqual(one.text, "The old ISO was deleted to make room. If Isotope quits now, neither the old nor the new ISO is on the drive.")
+        let two = AppDelegate.question(about: [copy("Ubuntu", "VENTOY"), copy("Debian", "SPARE")])
+        XCTAssertEqual(two.title, "2 ISOs are still being copied")
+        XCTAssertTrue(two.text.hasPrefix("“Ubuntu” to “VENTOY”\n“Debian” to “SPARE”\n"), two.text)
+    }
+
     /// Holds the main actor for a moment each time it comes round. The engine
     /// deletes the file without it and needs it for its next step.
     private func onceTheOldISOIsGone(_ body: @escaping () -> Void) async {

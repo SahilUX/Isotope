@@ -381,6 +381,9 @@ actor UpdateEngine {
     /// left alone, and a waiting one can still be cancelled.
     func stopGrantingTurns() { isQuitting = true }
 
+    /// Whether an operation has its turn on a drive: it is copying, or about to.
+    var isUsingADrive: Bool { !turnHolders.isEmpty }
+
     func pause(operationID: UUID) async {
         guard let key = cacheKeys[operationID], await downloads.pause(cacheKey: key, operationID: operationID),
               cacheKeys[operationID] != nil else { return }

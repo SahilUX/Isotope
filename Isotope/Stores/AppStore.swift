@@ -27,6 +27,9 @@ final class AppStore {
     /// been looked at, which the monitor knows and the store does not.
     var announceConnectedDrive: ((UUID) -> Void)?
     private(set) var isCheckingCatalog = false
+    /// The app is about to quit, perhaps only once a copy is done. Until then no
+    /// old ISO may be deleted to make room, because the new one might not follow.
+    var isQuitting = false
     /// What went wrong with the app's own files, one sentence per file.
     var lastLoadError: String? {
         let problems = (Array(readProblems) + Array(saveProblems)).sorted { $0.key < $1.key }

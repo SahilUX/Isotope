@@ -94,6 +94,8 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
     /// The old ISO is being deleted, or is gone, because the drive has no room
     /// for both. Stopping the copy now would leave the drive with neither.
     var isMakingRoom = false
+    /// Cancelled because the app was about to quit, not by the user.
+    var isStoppedByQuitting = false
     var completedBytes: Int64 = 0
     var totalBytes: Int64?
     var bytesPerSecond: Double?
@@ -827,10 +829,23 @@ extension AppStore {
         admittedOperations[request.id] = nil
     }
 
+    /// Copies that leave their drive with neither ISO if they are cut short.
+    var copiesThatMustFinish: [UpdateOperationState] { operations.filter { $0.isActive && $0.isMakingRoom } }
+
+    /// Whether a copy or a flash has a drive in use. Quitting would cut it short.
+    func isWritingToAnyDrive() async -> Bool {
+        if await updateEngine?.isUsingADrive == true { return true }
+        return operations.contains { $0.isActive && ($0.phase == .flashing || $0.phase == .verifyingDevice || $0.phase == .finishing) }
+    }
+
     /// Asked before the old ISO is deleted to make room. Cancel is refused from
-    /// here on, and false means that it came first.
+    /// here on, and false means that it, or quitting the app, came first.
     func beginMakingRoom(id: UUID) -> Bool {
         guard let operation = operations.first(where: { $0.id == id }), !operation.isCancelling else { return false }
+        guard !isQuitting else {
+            mutateOperation(id: id) { $0.isStoppedByQuitting = true }
+            return false
+        }
         mutateOperation(id: id) { $0.isMakingRoom = true }
         return true
     }
@@ -950,6 +965,9 @@ extension AppStore {
         case .failure(let error):
             let cancelled = error == .cancelled
             var message = error.errorDescription ?? "The update failed."
+            if cancelled, operations.first(where: { $0.id == request.id })?.isStoppedByQuitting == true {
+                message = "The update was stopped because Isotope was about to quit. Nothing on “\(request.driveName)” was deleted. Start the update again."
+            }
             if let deletedForRoom {
                 message += " “\(deletedForRoom)” had already been deleted to make room, so neither ISO is on the drive."
                 forgetInstalled(deletedForRoom, of: request)
