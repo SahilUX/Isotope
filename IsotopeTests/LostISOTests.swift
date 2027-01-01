@@ -33,6 +33,36 @@ final class LostISOTests: XCTestCase {
         XCTAssertEqual(try f.files(), ["b-2.iso", "same.iso"], "A's new ISO was deleted")
     }
 
+    /// The scan gave the new ISO to `b`, and the user kept it, before the update
+    /// of `a` was recorded.
+    func testAPinSetWhileAnUpdateFinishesIsKept() async throws {
+        let b = try f.track("b", fileName: "a-2.iso")
+        let a = try f.track("a")
+        let gate = f.provider.holdDrive(after: "a-2.iso")
+        f.provider.download("a-2.iso").open()
+        await f.confirm(a)
+        await waitUntil { gate.waiting == 1 }
+        f.rescan()
+        XCTAssertEqual(f.assignment(b)?.installed?.fileName, "a-2.iso")
+        XCTAssertTrue(f.store.setUpdatePolicy(.keepAsIs, forAssignment: b, on: f.driveID))
+        gate.open()
+        await f.finish()
+        XCTAssertEqual(f.operation(a)?.phase, .completed)
+        XCTAssertEqual(f.assignment(b)?.installed?.fileName, "a-2.iso")
+        XCTAssertEqual(f.assignment(b)?.isPinned, true)
+
+        f.store.setRelease(Release(version: .parse("3")!, isoURL: URL(string: "https://example.test/a-3.iso"),
+                                   fileName: "a-3.iso", sha256: nil, sizeBytes: Int64(MidUpdateDrive.isoSize)),
+                           for: ReleaseKey(entryID: "a", channelID: "main"))
+        f.store.clearFinishedOperations()
+        f.provider.download("a-3.iso").open()
+        await f.confirm(a)
+        await f.finish()
+        XCTAssertEqual(f.operation(a)?.phase, .completed)
+        XCTAssertEqual(try f.files(), ["a-2.iso", "a-3.iso"])
+        XCTAssertEqual(f.assignment(b)?.installed?.fileName, "a-2.iso")
+    }
+
     func testTheNewISOIsPlacedUnderAnotherNameWhenItsNameWasTakenAfterTheOldOneWent() async throws {
         let a = try f.track("a", old: "a-1.iso", size: 32 * 1024)
         let b = try f.track("b")

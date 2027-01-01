@@ -990,13 +990,15 @@ extension AppStore {
 
     /// The other assignments that recorded a different ISO under the placed name
     /// no longer have it. Left as they are, the next scan would give them the new
-    /// file with their old version, and their next update would delete it.
+    /// file with their old version, and their next update would delete it. A pin is
+    /// left alone: the engine replaces no file that a pin holds, so this one was
+    /// set afterwards and means the new ISO.
     private func clearOverwrittenRecords(_ placed: PlacedISO, request: UpdateRequest) {
         guard let snapshot = updateSnapshot(driveID: request.driveID, assignmentID: request.assignmentID),
               var drive = drive(id: request.driveID) else { return }
         let key = UpdateEngine.cacheKey(for: request.release)
         let overwritten = Set(snapshot.others(holding: placed.fileName)
-            .filter { key == nil || $0.cacheKey != key }.map(\.held.assignmentID))
+            .filter { !$0.isPinned && (key == nil || $0.cacheKey != key) }.map(\.held.assignmentID))
         guard !overwritten.isEmpty else { return }
         for index in drive.assignments.indices where overwritten.contains(drive.assignments[index].id) {
             drive.assignments[index].installed = nil
