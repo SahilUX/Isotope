@@ -17,6 +17,9 @@ final class MakingRoomTests: XCTestCase {
         return try fixture.track("a", old: "a-1.iso", size: MidUpdateDrive.isoSize)
     }
 
+    /// By path, because a URL remembers the size it was asked for before.
+    private nonisolated static func size(_ path: String) -> Int64 { TestFiles.size(URL(fileURLWithPath: path)) }
+
     private func finish() async {
         await fixture.finish()
         XCTAssertEqual(fixture.provider.unbalancedHolds, [:])
@@ -67,6 +70,57 @@ final class MakingRoomTests: XCTestCase {
             XCTAssertEqual(fixture.operation(a)?.phase, tight ? .completed : .cancelled)
             XCTAssertEqual(try fixture.files(), [tight ? "a-2.iso" : "a-1.iso"])
         }
+    }
+
+    /// The copy is complete and waits for the main actor to go on.
+    func testACancelDuringTheLastFlushKeepsTheOldISO() async throws {
+        let a = try track(tight: false)
+        let fixture = fixture!
+        let part = fixture.volume.appendingPathComponent(DownloadArtifact.partFileName(for: "a-2.iso")).path
+        await fixture.confirm(a)
+        fixture.provider.download("a-2.iso").open()
+        try await fixture.whileCopying(a) {
+            let deadline = Date().addingTimeInterval(5)
+            while Self.size(part) < Int64(MidUpdateDrive.isoSize), Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.001)
+            }
+            XCTAssertEqual(Self.size(part), Int64(MidUpdateDrive.isoSize))
+            Thread.sleep(forTimeInterval: 0.1)
+            fixture.store.cancelOperation(id: try XCTUnwrap(fixture.operation(a)).id)
+            XCTAssertEqual(fixture.operation(a)?.isCancelling, true)
+        }
+        await finish()
+        XCTAssertEqual(fixture.operation(a)?.phase, .cancelled)
+        XCTAssertEqual(try fixture.files(), ["a-1.iso"])
+        XCTAssertEqual(fixture.assignment(a)?.installed?.fileName, "a-1.iso")
+    }
+
+    /// The new ISO is about to get its name.
+    func testACancelOnceTheNewISOIsBeingPlacedIsNotAccepted() async throws {
+        let a = try track(tight: false)
+        let fixture = fixture!
+        let part = fixture.volume.appendingPathComponent(DownloadArtifact.partFileName(for: "a-2.iso")).path
+        await fixture.confirm(a)
+        let id = try XCTUnwrap(fixture.operation(a)).id
+        let accepted = LockedBox<[Bool]>([])
+        let (delegate, _) = makeDelegate { _ in XCTFail("nothing to ask"); return .cancel }
+        fixture.writer.onIsVolume = { _ in
+            guard Self.size(part) == Int64(MidUpdateDrive.isoSize) else { return true }
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    fixture.store.cancelOperation(id: id)
+                    accepted.mutate { $0.append(fixture.operation(a)?.isCancelling ?? true) }
+                    // Nor does a quit stop it, or ask.
+                    XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateNow)
+                }
+            }
+            return true
+        }
+        fixture.provider.download("a-2.iso").open()
+        await finish()
+        XCTAssertEqual(accepted.value, [false])
+        XCTAssertEqual(fixture.operation(a)?.phase, .completed)
+        XCTAssertEqual(try fixture.files(), ["a-2.iso"])
     }
 
     func testPullingTheStickStillEndsTheCopy() async throws {

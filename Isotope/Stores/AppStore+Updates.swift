@@ -94,6 +94,8 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
     /// The old ISO is being deleted, or is gone, because the drive has no room
     /// for both. Stopping the copy now would leave the drive with neither.
     var isMakingRoom = false
+    /// The copy is complete and is getting its name, so it is too late to cancel.
+    var isPlacing = false
     /// Cancelled because the app was about to quit, not by the user.
     var isStoppedByQuitting = false
     var completedBytes: Int64 = 0
@@ -578,7 +580,7 @@ extension AppStore {
     /// ignores an id it does not own.
     func cancelOperation(id: UUID) {
         guard let operation = operations.first(where: { $0.id == id }),
-              operation.isActive, !operation.isMakingRoom else { return }
+              operation.isActive, !operation.isMakingRoom, !operation.isPlacing else { return }
         mutateOperation(id: id) { $0.isCancelling = true }
         let updates = updateEngine
         let flashes = flashEngine
@@ -853,6 +855,15 @@ extension AppStore {
     /// Nothing was deleted after all.
     func stopMakingRoom(id: UUID) {
         mutateOperation(id: id) { $0.isMakingRoom = false }
+    }
+
+    /// Asked before the finished copy gets its name. Cancel is refused from here
+    /// on, and false means that it came first. Quitting the app is no reason to
+    /// refuse: the copy is there, and placing it takes a moment.
+    func beginPlacing(id: UUID) -> Bool {
+        guard let operation = operations.first(where: { $0.id == id }), !operation.isCancelling else { return false }
+        mutateOperation(id: id) { $0.isPlacing = true }
+        return true
     }
 
     func setOperationCacheKey(id: UUID, key: String) {

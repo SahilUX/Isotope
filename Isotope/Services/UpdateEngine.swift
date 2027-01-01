@@ -1110,6 +1110,7 @@ actor UpdateEngine {
         }
 
         await store.updateOperationPhase(id: request.id, phase: .finishing, totalBytes: local.sizeBytes)
+        let mayPlace = await store.beginPlacing(id: request.id)
         // The copy took minutes, in which the user can have changed anything.
         let current = await store.updateSnapshot(driveID: request.driveID, assignmentID: request.assignmentID)
         // Covers every file call below, so nothing may be awaited after it. The
@@ -1121,6 +1122,8 @@ actor UpdateEngine {
         // Once the old ISO is gone, the new one is placed whatever was changed.
         if !removedEarly {
             do {
+                guard mayPlace else { throw UpdateError.cancelled }
+                try throwIfCancelled(request)
                 try refuseIfWithdrawn(request, current)
             } catch {
                 try? manager.removeItem(at: partURL)
