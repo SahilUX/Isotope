@@ -450,6 +450,27 @@ final class DriveManagementTests: XCTestCase {
         XCTAssertEqual(store.volumeInfo(for: drive)?.url, copy.url)
     }
 
+    /// Unplugging the original, or a replug whose new mount came first.
+    func testACopyStillMountedTakesOverWhenTheOriginalIsUnmounted() async throws {
+        let own = volume("/Volumes/VENTOY", uuid: "UUID-A", name: "VENTOY").1
+        let copy = volume("/Volumes/VENTOY 1", uuid: "UUID-A", name: "VENTOY").1
+        let store = makeStore(volumes: [own.url: own, copy.url: copy])
+        await store.loadAtLaunch()
+        let drive = try store.registerDrive(at: own.url)
+        let monitor = DriveMonitor(store: store)
+        monitor.removePartFiles = { _ in }
+        monitor.mountedVolumes = { [own, copy] }
+        monitor.volumeDidMount(copy)
+
+        monitor.mountedVolumes = { [copy] }
+        monitor.volumeDidUnmount(at: own.url)
+        XCTAssertEqual(store.volumeInfo(for: drive)?.url, copy.url)
+
+        monitor.mountedVolumes = { [] }
+        monitor.volumeDidUnmount(at: copy.url)
+        XCTAssertFalse(store.isConnected(drive))
+    }
+
     // MARK: - Free space
 
     func testFreeSpaceIsReadEvenWhenTheFolderCannotBe() async throws {

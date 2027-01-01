@@ -185,17 +185,25 @@ final class DriveMonitor {
         one.url.standardizedFileURL == other.url.standardizedFileURL
     }
 
-    private func volumeDidUnmount(at url: URL) {
-        let affected = store.connectedVolumes.filter { $0.value.url == url }
-        for (uuid, _) in affected {
-            store.markDisconnected(volumeUUID: uuid)
-        }
+    func volumeDidUnmount(at url: URL) {
+        var disconnected = store.connectedVolumes.filter { $0.value.url == url }.map(\.key)
+        for uuid in disconnected { store.markDisconnected(volumeUUID: uuid) }
         // The mount point may be gone before we can read the UUID back, so also
         // drop any drive whose bookmark resolves to this path.
         for drive in store.drives where !drive.isFlashed && store.isConnected(drive) {
             guard let resolved = try? DriveAccess.resolveBookmark(drive.bookmark),
                   resolved.url.standardizedFileURL == url.standardizedFileURL else { continue }
             store.markDisconnected(volumeUUID: drive.volumeUUID)
+            disconnected.append(drive.volumeUUID)
+        }
+        guard !disconnected.isEmpty else { return }
+        // A copy of the stick, or the same stick plugged in again, whose mount
+        // was ignored while this volume was still there.
+        let mounted = mountedVolumes()
+        for drive in store.drives where !drive.isFlashed && disconnected.contains(drive.volumeUUID) {
+            if let other = mounted.first(where: { $0.volumeUUID == drive.volumeUUID }) {
+                connect(drive: drive, info: other)
+            }
         }
     }
 

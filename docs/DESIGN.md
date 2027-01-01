@@ -545,7 +545,7 @@ Rejected: opening with `O_SHLOCK`, because then volumes could mount during the w
 
 **Pins before trackers.** `UpdateEngine` skips a pin for the replaced ISO only if another *pinned* assignment holds it; a tracker would delete the file with its own update. `DriveReconciler` gives a file that both record to the pin, whatever the order of the assignments, so the tracker reads as not installed after the next scan. `recordReconcileHistory` says nothing then, because the file is still on the drive.
 
-**One volume UUID on two sticks.** `AppStore.devices(reportingVolumeUUID:)` is the one question behind `stickIdentity` and `eject`. `DriveMonitor.volumeDidMount` ignores a volume whose drive is connected at another place that is still mounted, and `rescan` looks for the connected place first. When the original is unplugged, its copy is not picked up until it mounts again or the user presses Rescan.
+**One volume UUID on two sticks.** `AppStore.devices(reportingVolumeUUID:)` is the one question behind `stickIdentity` and `eject`. `DriveMonitor.volumeDidMount` ignores a volume whose drive is connected at another place that is still mounted, and `rescan` looks for the connected place first. A volume that was ignored this way sends no second mount notification. So when a drive's volume is unmounted, `volumeDidUnmount` looks in the mounted volumes for another one with the same UUID and connects the drive to it. That also covers a stick plugged in again whose new mount is announced before the old unmount.
 
 **Ventoy read and copies.** `copyBlocker` sits beside `flashBlocker` in `ventoyCheckBlocker` and `beginVentoyRead`. Unlike that one, it counts only disks the device list can name, so a copy to an unrelated drive never blocks a check.
 
