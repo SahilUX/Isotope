@@ -353,7 +353,8 @@ actor UpdateEngine {
     }
 
     func cancel(operationID: UUID) async {
-        guard let flag = cancellations[operationID] else { return }
+        // Without its old ISO, the drive needs the copy to finish (PRD F18).
+        guard let flag = cancellations[operationID], deletedForRoom[operationID] == nil else { return }
         flag.set()
         // Waiting in a queue: leave it, which ends the operation at once.
         if let index = admissionQueue.firstIndex(where: { $0.waiter.operationID == operationID }) {
@@ -1007,20 +1008,28 @@ actor UpdateEngine {
             guard Self.isIntact(local) else {
                 throw UpdateError.copyFailed("“\(local.fileName)” could not be read any more. Nothing on “\(snapshot.driveName)” was changed. Start the update again.")
             }
-            // Reading a slow drive takes long enough for the user to change their mind.
-            guard let latest = await store.updateSnapshot(driveID: request.driveID,
-                                                          assignmentID: request.assignmentID),
-                  latest.isoFolder == snapshot.isoFolder else { throw DriveRecordChanged() }
-            let still = Replacement(request: request, snapshot: latest, finalName: finalName)
-            guard still.deletableName == replacement.deletableName,
-                  mayTake(finalURL, for: local, under: still.overwriting) else { throw DriveRecordChanged() }
+            guard await store.beginMakingRoom(id: request.id) else { throw UpdateError.cancelled }
             do {
-                try manager.removeItem(at: replacedURL)
+                // Reading a slow drive takes long enough for the user to change their mind.
+                guard let latest = await store.updateSnapshot(driveID: request.driveID,
+                                                              assignmentID: request.assignmentID),
+                      latest.isoFolder == snapshot.isoFolder else { throw DriveRecordChanged() }
+                let still = Replacement(request: request, snapshot: latest, finalName: finalName)
+                guard still.deletableName == replacement.deletableName,
+                      mayTake(finalURL, for: local, under: still.overwriting) else { throw DriveRecordChanged() }
+                // Nothing may be awaited from here to the deletion.
+                try throwIfCancelled(request)
+                do {
+                    try manager.removeItem(at: replacedURL)
+                } catch {
+                    throw UpdateError.copyFailed("“\(replacedURL.lastPathComponent)” could not be deleted to make room: \(error.localizedDescription) Nothing on “\(snapshot.driveName)” was changed.")
+                }
+                removedEarly = true
+                deletedForRoom[request.id] = replacement.deletableName
             } catch {
-                throw UpdateError.copyFailed("“\(replacedURL.lastPathComponent)” could not be deleted to make room: \(error.localizedDescription) Nothing on “\(snapshot.driveName)” was changed.")
+                await store.stopMakingRoom(id: request.id)
+                throw error
             }
-            removedEarly = true
-            deletedForRoom[request.id] = replacement.deletableName
         }
 
         await store.updateOperationPhase(id: request.id, phase: .copying,

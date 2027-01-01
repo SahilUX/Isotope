@@ -91,6 +91,9 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
     /// straight away, so the button visibly did something even when the step
     /// in progress takes a moment to notice.
     var isCancelling = false
+    /// The old ISO is being deleted, or is gone, because the drive has no room
+    /// for both. Stopping the copy now would leave the drive with neither.
+    var isMakingRoom = false
     var completedBytes: Int64 = 0
     var totalBytes: Int64?
     var bytesPerSecond: Double?
@@ -572,7 +575,8 @@ extension AppStore {
     /// flash appears there exactly like an update — so both are told. Each
     /// ignores an id it does not own.
     func cancelOperation(id: UUID) {
-        guard operations.first(where: { $0.id == id })?.isActive == true else { return }
+        guard let operation = operations.first(where: { $0.id == id }),
+              operation.isActive, !operation.isMakingRoom else { return }
         mutateOperation(id: id) { $0.isCancelling = true }
         let updates = updateEngine
         let flashes = flashEngine
@@ -820,6 +824,19 @@ extension AppStore {
         drivesWithOperationsInFlight.insert(request.driveID)
         // PRD F76: the in-flight flag takes over from the admission marker.
         admittedOperations[request.id] = nil
+    }
+
+    /// Asked before the old ISO is deleted to make room. Cancel is refused from
+    /// here on, and false means that it came first.
+    func beginMakingRoom(id: UUID) -> Bool {
+        guard let operation = operations.first(where: { $0.id == id }), !operation.isCancelling else { return false }
+        mutateOperation(id: id) { $0.isMakingRoom = true }
+        return true
+    }
+
+    /// Nothing was deleted after all.
+    func stopMakingRoom(id: UUID) {
+        mutateOperation(id: id) { $0.isMakingRoom = false }
     }
 
     func setOperationCacheKey(id: UUID, key: String) {
@@ -1164,7 +1181,10 @@ extension AppStore {
         guard let drive = drive(id: driveID) else { return }
         for outcome in result.changes where outcome.change == .missing {
             // The update deletes the old ISO first when there is no room for both.
-            guard !isWritingToDrive(id: driveID, for: outcome.assignmentID) else { continue }
+            guard !isWritingToDrive(id: driveID, for: outcome.assignmentID),
+                  !operations.contains(where: {
+                      $0.driveID == driveID && $0.assignmentID == outcome.assignmentID && $0.isActive && $0.isMakingRoom
+                  }) else { continue }
             guard let previous = outcome.previousFileName,
                   let assignment = drive.assignments.first(where: { $0.id == outcome.assignmentID }),
                   // Another assignment holds it now: a pin takes the file it shared with a tracker.

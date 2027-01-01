@@ -19,7 +19,8 @@ struct OperationActions: View {
             .accessibilityLabel("\(operation.isPaused ? "Resume" : "Pause") \(operation.title)")
         }
         Button("Cancel") { store.cancelOperation(id: operation.id) }
-            .disabled(operation.isCancelling)
+            .disabled(operation.isCancelling || operation.isMakingRoom)
+            .help(operation.isMakingRoom ? "The old ISO was deleted to make room, so this copy has to finish." : "")
             .accessibilityLabel("Cancel \(operation.title)")
     }
 }

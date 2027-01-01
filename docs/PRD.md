@@ -53,7 +53,7 @@ Isotope is a windowed native macOS app (SwiftUI) that manages a set of registere
 ### 4.4 Update flow
 - **F16** When a managed drive is connected and any assignment is stale → local notification ("Ubuntu 24.04.3 available for 'SanDisk 64GB'"). Clicking focuses the app on that drive.
 - **F17** Updates always require explicit confirmation (per BRD decision). Batch confirmation allowed ("Update all 3").
-- **F18** Download pipeline: download to local cache → verify SHA-256 against the source's published checksum → pre-flight free-space check on the drive (new ISO size vs free space + reclaimable old ISO) → copy to drive → verify copied size → delete old ISO (per F6) → mark assignment current.
+- **F18** Download pipeline: download to local cache → verify SHA-256 against the source's published checksum → pre-flight free-space check on the drive (new ISO size vs free space + reclaimable old ISO) → copy to drive → verify copied size → delete old ISO (per F6) → mark assignment current. If the old ISO has to be deleted before the copy, that copy can no longer be cancelled (§42).
 - **F19** Downloads are resumable, show progress (speed, ETA), survive app relaunch (resume data persisted), and can be paused/cancelled. Max 2 concurrent downloads (configurable).
 - **F20** Downloaded ISOs are cached; updating a second drive with the same ISO must not re-download. Cache is size-capped (default 20 GB, LRU eviction) and clearable in Settings.
 - **F21** If no checksum is available for a source, the UI labels the ISO **unverified** at confirmation time; the user can proceed knowingly.
@@ -478,6 +478,7 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - **Another ISO folder.** The new ISO goes to the new folder, also when the change came during the copy. Nothing is deleted or overwritten in either folder, not even a file with the confirmed name.
   - **Unregister** stays unavailable until the update ends.
   - **When the old ISO was already deleted to make room** (F18), the new one is placed whatever was changed, so the drive is not left with neither. If its name was taken during the copy by a file it may not replace, it is placed beside it as “name (2).iso”. If the copy itself fails, the message and the history say that the old ISO is gone too. If its assignment was removed, it is listed under "Found on this drive".
+  - **Cancel, when the old ISO has to go first** (amended 2027-01-01). A Cancel that comes before the deletion deletes nothing. After it, **Cancel** is unavailable until the copy has finished, and its help text says why. Cancelling then used to delete the unfinished copy as well, and the drive had neither ISO. Unplugging the drive still ends the copy. With room for both ISOs, Cancel works during the whole copy, as before.
 
 ## 43. Two ISOs with one file name (2026-12-24)
 
