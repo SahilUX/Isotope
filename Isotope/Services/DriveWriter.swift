@@ -19,7 +19,7 @@ protocol DriveWriting: Sendable {
     /// Whether the volume mounted at `url` right now is the one with this UUID.
     func isVolume(_ uuid: String, at url: URL) -> Bool
     /// Gives a finished copy its name. With `replacing`, a file that has the name
-    /// goes in the same step, so a failure leaves it as it was.
+    /// goes in the same step. A failure can still have taken that file on FAT.
     func move(_ part: URL, to destination: URL, replacing: Bool) throws
     /// Security scope must be held for the whole copy, so begin/end are separate.
     func beginAccess(_ url: URL) -> Bool

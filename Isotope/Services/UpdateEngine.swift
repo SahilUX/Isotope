@@ -64,7 +64,7 @@ enum UpdateError: LocalizedError, Equatable {
         case .copyFailed(let message):
             return "The copy to the drive failed: \(message)"
         case .notNamed(let partName, let fileName, let driveName, let reason):
-            return "The new ISO is complete on “\(driveName)”, but it could not be given its name (\(reason)). It is there as the hidden file “\(partName)”. Rename it to “\(fileName)” to use it. Or rescan the drive, which removes it, and start the update again."
+            return "The new ISO is complete on “\(driveName)”, but it could not be given its name (\(reason)). To use it, rename the hidden file “\(partName)” to “\(fileName)”. Isotope deletes it when the drive is rescanned or connected again, or when Isotope is reopened."
         case .tooLarge(let fileName, let driveName, let isFAT32):
             return "“\(fileName)” is larger than a file can be on “\(driveName)”, because of how the drive is formatted\(isFAT32 ? " (FAT32)" : ""). Nothing on it was changed. To use this ISO, format the drive's data partition as exFAT, which erases everything on that partition."
         case .driveVanished(let name):
@@ -1176,8 +1176,9 @@ actor UpdateEngine {
         if removedEarly, !mayTake(placedURL, for: local, under: rule) {
             placedURL = Self.freeURL(besides: placedURL)
         }
+        var isReplacing = false
         do {
-            let isReplacing = manager.fileExists(atPath: placedURL.path)
+            isReplacing = manager.fileExists(atPath: placedURL.path)
             if isReplacing {
                 guard !request.isLocalFile else {
                     throw UpdateError.copyFailed("A file with that name appeared on the drive during the copy. Nothing was replaced.")
@@ -1191,8 +1192,13 @@ actor UpdateEngine {
             throw error
         } catch {
             guard manager.fileExists(atPath: partURL.path) else { throw UpdateError.driveVanished(snapshot.driveName) }
+            // FAT drops the old file's entry first, so a failed rename can have
+            // taken that file.
+            var status = stat()
+            let lookup = isReplacing && lstat(placedURL.path, &status) != 0 ? errno : 0
+            guard lookup == 0 || lookup == ENOENT else { throw UpdateError.driveVanished(snapshot.driveName) }
             // The old ISO is gone, so this copy is all there is.
-            if removedEarly {
+            if removedEarly || lookup == ENOENT {
                 throw UpdateError.notNamed(partName: partURL.lastPathComponent, fileName: placedURL.lastPathComponent,
                                            driveName: snapshot.driveName, reason: error.localizedDescription)
             }

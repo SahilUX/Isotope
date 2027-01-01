@@ -198,13 +198,42 @@ final class MakingRoomTests: XCTestCase {
 
     // MARK: - A copy that can't be given its name
 
-    func testAFailedRenameLeavesTheOldISOOfTheSameName() async throws {
-        let fixture = fixture!
+    /// An old ISO that has the name of the new one.
+    private func trackFixedName() throws -> UUID {
         let a = try fixture.track("a", old: "a-1.iso", fileName: "a-1.iso")
         var drive = fixture.drive
         let index = try XCTUnwrap(drive.assignments.firstIndex { $0.id == a })
         drive.assignments[index].installed?.version = .parse("1")
         fixture.store.updateDrive(drive)
+        return a
+    }
+
+    /// On FAT the old file's entry goes first, and the next step can fail.
+    func testAFailedRenameThatTookTheOldISOKeepsTheCopy() async throws {
+        let fixture = fixture!
+        let a = try trackFixedName()
+        let old = fixture.volume.appendingPathComponent("a-1.iso")
+        fixture.writer.onMove = {
+            try FileManager.default.removeItem(at: old)
+            throw POSIXError(.EIO)
+        }
+        fixture.provider.download("a-1.iso").open()
+        await fixture.confirm(a)
+        await finish()
+        XCTAssertEqual(try fixture.files(), [".a-1.iso.part"])
+        XCTAssertEqual(fixture.size(".a-1.iso.part"), Int64(MidUpdateDrive.isoSize))
+        XCTAssertNil(fixture.assignment(a)?.installed)
+        for message in [fixture.operation(a)?.errorMessage, fixture.store.history.first?.message] {
+            let message = message ?? "no message"
+            XCTAssertTrue(message.contains("complete") && message.contains("“.a-1.iso.part”"), message)
+            XCTAssertTrue(message.hasSuffix("The old “a-1.iso” is gone."), message)
+            XCTAssertFalse(message.contains("was replaced"), message)
+        }
+    }
+
+    func testAFailedRenameLeavesTheOldISOOfTheSameName() async throws {
+        let fixture = fixture!
+        let a = try trackFixedName()
         fixture.writer.onMove = { throw POSIXError(.EIO) }
         fixture.provider.download("a-1.iso").open()
         await fixture.confirm(a)

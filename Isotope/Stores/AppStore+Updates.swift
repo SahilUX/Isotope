@@ -1032,6 +1032,11 @@ extension AppStore {
                 if case .notNamed = error { message += "." } else { message += ", so neither ISO is on the drive." }
                 forgetInstalled(deletedForRoom, of: request)
             }
+            if case .notNamed(_, let fileName, _, _) = error, deletedForRoom == nil {
+                message += " The old “\(fileName)” is gone."
+                forgetInstalled(fileName, of: request)
+                clearOverwrittenRecords(fileName, request: request)
+            }
             mutateOperation(id: request.id) { operation in
                 operation.phase = cancelled ? .cancelled : .failed(message)
                 operation.finishedAt = Date()
@@ -1071,11 +1076,11 @@ extension AppStore {
     /// file with their old version, and their next update would delete it. A pin is
     /// left alone: the engine replaces no file that a pin holds, so this one was
     /// set afterwards and means the new ISO.
-    private func clearOverwrittenRecords(_ placed: PlacedISO, request: UpdateRequest) {
+    private func clearOverwrittenRecords(_ fileName: String, request: UpdateRequest) {
         guard let snapshot = updateSnapshot(driveID: request.driveID, assignmentID: request.assignmentID),
               var drive = drive(id: request.driveID) else { return }
         let key = UpdateEngine.cacheKey(for: request.release)
-        let overwritten = Set(snapshot.others(holding: placed.fileName)
+        let overwritten = Set(snapshot.others(holding: fileName)
             .filter { !$0.isPinned && (key == nil || $0.cacheKey != key) }.map(\.held.assignmentID))
         guard !overwritten.isEmpty else { return }
         for index in drive.assignments.indices where overwritten.contains(drive.assignments[index].id) {
@@ -1092,7 +1097,7 @@ extension AppStore {
             scanAndReconcile(driveID: request.driveID)
             return
         }
-        clearOverwrittenRecords(placed, request: request)
+        clearOverwrittenRecords(placed.fileName, request: request)
         guard var drive = drive(id: request.driveID),
               let index = drive.assignments.firstIndex(where: { $0.id == request.assignmentID })
         else {
