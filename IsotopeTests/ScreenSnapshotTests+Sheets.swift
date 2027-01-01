@@ -49,6 +49,18 @@ extension ScreenSnapshotTests {
             UpdateConfirmationSheet(plan: mixed) { _ in XCTFail("Snapshot must not update") }
         }
 
+        // The drive keeps old versions, and one of them has the new ISO's name.
+        var kept = mixed
+        kept.items[0].installedFileName = kept.items[0].fileName
+        kept.items[0].driveKeepsOldVersions = true
+        for (name, items) in [("44-update-confirm-kept-name", Array(kept.items.prefix(1))),
+                              ("45-update-confirm-kept-name-mixed", kept.items)] {
+            kept.items = items
+            try capture(name, fixture: f, size: NSSize(width: 460, height: 600)) {
+                UpdateConfirmationSheet(plan: kept) { _ in XCTFail("Snapshot must not update") }
+            }
+        }
+
         // A local image: unverified, with the raw-flash bootability warning.
         var local = try XCTUnwrap(f.store.flashPlan(driveID: f.rescue.id))
         local.isVerifiable = false
