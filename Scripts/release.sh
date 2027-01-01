@@ -16,7 +16,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 TEAM_ID="627Y9R25T5"
-IDENTITY="Developer ID Application"
+CERT_NAME="Developer ID Application"
 PROFILE="${NOTARY_PROFILE:-isotope-notary}"
 
 # Quitting the app mid-flash or mid-copy can leave a drive half written, and
@@ -48,8 +48,13 @@ drive_busy() {
     echo "error: lsof gave no complete answer for a running Isotope; cannot tell whether it is writing to a drive" >&2
     return 0
   fi
-  if printf '%s\n' "$open" | grep -E ' /dev/r?disk| /Volumes/' >/dev/null; then
+  local grc=0
+  printf '%s\n' "$open" | grep -E ' /dev/r?disk| /Volumes/' >/dev/null || grc=$?
+  if [ "$grc" -eq 0 ]; then
     echo "error: Isotope has a disk or a file on a mounted volume open" >&2
+    return 0
+  elif [ "$grc" -gt 1 ]; then
+    echo "error: grep failed (exit $grc); cannot tell whether Isotope is writing to a drive" >&2
     return 0
   fi
   local name
@@ -67,10 +72,37 @@ drive_busy() {
   return 1
 }
 
+# Prints the SHA-1 of the valid Developer ID identity for TEAM_ID that expires
+# last. A renewed certificate has the same name as the one it replaces, so the
+# name alone is ambiguous to codesign and leaves the choice to xcodebuild.
+signing_identity() {
+  local listed shas certs sha end secs best="" latest=0
+  listed=$(security find-identity -v -p codesigning) || { echo "error: security could not list the signing identities" >&2; return 1; }
+  shas=$(printf '%s\n' "$listed" | awk -v name="\"$CERT_NAME: " -v team="($TEAM_ID)\"" \
+    'index($0, name) && substr($0, length($0) - length(team) + 1) == team { print $2 }')
+  [ -n "$shas" ] || { echo "error: no valid \"$CERT_NAME\" identity for team $TEAM_ID in the keychain" >&2; return 1; }
+  certs=$(security find-certificate -a -Z -p -c "$CERT_NAME") || { echo "error: security could not read the signing certificates" >&2; return 1; }
+  for sha in $shas; do
+    # Absolute paths: Homebrew's openssl and date take other options.
+    if ! end=$(printf '%s\n' "$certs" | awk -v sha="$sha" '/^SHA-1 hash: /{ on = ($3 == sha) } on' | /usr/bin/openssl x509 -noout -enddate) ||
+      ! secs=$(LC_ALL=C /bin/date -j -u -f '%b %e %T %Y %Z' "${end#notAfter=}" +%s); then
+      echo "error: could not read the expiry date of signing certificate $sha" >&2
+      return 1
+    fi
+    if [ "$secs" -gt "$latest" ]; then
+      latest=$secs best=$sha
+    fi
+  done
+  echo "Signing with the \"$CERT_NAME\" certificate that expires $(/bin/date -u -r "$latest" +%F)" >&2
+  echo "$best"
+}
+
 if drive_busy; then
-  echo "Not releasing: Isotope may be writing to a drive. Try again when it is idle." >&2
+  echo "Not releasing: Isotope may be writing to a drive. When it is idle, retry with: git commit --amend --no-edit" >&2
   exit 75
 fi
+
+IDENTITY=$(signing_identity)
 
 xcodegen generate >/dev/null
 
@@ -92,6 +124,14 @@ PRODUCTS=$(xcodebuild -project Isotope.xcodeproj -scheme Isotope -configuration 
 APP="$PRODUCTS/Isotope.app"
 
 codesign --verify --strict --deep "$APP"
+LEAF=$(mktemp -d)
+codesign -d --extract-certificates="$LEAF/cert" "$APP"
+SIGNED_BY=$(shasum -a 1 "$LEAF/cert0" | awk '{ print toupper($1) }')
+rm -r "$LEAF"
+if [ "$SIGNED_BY" != "$IDENTITY" ]; then
+  echo "error: the app was signed with certificate $SIGNED_BY, not the chosen $IDENTITY" >&2
+  exit 1
+fi
 codesign -dvv "$APP" 2>&1 | grep -E "^(Authority=Developer ID Application|TeamIdentifier)"
 
 if xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
@@ -114,7 +154,7 @@ fi
 
 # Unconditional on purpose: a failed pgrep must not skip the check.
 if drive_busy; then
-  echo "Not installing: Isotope may be writing to a drive. The build is at $APP; run this script again when the app is idle." >&2
+  echo "Not installing: Isotope may be writing to a drive. The build is at $APP. When the app is idle, retry with: git commit --amend --no-edit" >&2
   exit 75
 fi
 if pgrep -x Isotope >/dev/null; then
