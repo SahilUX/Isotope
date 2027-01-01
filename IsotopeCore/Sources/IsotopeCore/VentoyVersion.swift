@@ -244,6 +244,9 @@ public enum VentoyEFIPartitionRule {
         guard FlashSafetyGate.isEligibleForRegistration(candidate.disk) else {
             return "the drive is not an external USB disk"
         }
+        guard candidate.disk.isBootDiskKnown else {
+            return "Isotope could not tell which disk macOS is running from"
+        }
         return nil
     }
 }

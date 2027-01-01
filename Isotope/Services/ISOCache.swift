@@ -12,7 +12,7 @@ actor ISOCache {
 
     init(locations: CacheLocations, capacityBytes: Int64 = CacheIndex.defaultCapacityBytes) {
         self.locations = locations
-        var loaded = (try? JSONStore.load(CacheIndex.self, from: locations.index)) ?? nil
+        var loaded = JSONStore.loadKeepingUnreadable(CacheIndex.self, from: locations.index)
             ?? CacheIndex(capacityBytes: capacityBytes)
         loaded.capacityBytes = capacityBytes
         let unidentified = loaded.removeUnidentified()

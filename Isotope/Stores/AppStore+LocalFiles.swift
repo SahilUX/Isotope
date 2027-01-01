@@ -42,7 +42,7 @@ extension AppStore {
         guard let device = attachedDevices.first(where: { $0.bsdName == bsdName }) else { return false }
         let uuid = try? source.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
         return !device.volumeUUIDs.contains(uuid ?? "")
-            && !device.volumeMountPoints.contains { LocalFile.isInside(source, volume: $0) }
+            && !(device.volumeMountPoints + device.untracedMountPoints).contains { LocalFile.isInside(source, volume: $0) }
     }
 
     func localFlashPlan(_ file: LocalFile, device: FlashDevice) throws -> FlashPlan {

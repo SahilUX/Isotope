@@ -17,7 +17,7 @@ struct CatalogView: View {
                         .font(.meta).foregroundStyle(Brand.muted)
                 }
                 if let error = store.lastLoadError {
-                    Callout(kind: .failure, title: "Catalog could not be loaded", message: error)
+                    Callout(kind: .failure, title: "Isotope could not read or save all of its files", message: error)
                 }
                 if store.catalogCheckWasOffline {
                     Callout(kind: .failure, title: "This Mac was offline at the last check",

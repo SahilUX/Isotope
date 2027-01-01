@@ -83,6 +83,10 @@ struct DrivesView: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: Space.l) {
+                // PRD F90: the list can be empty because it could not be read.
+                if let error = store.lastLoadError {
+                    Callout(kind: .failure, title: "Isotope could not read or save all of its files", message: error)
+                }
                 StepLabel(number: 1, text: "Plug in a drive and register it as Ventoy or flashed.")
                 StepLabel(number: 2, text: "Assign catalog entries such as Ubuntu LTS or SystemRescue.")
                 StepLabel(number: 3, text: "Confirm updates when a newer ISO is released.")

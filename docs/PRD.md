@@ -526,3 +526,19 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - Isotope remembers which stick a Ventoy drive was last seen on: USB vendor, product, serial number and capacity. It is recorded when the drive connects.
   - When the volume being registered is on a stick another Ventoy entry was last seen on, the sheet offers **Keep Entry** (its ISOs, name and settings continue on the new volume) and **Add as New**. With several such entries, it offers the one seen last. The sheet says it *may* be the same stick, because cheap sticks of one model can share a serial number, and neither button answers to Return. Add as New checks again that the same volume is there. Nothing on the drive changes, and the next scan settles which ISOs are still there.
   - No offer for a stick without a serial number, an entry that is connected or busy, or an entry that has not been connected since this version.
+
+## 49. A damaged file on the Mac costs only itself (2026-12-25)
+
+- **F90** **One unreadable file no longer empties the others.** Isotope keeps its drives, custom sources, release cache and history in four files. They were read in one go, so a damaged custom sources file left the list of drives empty as well, and the next change saved that empty list over the real one.
+  - Each file is read on its own. What can be read is used.
+  - A file that can't be read is not lost either. Before anything is saved in its place, Isotope copies it next to the new one ("drives.unreadable.json"). If it can't be copied, it is not replaced.
+  - The Catalog, Settings and the empty Drives page name each file, say what is wrong with it and where the copy is.
+  - The list of cached ISOs and the list of interrupted downloads are kept the same way. Isotope starts both again.
+
+## 50. The disk macOS runs from, also when it is a USB disk (2026-12-25)
+
+- **F31 (amended)** The gate compared a device with the disk of the startup volume. macOS starts from an APFS container, which counts as a disk of its own, so on a Mac started from an external USB disk the gate named the container and the USB disk itself passed.
+- **F91** **Isotope follows a volume down to the hardware.** The startup volumes' containers and every disk that stores them are refused.
+  - If Isotope can't tell which disks those are, it writes to no device and says so. The device stays in the list, so the reason can be read.
+  - Volumes inside a container on a stick count as that stick's volumes. An image stored on one is refused as the source for flashing it, and so is an image on a volume whose disk Isotope can't determine.
+  - The Ventoy version check refuses in the same cases.

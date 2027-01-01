@@ -14,10 +14,14 @@ public struct FlashDeviceDescription: Hashable, Sendable {
     public var isExternal: Bool
     public var isRemovableOrEjectable: Bool
     public var isUSB: Bool
-    /// True when this whole disk backs `/` (or the system's data volume).
-    /// Determined by resolving the boot volume to its device, never inferred
-    /// from "internal" alone.
+    /// True when this whole disk backs `/` (or the system's data volume),
+    /// directly or through an APFS container stored on it. Determined by
+    /// resolving the boot volume down to the hardware, never inferred from
+    /// "internal" alone.
     public var isBootDisk: Bool
+    /// False when the disks macOS runs from could not all be found, so this
+    /// device could be one of them (PRD F91).
+    public var isBootDiskKnown: Bool
     /// Names of the device's partitions, mounted or not (PRD F74): a Ventoy
     /// stick's EFI partition is normally never mounted, and the gate has to see
     /// it. Empty when the device reports none — silence says nothing about the
@@ -38,6 +42,7 @@ public struct FlashDeviceDescription: Hashable, Sendable {
     public init(bsdName: String, displayName: String, sizeBytes: Int64,
                 isAttached: Bool = true, isWholeDisk: Bool = true, isExternal: Bool = true,
                 isRemovableOrEjectable: Bool = true, isUSB: Bool = true, isBootDisk: Bool = false,
+                isBootDiskKnown: Bool = true,
                 volumeLabels: [String] = [], partitionsReadable: Bool = true,
                 partitions: [PartitionInfo] = [], hardwareID: HardwareID? = nil) {
         self.bsdName = bsdName
@@ -49,6 +54,7 @@ public struct FlashDeviceDescription: Hashable, Sendable {
         self.isRemovableOrEjectable = isRemovableOrEjectable
         self.isUSB = isUSB
         self.isBootDisk = isBootDisk
+        self.isBootDiskKnown = isBootDiskKnown
         self.volumeLabels = volumeLabels
         self.partitionsReadable = partitionsReadable
         self.partitions = partitions
@@ -59,6 +65,8 @@ public struct FlashDeviceDescription: Hashable, Sendable {
 /// Why a device may not be flashed (PRD F31: always the *specific* reason).
 public enum FlashGateFailure: Hashable, Sendable {
     case bootDisk(deviceName: String)
+    /// PRD F91: it could not be determined which disks macOS is running from.
+    case bootDiskUnknown(deviceName: String)
     case notAttached(deviceName: String)
     case notWholeDisk(bsdName: String)
     case notExternal(deviceName: String)
@@ -76,6 +84,8 @@ public enum FlashGateFailure: Hashable, Sendable {
         switch self {
         case .bootDisk(let name):
             return "“\(name)” is the disk macOS is running from. Isotope will never write to it."
+        case .bootDiskUnknown(let name):
+            return "Isotope could not tell which disk macOS is running from, so it will not write to “\(name)”. Wait a moment and try again."
         case .notAttached(let name):
             return "“\(name)” is not attached any more. Plug the device back in and try again."
         case .notWholeDisk(let bsdName):
@@ -117,6 +127,7 @@ public enum FlashSafetyGate {
                                         deviceSizeBytes: device.sizeBytes) {
             return .ventoyLayout(deviceName: device.displayName)
         }
+        if !device.isBootDiskKnown { return .bootDiskUnknown(deviceName: device.displayName) }
         if !device.partitionsReadable { return .partitionsUnreadable(deviceName: device.displayName) }
         if let isoSizeBytes, isoSizeBytes > 0, device.sizeBytes < isoSizeBytes {
             return .tooSmall(deviceName: device.displayName,
@@ -127,7 +138,8 @@ public enum FlashSafetyGate {
 
     /// Eligibility for the registration list: identical gates minus the size
     /// one, which depends on an image that has not been chosen yet, and minus
-    /// the Ventoy-layout one. A Ventoy stick stays *visible* (an already
+    /// the ones for an unknown boot disk and a Ventoy layout, so that the refusal
+    /// can say why. A Ventoy stick stays *visible* (an already
     /// registered flashed drive that turned into one must still be found, so
     /// the app can say what happened); `evaluate` is what refuses to write to it.
     public static func isEligibleForRegistration(_ device: FlashDeviceDescription) -> Bool {
@@ -135,6 +147,7 @@ public enum FlashSafetyGate {
         visible.volumeLabels = []
         visible.partitions = []
         visible.partitionsReadable = true
+        visible.isBootDiskKnown = true
         return evaluate(device: visible, isoSizeBytes: nil) == nil
     }
 }

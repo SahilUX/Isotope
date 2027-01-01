@@ -220,7 +220,7 @@ actor DownloadManager: ISOProviding {
         self.reconnectWait = reconnectWait
         self.transport = transport ?? URLSessionTransport(configuration: sessionConfiguration,
                                                           staging: locations.resume)
-        let stored = (try? JSONStore.load([InterruptedDownload].self, from: locations.resumeManifest)) ?? nil
+        let stored = JSONStore.loadKeepingUnreadable([InterruptedDownload].self, from: locations.resumeManifest)
         self.interrupted = Self.withCurrentKeys(stored ?? [], in: locations, partialFiles: partialFiles)
     }
 

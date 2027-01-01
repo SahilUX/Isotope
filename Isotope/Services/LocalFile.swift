@@ -45,7 +45,7 @@ enum LocalFileError: LocalizedError {
         case .refused(let reason): return reason
         case .unreadable: return "The selected file cannot be read. Choose a regular file you can open."
         case .unavailableDrive: return "The USB drive is no longer available. Reconnect it and try again."
-        case .sourceOnDestination: return "The image is on the USB device being erased. Move it to your Mac first."
+        case .sourceOnDestination: return "The image is on the USB device being erased, or Isotope can’t tell which disk it is on. Move it to your Mac first."
         case .busy: return "This drive is busy with a transfer or a Ventoy version check. Wait for it to finish."
         }
     }

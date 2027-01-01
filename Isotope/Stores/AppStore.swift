@@ -27,7 +27,18 @@ final class AppStore {
     /// been looked at, which the monitor knows and the store does not.
     var announceConnectedDrive: ((UUID) -> Void)?
     private(set) var isCheckingCatalog = false
-    private(set) var lastLoadError: String?
+    /// What went wrong with the app's own files, one sentence per file.
+    var lastLoadError: String? {
+        let problems = (Array(readProblems) + Array(saveProblems)).sorted { $0.key < $1.key }
+        return problems.isEmpty ? nil : problems.map(\.value).joined(separator: "\n")
+    }
+    /// By file name. Kept until the next launch: it says where the old file went.
+    private var readProblems: [String: String] = [:]
+    /// By file name, until a save works.
+    private var saveProblems: [String: String] = [:]
+    /// PRD F90: state files that could not be read. The first save copies the
+    /// file aside; until that has worked, nothing is written over it.
+    private var unreadableFiles: Set<URL> = []
     /// Per-channel check status keyed by `ReleaseKey.description` (PRD F14).
     private(set) var checkStatus: [String: CheckStatus] = [:]
     private(set) var lastCheckStartedAt: Date?
@@ -200,10 +211,10 @@ final class AppStore {
         }
     }
 
-    /// PRD F89. Not over a history that could not be read: this would save an
-    /// empty one in its place.
+    /// PRD F89. Not into a history that could not be read: nobody asked for this
+    /// line, and it would replace the file.
     private func reportReclaimed(_ bytes: Int64) {
-        guard bytes > 0, lastLoadError == nil else { return }
+        guard bytes > 0, !unreadableFiles.contains(locations.history) else { return }
         let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
         appendHistory(HistoryEvent(driveName: "This Mac", entryID: "", channelID: "", fileName: "",
                                    outcome: .succeeded,
@@ -317,17 +328,29 @@ final class AppStore {
     // MARK: - Loading
 
     func loadAtLaunch() async {
+        readProblems = [:]
+        saveProblems = [:]
+        unreadableFiles = []
         do {
             try locations.ensureDirectoryExists()
-            builtInEntries = loadBundledCatalog()
-            customEntries = try JSONStore.load([CatalogEntry].self, from: locations.customSources) ?? []
-            drives = try JSONStore.load([ManagedDrive].self, from: locations.drives) ?? []
-            releases = try JSONStore.load([String: Release].self, from: locations.releaseCache) ?? [:]
-            history = try JSONStore.load([HistoryEvent].self, from: locations.history) ?? []
-            lastLoadError = nil
         } catch {
-            // Corrupt state must be visible, not silently discarded (PRD F25 spirit).
-            lastLoadError = error.localizedDescription
+            readProblems[locations.root.lastPathComponent] = error.localizedDescription
+        }
+        builtInEntries = loadBundledCatalog()
+        customEntries = loadState(from: locations.customSources) ?? []
+        drives = loadState(from: locations.drives) ?? []
+        releases = loadState(from: locations.releaseCache) ?? [:]
+        history = loadState(from: locations.history) ?? []
+    }
+
+    /// Each file on its own, so a damaged one never empties the others (PRD F90).
+    private func loadState<T: Decodable>(from url: URL) -> T? {
+        do {
+            return try JSONStore.load(T.self, from: url)
+        } catch {
+            unreadableFiles.insert(url)
+            readProblems[url.lastPathComponent] = "\(url.lastPathComponent) could not be read, so Isotope started without it: \(error.localizedDescription)"
+            return nil
         }
     }
 
@@ -337,7 +360,7 @@ final class AppStore {
             let data = try Data(contentsOf: catalogResourceURL)
             return try JSONStore.loadJSON([CatalogEntry].self, from: data)
         } catch {
-            lastLoadError = "Bundled catalog could not be read: \(error.localizedDescription)"
+            readProblems[catalogResourceURL.lastPathComponent] = "Bundled catalog could not be read: \(error.localizedDescription)"
             return []
         }
     }
@@ -470,10 +493,21 @@ final class AppStore {
     private func persistDrives() { persist(drives, to: locations.drives) }
 
     private func persist<T: Encodable>(_ value: T, to url: URL) {
+        let name = url.lastPathComponent
         do {
+            if unreadableFiles.contains(url) {
+                if FileManager.default.fileExists(atPath: url.path) {
+                    let copy = try JSONStore.keepUnreadable(url)
+                    readProblems[name] = "\(name) could not be read. Isotope started a new one and kept the old file as \(copy.lastPathComponent)."
+                } else {
+                    readProblems[name] = nil
+                }
+                unreadableFiles.remove(url)
+            }
             try JSONStore.save(value, to: url)
+            saveProblems[name] = nil
         } catch {
-            lastLoadError = "Could not save \(url.lastPathComponent): \(error.localizedDescription)"
+            saveProblems[name] = "Could not save \(name): \(error.localizedDescription)"
         }
     }
 }
