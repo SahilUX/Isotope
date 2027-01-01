@@ -71,6 +71,7 @@ struct WindowsManualSheet: View {
                     fileChoice(selected)
                 }
             }
+            if let message = selectedKeptName { KeptNameCallout(message: message) }
             if let selected, let holder = store.nameHolder(for: selected, placedFor: item) {
                 NameHolderCallout(holder: holder)
             }
@@ -83,7 +84,7 @@ struct WindowsManualSheet: View {
             Button("Place on Drive") { place() }
                 .buttonStyle(.primary)
                 .keyboardShortcut(.defaultAction)
-                .disabled(selected == nil || isHashing)
+                .disabled(selected == nil || isHashing || selectedKeptName != nil)
         }
         .onAppear {
             watcher.pattern = Self.pattern(
@@ -96,6 +97,9 @@ struct WindowsManualSheet: View {
         }
         .onDisappear { watcher.stop() }
     }
+
+    /// Why the chosen file can't be placed beside the old version.
+    private var selectedKeptName: String? { selected.flatMap { item.keptNameMessage(for: $0.fileName) } }
 
     /// PRD F49. Shown only when the user turned the attempt on: it is off by
     /// default because Microsoft refuses it far more often than not, and a
@@ -157,9 +161,12 @@ struct WindowsManualSheet: View {
     /// anything; Cancel or Close starts nothing.
     private func confirmation(_ resolved: WindowsResolvedDownload) -> some View {
         let verified = resolved.sha256 != nil
+        let keptName = item.keptNameMessage(for: resolved.fileName)
         return VStack(alignment: .leading, spacing: Space.xs) {
             statusLine(.good, "Microsoft answered with a download link")
-            HelpText("Nothing has been downloaded yet. Confirm to download this file and place it on the drive.")
+            HelpText(keptName == nil
+                     ? "Nothing has been downloaded yet. Confirm to download this file and place it on the drive."
+                     : "Nothing has been downloaded.")
             SheetFieldLabel("File").padding(.top, Space.xs)
             Text(resolved.fileName)
                 .font(.bodyStrong).foregroundStyle(Brand.ink)
@@ -168,7 +175,9 @@ struct WindowsManualSheet: View {
             SheetFieldLabel("Drive").padding(.top, Space.xs)
             Text("“\(item.driveName)”")
                 .font(.bodyStrong).foregroundStyle(Brand.ink)
-            if let replaced = item.replacesFileName {
+            if let keptName {
+                KeptNameCallout(message: keptName)
+            } else if let replaced = item.replacesFileName {
                 HelpText("Replaces “\(replaced)” on the drive.")
             } else if let installed = item.installedFileName {
                 HelpText("“\(installed)” stays on the drive.")
@@ -191,14 +200,16 @@ struct WindowsManualSheet: View {
             HStack(spacing: Space.m) {
                 Button("Cancel") { flow.cancel() }
                     .buttonStyle(.plainAction)
-                Button(verified ? "Download and Place" : "Download Unverified and Place") {
-                    flow.confirm {
-                        store.startResolvedWindowsDownload(
-                            $0, for: item, replacing: store.nameHolder(for: $0, placedFor: item)
-                        ) ? nil : store.startRefusal(of: item)
+                if keptName == nil {
+                    Button(verified ? "Download and Place" : "Download Unverified and Place") {
+                        flow.confirm {
+                            store.startResolvedWindowsDownload(
+                                $0, for: item, replacing: store.nameHolder(for: $0, placedFor: item)
+                            ) ? nil : store.startRefusal(of: item)
+                        }
                     }
+                    .buttonStyle(.primary)
                 }
-                .buttonStyle(.primary)
             }
             .padding(.top, Space.xs)
         }

@@ -899,11 +899,10 @@ actor UpdateEngine {
             if holders.contains(where: \.isPinned) {
                 overwriting = .never
             } else if DriveUpdateSnapshot.sameFile(installed, finalName) {
-                // A drive that was replacing and now keeps old versions.
-                let isKeptNow = snapshot.keepOldVersions && request.replacesFileName != nil
-                if isConfirmed, !isKeptNow, mayTakeFromHolders,
-                   DriveUpdateSnapshot.sameFile(request.installedFileName, installed) {
-                    overwriting = .allowed
+                // The drive keeps old versions, or did when the confirmation said so.
+                let isKept = snapshot.keepOldVersions || request.replacesFileName == nil
+                if isConfirmed, DriveUpdateSnapshot.sameFile(request.installedFileName, installed) {
+                    if isKept { overwriting = .never } else if mayTakeFromHolders { overwriting = .allowed }
                 }
             } else if !holders.isEmpty, mayTakeFromHolders {
                 overwriting = .allowed

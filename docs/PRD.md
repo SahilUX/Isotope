@@ -562,3 +562,8 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 ## 52. Fixes from an outside review (2027-01-01)
 
 - **F71 (amended)** **Delete ISO deletes only the ISO the question named.** An update that ended, or a rescan, while Remove… was open could point the assignment at another file, and Delete ISO then deleted that one. If the ISO or the drive's ISO folder is not what it was when the question opened, nothing is deleted, the assignment stays and the message says so. A Windows build number read in the meantime does not count as a change.
+- **F6, F17 (amended)** **"Keep old versions" also protects an ISO that has the new one's file name.** Some channels (both of NixOS, for example) use one file name for every release. The confirmation said "old version kept", and the update then overwrote it. Two files can't have one name, so such an update is not started.
+  - The update confirmation and the Windows sheet say so, and say what to do: move or rename the old file and rescan the drive, or turn off "Keep old versions after an update" for the drive. They offer no start button for it.
+  - **Update All** lists such an ISO as "Not started" and updates the others.
+  - If the setting is turned off after the confirmation, the old ISO is still kept.
+  - An interrupted download that an earlier version started in this situation can't be resumed until one of the two is done, and the reason is shown.

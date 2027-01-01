@@ -227,6 +227,17 @@ struct UpdatePlanItem: Identifiable, Sendable {
         }
     }
 
+    /// Why an ISO called `newName` can't be placed, or nil when it can: the
+    /// drive keeps old versions, and the one installed has that very name.
+    func keptNameMessage(for newName: String) -> String? {
+        guard driveKeepsOldVersions, let installedFileName,
+              DriveUpdateSnapshot.sameFile(installedFileName, newName) else { return nil }
+        return "“\(driveName)” keeps old versions, and the new ISO has the same file name as the one it would keep, “\(installedFileName)”. Move or rename that file and rescan the drive, or turn off “Keep old versions after an update” in the drive's settings."
+    }
+
+    /// The same, for the file that Isotope would download.
+    var keptNameMessage: String? { needsManualDownload ? nil : keptNameMessage(for: fileName) }
+
     /// PRD F35: the checkbox is offered only when an old file would actually be
     /// deleted — something is installed, it is not the file we are about to
     /// write, the drive replaces rather than keeps, and Isotope is doing the
@@ -244,11 +255,13 @@ struct UpdatePlan: Sendable, Identifiable {
     var driveName: String
 
     var totalBytes: Int64? {
-        let known = items.compactMap(\.sizeBytes)
+        let known = items.filter { $0.keptNameMessage == nil }.compactMap(\.sizeBytes)
         return known.isEmpty ? nil : known.reduce(0, +)
     }
 
-    var automatableItems: [UpdatePlanItem] { items.filter { !$0.needsManualDownload } }
+    /// What confirming starts.
+    var automatableItems: [UpdatePlanItem] { items.filter { !$0.needsManualDownload && $0.keptNameMessage == nil } }
+    var keptNameMessages: [String] { items.compactMap(\.keptNameMessage) }
 
     /// PRD F78: the items counted by what would happen to them, which words the
     /// confirmation's title and button.
@@ -317,7 +330,7 @@ extension AppStore {
                                   .others(holding: installed.fileName) ?? [])
                 })
         }
-        for index in items.indices where !items[index].needsManualDownload {
+        for index in items.indices where !items[index].needsManualDownload && items[index].keptNameMessage == nil {
             items[index].nameRival = nameRival(of: items[index], among: items[..<index])
         }
         return UpdatePlan(items: items, driveName: drive.displayName)
@@ -354,7 +367,7 @@ extension AppStore {
         }) {
             return .init(fileName: item.fileName, title: running.title, isInProgress: true)
         }
-        return earlier.first { !$0.needsManualDownload && isRival($0.fileName, UpdateEngine.cacheKey(for: $0.release)) }
+        return earlier.first { !$0.needsManualDownload && $0.keptNameMessage == nil && isRival($0.fileName, UpdateEngine.cacheKey(for: $0.release)) }
             .map { .init(fileName: item.fileName, title: $0.title, isInProgress: false) }
     }
 
@@ -639,6 +652,7 @@ extension AppStore {
             guard let release, let confirmed else {
                 return .unavailable(reason: reason(.noRelease, driveName: drive.displayName))
             }
+            if let message = plan.items.first?.keptNameMessage { return .unavailable(reason: message) }
             return .goAhead(UpdateRequest(driveID: drive.id, driveName: drive.displayName,
                                           assignmentID: assignment.id, entryID: assignment.entryID,
                                           channelID: assignment.channelID,

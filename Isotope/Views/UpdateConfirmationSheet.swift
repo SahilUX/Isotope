@@ -27,6 +27,7 @@ struct UpdateConfirmationSheet: View {
                 }
             }
             .padding(.top, Space.s)
+            ForEach(plan.keptNameMessages, id: \.self) { KeptNameCallout(message: $0) }
             ForEach(plan.nameHolders, id: \.self) { holder in
                 NameHolderCallout(holder: holder)
             }
@@ -50,7 +51,11 @@ struct UpdateConfirmationSheet: View {
         return "\(verb) \(plan.items.count) ISOs on “\(plan.driveName)”?"
     }
 
-    private var subtitle: String {
+    /// Every item is held up by an old ISO of the same name.
+    private var startsNothing: Bool { plan.automatableItems.isEmpty && !plan.keptNameMessages.isEmpty }
+
+    private var subtitle: String? {
+        if startsNothing { return nil }
         var parts = ["Isotope downloads each ISO, verifies it where a checksum exists, and copies it to the drive."]
         if let total = plan.totalBytes {
             parts.append("About \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file)) to download.")
@@ -73,7 +78,7 @@ struct UpdateConfirmationSheet: View {
     private var confirmButtonTitle: String {
         let count = plan.automatableItems.count
         let verb = UpdatePlan.work(of: plan.automatableItems.isEmpty ? plan.items : plan.automatableItems).verb
-        guard !plan.manualItems.isEmpty, count > 0 else {
+        guard count < plan.items.count, count > 0 else {
             return count > 1 ? "\(verb) All" : verb
         }
         // Mixed batch: name the number that will actually run.
@@ -111,17 +116,27 @@ struct UpdateConfirmationSheet: View {
 
     @ViewBuilder
     private var footer: some View {
-        Button("Cancel", role: .cancel) { dismiss() }
+        Button(startsNothing ? "Close" : "Cancel", role: .cancel) { dismiss() }
             .buttonStyle(.plainAction)
             .keyboardShortcut(.cancelAction)
         Spacer()
-        Button(confirmButtonTitle) {
-            onConfirm(confirmedPlan)
-            dismiss()
+        if !startsNothing {
+            Button(confirmButtonTitle) {
+                onConfirm(confirmedPlan)
+                dismiss()
+            }
+            .buttonStyle(.primary)
+            .keyboardShortcut(.defaultAction)
+            .disabled(plan.automatableItems.isEmpty)
         }
-        .buttonStyle(.primary)
-        .keyboardShortcut(.defaultAction)
-        .disabled(plan.automatableItems.isEmpty)
+    }
+}
+
+struct KeptNameCallout: View {
+    let message: String
+
+    var body: some View {
+        Callout(kind: .warning, title: "The old version has the same file name", message: message)
     }
 }
 
@@ -151,6 +166,8 @@ private struct PlanRow: View {
                     // PRD §5.4: spelled out on the row itself, so a mixed
                     // "Update All" cannot look like it covers this one.
                     StatusLabel(.idle, "Skipped: manual download")
+                } else if item.keptNameMessage != nil {
+                    StatusLabel(.warning, "Not started")
                 } else if !item.isVerifiable {
                     // PRD F21: label it, clearly, at confirmation time.
                     StatusLabel(.warning, "Unverified")
@@ -158,7 +175,7 @@ private struct PlanRow: View {
             }
             Text(versionArrow)
                 .font(.bodyStrong)
-                .foregroundStyle(item.needsManualDownload ? Brand.muted : Brand.ink)
+                .foregroundStyle(item.needsManualDownload || item.keptNameMessage != nil ? Brand.muted : Brand.ink)
             Text(detail)
                 .font(.meta)
                 .foregroundStyle(Brand.muted)
@@ -192,6 +209,7 @@ private struct PlanRow: View {
         if item.needsManualDownload {
             return "Isotope cannot fetch this one automatically. Use “Get ISO…” on its row afterwards."
         }
+        if item.keptNameMessage != nil { return "\(item.fileName) · the old version has this name and is kept" }
         var parts: [String] = [item.fileName]
         if let size = item.sizeBytes {
             parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))

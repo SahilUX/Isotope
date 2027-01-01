@@ -136,6 +136,79 @@ final class SameFileNameTests: XCTestCase {
         XCTAssertEqual(fixture.size("a-2.iso"), Int64(MidUpdateDrive.isoSize))
     }
 
+    // MARK: - A drive that keeps old versions
+
+    /// A system whose release has the file name of the ISO on the drive, as the
+    /// NixOS channels do.
+    private func trackFixedName(_ name: String) throws -> UUID {
+        let id = try fixture.track(name, old: "\(name)-1.iso", fileName: "\(name)-1.iso")
+        // A scan takes the release's file name for the release itself.
+        var drive = fixture.drive
+        let index = try XCTUnwrap(drive.assignments.firstIndex { $0.id == id })
+        drive.assignments[index].installed?.version = .parse("1")
+        fixture.store.updateDrive(drive)
+        return id
+    }
+
+    private func assertSaysHowToMakeRoom(_ message: String?, for name: String,
+                                         file: StaticString = #filePath, line: UInt = #line) {
+        for part in [name, "VENTOY", "Move or rename that file", "Keep old versions after an update"] {
+            XCTAssertTrue(message?.contains(part) == true, message ?? "no message", file: file, line: line)
+        }
+    }
+
+    func testUpdateAllShowsAndLeavesOutAnISOThatCannotStayBesideTheNewOne() async throws {
+        let a = try trackFixedName("a")
+        let b = try fixture.track("b", old: "b-1.iso")
+        let store = fixture.store
+        XCTAssertEqual(store.updatePlanForAllStale(driveID: fixture.driveID).automatableItems.map(\.id), [a, b])
+        store.setKeepOldVersions(true, for: fixture.driveID)
+
+        let plan = store.updatePlanForAllStale(driveID: fixture.driveID)
+        XCTAssertEqual(plan.items.map(\.id), [a, b])
+        XCTAssertEqual(plan.automatableItems.map(\.id), [b])
+        XCTAssertEqual(plan.keptNameMessages.count, 1)
+        assertSaysHowToMakeRoom(plan.keptNameMessages.first, for: "a-1.iso")
+
+        fixture.provider.download("b-2.iso").open()
+        store.startUpdates(plan)
+        await waitUntil { fixture.operation(b) != nil }
+        await fixture.finish()
+        XCTAssertNil(fixture.operation(a))
+        XCTAssertEqual(fixture.operation(b)?.phase, .completed)
+        XCTAssertEqual(try fixture.files(), ["a-1.iso", "b-1.iso", "b-2.iso"])
+        XCTAssertEqual(fixture.size("a-1.iso"), 16)
+    }
+
+    func testAWindowsISOWithTheNameOfTheKeptOneIsNotPlacedByEitherRoute() async throws {
+        let a = try fixture.track("a", old: "a-1.iso")
+        let store = fixture.store
+        let source = try TestFiles.write(fixture.root.appendingPathComponent("A-1.iso"), size: 4096)
+        let found = FoundISO(url: source, fileName: "A-1.iso", sizeBytes: 4096, modifiedAt: Date())
+        let resolved = WindowsResolvedDownload(url: URL(string: "https://example.test/a-1.iso?t=1")!,
+                                               fileName: "a-1.iso", sha256: nil)
+        for turnedOffSince in [false, true] {
+            store.setKeepOldVersions(true, for: fixture.driveID)
+            let item = try XCTUnwrap(store.updatePlan(driveID: fixture.driveID, assignmentIDs: [a]).items.first)
+            // What the sheet says instead of offering to start.
+            assertSaysHowToMakeRoom(item.keptNameMessage(for: found.fileName), for: "a-1.iso")
+            assertSaysHowToMakeRoom(item.keptNameMessage(for: resolved.fileName), for: "a-1.iso")
+            XCTAssertNil(item.keptNameMessage(for: "a-2.iso"))
+            if turnedOffSince { store.setKeepOldVersions(false, for: fixture.driveID) }
+
+            XCTAssertTrue(store.placeManualISO(found, for: item))
+            await waitUntil { store.operations.last?.isActive == false }
+            assertRefused(a)
+            store.clearFinishedOperations()
+            XCTAssertTrue(store.startResolvedWindowsDownload(resolved, for: item))
+            await waitUntil { store.operations.last?.isActive == false }
+            assertRefused(a)
+            store.clearFinishedOperations()
+            XCTAssertEqual(fixture.provider.events, [])
+            XCTAssertEqual(fixture.size("a-1.iso"), 16)
+        }
+    }
+
     // MARK: - The Windows routes
 
     func testAHandDownloadedISOReplacesAHeldOneOnlyWhenTheSheetSaidSo() async throws {
