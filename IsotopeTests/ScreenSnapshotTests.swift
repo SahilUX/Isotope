@@ -52,7 +52,7 @@ final class ScreenSnapshotTests: XCTestCase {
                                      capacityBytes: 64 << 30, availableBytes: 38 << 30,
                                      isReadOnly: false, isRemovable: true) },
             bookmark: { Data($0.path.utf8) }, listISOs: { _, _ in [] },
-            isoSizes: { _, _ in [:] }, deleteISO: { _, _, _ in
+            isoSizes: { _, _ in [:] }, deleteISO: { _, _, _, _ in
                 XCTFail("Snapshot fixtures must never delete an ISO")
             }, windowsBuild: { _, _, _ in nil })
         await store.loadAtLaunch()

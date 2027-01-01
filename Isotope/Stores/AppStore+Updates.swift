@@ -779,6 +779,7 @@ extension AppStore {
         return DriveUpdateSnapshot(driveID: drive.id,
                                    driveName: drive.displayName,
                                    bookmark: drive.bookmark,
+                                   volumeUUID: drive.volumeUUID,
                                    isoFolder: drive.isoFolder,
                                    keepOldVersions: drive.keepOldVersions,
                                    hasAssignment: assignment != nil,

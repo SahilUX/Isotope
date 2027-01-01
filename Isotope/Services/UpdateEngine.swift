@@ -153,6 +153,7 @@ struct DriveUpdateSnapshot: Sendable {
     var driveID: UUID
     var driveName: String
     var bookmark: Data
+    var volumeUUID: String
     var isoFolder: String
     var keepOldVersions: Bool
     /// False for a file copied without one, and once the user removed it.
@@ -661,10 +662,14 @@ actor UpdateEngine {
         } catch {
             throw UpdateError.bookmarkUnresolvable(snapshot.driveName)
         }
+        let scoped = drives.beginAccess(resolved.url)
+        guard drives.isVolume(snapshot.volumeUUID, at: resolved.url) else {
+            if scoped { drives.endAccess(resolved.url) }
+            throw UpdateError.driveNotConnected(snapshot.driveName)
+        }
         if let refreshed = resolved.refreshedBookmark {
             await store.refreshBookmark(refreshed, for: snapshot.driveID)
         }
-        let scoped = drives.beginAccess(resolved.url)
         if (try? drives.volumeInfo(at: resolved.url))?.isReadOnly == true {
             if scoped { drives.endAccess(resolved.url) }
             throw UpdateError.driveReadOnly(snapshot.driveName)
@@ -1019,6 +1024,9 @@ actor UpdateEngine {
                       mayTake(finalURL, for: local, under: still.overwriting) else { throw DriveRecordChanged() }
                 // Nothing may be awaited from here to the deletion.
                 try throwIfCancelled(request)
+                guard drives.isVolume(snapshot.volumeUUID, at: volume) else {
+                    throw UpdateError.driveNotConnected(snapshot.driveName)
+                }
                 do {
                     try manager.removeItem(at: replacedURL)
                 } catch {
@@ -1098,6 +1106,11 @@ actor UpdateEngine {
         await store.updateOperationPhase(id: request.id, phase: .finishing, totalBytes: local.sizeBytes)
         // The copy took minutes, in which the user can have changed anything.
         let current = await store.updateSnapshot(driveID: request.driveID, assignmentID: request.assignmentID)
+        // Covers every file call below, so nothing may be awaited after it. The
+        // partial file is not deleted: it is on the drive that was pulled out.
+        guard drives.isVolume(snapshot.volumeUUID, at: volume) else {
+            throw UpdateError.driveVanished(snapshot.driveName)
+        }
         let allowed = Replacement(request: request, snapshot: current, finalName: finalName)
         // Once the old ISO is gone, the new one is placed whatever was changed.
         if !removedEarly {

@@ -549,6 +549,18 @@ Rejected: opening with `O_SHLOCK`, because then volumes could mount during the w
 
 **One volume UUID on two sticks.** `AppStore.devices(reportingVolumeUUID:)` is the one question behind `stickIdentity` and `eject`. `DriveMonitor.volumeDidMount` ignores a volume whose drive is connected at another place that is still mounted, and `rescan` looks for the connected place first. A volume that was ignored this way sends no second mount notification. So when a drive's volume is unmounted, `volumeDidUnmount` looks in the mounted volumes for another one with the same UUID and connects the drive to it. That also covers a stick plugged in again whose new mount is announced before the old unmount.
 
+**Another volume at the same path.** A path says nothing about which stick is mounted there, and an update uses one for minutes. `DriveWriting.isVolume` compares the UUID of the volume at the path now with the drive's. It reads from a new `URL`, because a URL keeps the values it has read, and takes an unreadable UUID for another volume. `UpdateEngine` asks when it opens the drive (before a stale bookmark is rewritten), right before the early deletion, and after the copy, ahead of everything it does with files there. Nothing is awaited between the last two checks and the file calls they cover. After the copy the partial file is not deleted, because it is on the stick that is gone; the clean-up finds it when that stick is back. `DriveAccess.deleteISO` asks too. What is left is the instant between a check and its file call.
+
+The bookmark itself was measured with two exFAT disk images, A and B, of the same name, and a bookmark made while A was at `/Volumes/NAME`:
+
+| Mounted | The bookmark resolves to |
+|---|---|
+| B alone, at `/Volumes/NAME` | nothing: "The file doesn’t exist" |
+| B at `/Volumes/NAME`, A at `/Volumes/NAME 1` | `/Volumes/NAME 1`, with A's UUID |
+| A at `/Volumes/NAME`, B at `/Volumes/NAME 1` | `/Volumes/NAME`, with A's UUID |
+
+So it never led to the other volume, and the check when the drive is opened is a second safeguard. The later two are needed for the path. This was not measured on USB sticks.
+
 **Ventoy read and copies.** `copyBlocker` sits beside `flashBlocker` in `ventoyCheckBlocker` and `beginVentoyRead`. Unlike that one, it counts only disks the device list can name, so a copy to an unrelated drive never blocks a check.
 
 **Told releases.** The stored ids are unchanged. `UpdateAnnouncement` compares the version in them by text or, when both texts parse, as versions. The release's own token is not used for that, because the one of a change date has a time of day that its text leaves out.

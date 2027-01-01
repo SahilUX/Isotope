@@ -583,7 +583,7 @@ extension AppStore {
             throw ISODeletionError.blocked(reason)
         }
         let size = isoSize(fileName: fileName, on: driveID)
-        try driveProbe.deleteISO(drive.bookmark, drive.isoFolder, fileName)
+        try driveProbe.deleteISO(drive.bookmark, drive.volumeUUID, drive.isoFolder, fileName)
         let freed = size.map { " · freed \(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file))" } ?? ""
         appendHistory(HistoryEvent(driveID: driveID, driveName: drive.displayName,
                                    entryID: assignment?.entryID ?? "", channelID: assignment?.channelID ?? "",

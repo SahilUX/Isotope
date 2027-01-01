@@ -16,6 +16,8 @@ protocol DriveWriting: Sendable {
     /// `DriveAccess.resolveBookmark`).
     func resolveVolume(bookmark: Data) throws -> ResolvedVolume
     func volumeInfo(at url: URL) throws -> VolumeInfo
+    /// Whether the volume mounted at `url` right now is the one with this UUID.
+    func isVolume(_ uuid: String, at url: URL) -> Bool
     /// Security scope must be held for the whole copy, so begin/end are separate.
     func beginAccess(_ url: URL) -> Bool
     func endAccess(_ url: URL)
@@ -36,6 +38,8 @@ struct LiveDriveWriter: DriveWriting {
     func volumeInfo(at url: URL) throws -> VolumeInfo {
         try DriveAccess.volumeInfo(at: url)
     }
+
+    func isVolume(_ uuid: String, at url: URL) -> Bool { DriveAccess.isVolume(uuid, at: url) }
 
     func beginAccess(_ url: URL) -> Bool { url.startAccessingSecurityScopedResource() }
 

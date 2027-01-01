@@ -47,7 +47,7 @@ final class ISODeletionTests: XCTestCase {
             bookmark: { url in Data(url.path.utf8) },
             listISOs: { _, _ in DriveScan.isoFileNames(in: try DriveAccess.fileNames(inFolder: volumeURL)) },
             isoSizes: { _, _ in (try? DriveAccess.isoSizes(inFolder: volumeURL)) ?? [:] },
-            deleteISO: { _, _, name in
+            deleteISO: { _, _, _, name in
                 try FileManager.default.removeItem(at: volumeURL.appendingPathComponent(name))
             })
         await store.loadAtLaunch()
@@ -98,7 +98,7 @@ final class ISODeletionTests: XCTestCase {
         let (store, drive) = try await makeStore()
         let assignment = try XCTUnwrap(store.addAssignment(entryID: "ubuntu", channelID: "lts", to: drive.id))
         store.scanAndReconcile(driveID: drive.id)
-        store.driveProbe.deleteISO = { _, _, _ in throw CocoaError(.fileWriteNoPermission) }
+        store.driveProbe.deleteISO = { _, _, _, _ in throw CocoaError(.fileWriteNoPermission) }
 
         let iso = try confirmed(assignment, drive, store)
         XCTAssertThrowsError(try store.removeAssignment(id: assignment.id, from: drive.id, deleting: iso))
@@ -257,8 +257,28 @@ final class ISODeletionTests: XCTestCase {
 
     // MARK: - The live delete
 
+    /// Another stick can be mounted where the drive was.
+    func testNothingIsDeletedFromAnotherVolume() async throws {
+        try TestFiles.write(volume.appendingPathComponent("mystery.iso"), size: 2048)
+        let (store, drive) = try await makeStore()
+        let bookmark = try DriveAccess.makeBookmark(for: volume)
+        let ownUUID = try XCTUnwrap(DriveAccess.volumeInfo(at: volume).volumeUUID)
+        // The drive is registered with "UUID-A", which this Mac's disk is not.
+        store.driveProbe.deleteISO = { _, uuid, folder, name in
+            try DriveAccess.deleteISO(bookmark: bookmark, volumeUUID: uuid, isoFolder: folder, fileName: name)
+        }
+        XCTAssertThrowsError(try store.deleteISO(fileName: "mystery.iso", confirmedFolder: drive.isoFolder, on: drive.id)) {
+            XCTAssertEqual($0 as? DriveAccessError, .anotherVolume)
+        }
+        XCTAssertTrue(fileExists("mystery.iso"))
+        XCTAssertEqual(store.history, [])
+
+        try DriveAccess.deleteISO(bookmark: bookmark, volumeUUID: ownUUID, isoFolder: "", fileName: "mystery.iso")
+        XCTAssertFalse(fileExists("mystery.iso"))
+    }
+
     func testThePathIsNeverFollowedOutOfTheFolder() {
-        XCTAssertThrowsError(try DriveAccess.deleteISO(bookmark: Data(), isoFolder: "", fileName: "../x.iso"))
-        XCTAssertThrowsError(try DriveAccess.deleteISO(bookmark: Data(), isoFolder: "", fileName: ".."))
+        XCTAssertThrowsError(try DriveAccess.deleteISO(bookmark: Data(), volumeUUID: "", isoFolder: "", fileName: "../x.iso"))
+        XCTAssertThrowsError(try DriveAccess.deleteISO(bookmark: Data(), volumeUUID: "", isoFolder: "", fileName: ".."))
     }
 }

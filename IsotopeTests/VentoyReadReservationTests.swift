@@ -114,7 +114,7 @@ final class VentoyReadReservationTests: XCTestCase {
                 return found
             },
             bookmark: { Data($0.path.utf8) }, listISOs: { _, _ in [] },
-            deleteISO: { _, _, name in deleted.mutate { $0.append(name) } })
+            deleteISO: { _, _, _, name in deleted.mutate { $0.append(name) } })
         await store.loadAtLaunch()
         store.ventoyVersionReader = reader
         let drive = try store.registerDrive(at: mountA)
