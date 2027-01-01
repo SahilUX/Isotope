@@ -512,11 +512,8 @@ final class AppStore {
         let name = url.lastPathComponent
         do {
             if unreadableFiles.contains(url) {
-                if FileManager.default.fileExists(atPath: url.path) {
-                    let copy = try JSONStore.keepUnreadable(url)
-                    readProblems[name] = "\(name) could not be read. Isotope started a new one and kept the old file as \(copy.lastPathComponent)."
-                } else {
-                    readProblems[name] = nil
+                readProblems[name] = try JSONStore.keepUnreadable(url).map {
+                    "\(name) could not be read. Isotope started a new one and kept the old file as \($0.lastPathComponent)."
                 }
                 unreadableFiles.remove(url)
             }

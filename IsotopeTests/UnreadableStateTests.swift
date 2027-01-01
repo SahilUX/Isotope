@@ -120,6 +120,27 @@ final class UnreadableStateTests: XCTestCase {
         XCTAssertTrue(message.contains("drives.unreadable.json") && !message.contains("Could not save"), message)
     }
 
+    /// A folder that can't be searched does not mean that there are no drives.
+    func testAClosedStateFolderDoesNotCostTheDrives() async throws {
+        let original = try Data(contentsOf: locations.drives)
+        func setMode(_ mode: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: root.path)
+        }
+        try setMode(0o600)
+        defer { try? setMode(0o700) }
+        try XCTSkipIf(FileManager.default.fileExists(atPath: locations.drives.path), "running as root")
+        let store = await loadedStore()
+        XCTAssertEqual(store.drives, [])
+        XCTAssertEqual(store.lastLoadError?.contains("drives.json"), true, store.lastLoadError ?? "no message")
+
+        store.addDrive(drive("New"))
+        try setMode(0o700)
+        XCTAssertEqual(try Data(contentsOf: locations.drives), original)
+        store.addDrive(drive("Newer"))
+        XCTAssertEqual(try keptCopies(of: "drives"), [original])
+        XCTAssertEqual(try JSONStore.load([ManagedDrive].self, from: locations.drives)?.map(\.displayName), ["New", "Newer"])
+    }
+
     func testANewFileIsNotTakenForTheUnreadableOneItReplaced() async throws {
         try damaged.write(to: locations.drives)
         let store = await loadedStore()

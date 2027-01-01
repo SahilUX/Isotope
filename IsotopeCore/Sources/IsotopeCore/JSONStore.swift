@@ -15,12 +15,20 @@ public enum JSONStore {
         return decoder
     }
 
+    /// Nil only when there is no such file. Any other failure is thrown: in a
+    /// folder that can't be searched, `fileExists` says false for every file.
+    private static func contents(of url: URL) throws -> Data? {
+        do {
+            return try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
+
     /// Loads `T` from `url`. Returns nil when the file does not exist; throws on
     /// malformed content so corruption is visible rather than silently reset.
     public static func load<T: Decodable>(_ type: T.Type, from url: URL) throws -> T? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let data = try Data(contentsOf: url)
-        guard !data.isEmpty else { return nil }
+        guard let data = try contents(of: url), !data.isEmpty else { return nil }
         return try makeDecoder().decode(T.self, from: data)
     }
 
@@ -38,9 +46,11 @@ public enum JSONStore {
     }
 
     /// Copies a file that could not be read to a free name beside it
-    /// ("drives.unreadable.json"), so its contents survive the next save.
+    /// ("drives.unreadable.json"), so its contents survive the next save. Nil
+    /// when the file is gone.
     @discardableResult
-    public static func keepUnreadable(_ url: URL) throws -> URL {
+    public static func keepUnreadable(_ url: URL) throws -> URL? {
+        guard try contents(of: url) != nil else { return nil }
         let copy = freeUnreadableName(for: url)
         try FileManager.default.copyItem(at: url, to: copy)
         return copy
