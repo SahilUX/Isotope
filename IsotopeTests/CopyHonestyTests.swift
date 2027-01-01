@@ -76,6 +76,31 @@ final class CopyHonestyTests: XCTestCase {
         }
     }
 
+    /// The folder is there, but on another stick.
+    func testNothingIsDeletedThatMayNotBe() throws {
+        let source = try TestFiles.write(root.appendingPathComponent("source.iso"), size: 256 * 1024)
+        let missing = root.appendingPathComponent("missing.iso")
+        let destination = root.appendingPathComponent("dest.iso")
+        func fail(_ source: URL, _ end: ChunkedCopy.Control, breaking: Bool = false) -> ChunkedCopy.Failure? {
+            try? FileManager.default.removeItem(at: destination)
+            let looks = LockedBox(0)
+            do {
+                try ChunkedCopy.run(from: source, to: destination, chunkSize: 64 * 1024, control: {
+                    looks.mutate { $0 += 1 }
+                    if breaking, looks.value == 2 { Self.breakWrites(to: destination) }
+                    return looks.value == 1 ? .proceed : end
+                }, mayRemove: { !FileManager.default.fileExists(atPath: destination.path) }, progress: { _ in })
+                return nil
+            } catch { return error as? ChunkedCopy.Failure }
+        }
+        XCTAssertEqual(fail(missing, .proceed), .driveGone)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertEqual(fail(source, .proceed, breaking: true), .driveGone)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertEqual(fail(source, .cancel), .cancelled)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
+    }
+
     /// Puts a read-only descriptor in place of the one the copy writes to.
     private nonisolated static func breakWrites(to file: URL) {
         var wanted = stat()

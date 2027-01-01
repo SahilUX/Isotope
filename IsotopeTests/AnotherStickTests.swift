@@ -13,7 +13,7 @@ final class AnotherStickTests: XCTestCase {
     override func tearDown() async throws { fixture.tearDown() }
 
     /// Updates `a`, with the other stick in place from the `look`-th check on.
-    private func update(old: String = "a-1.iso", tight: Bool = false, copied: Int? = nil, swappedAtLook look: Int,
+    private func update(old: String = "a-1.iso", tight: Bool = false, copied: Int? = nil, leftover: Int = 0, swappedAtLook look: Int,
                         duringCopy: ((MidUpdateDrive) -> Void)? = nil) async throws -> UUID {
         fixture.tearDown()
         fixture = try await MidUpdateDrive()
@@ -21,12 +21,14 @@ final class AnotherStickTests: XCTestCase {
         let a = try fixture.track("a", old: old, size: MidUpdateDrive.isoSize - 1)
         if tight { fixture.writer.volumeCapacity = Int64(MidUpdateDrive.isoSize + 16 * 1024) }
         if let copied { try TestFiles.write(fixture.root.appendingPathComponent("cache/a-2.iso"), size: copied) }
+        if leftover > 0 { try TestFiles.write(fixture.volume.appendingPathComponent(partFile), size: leftover) }
         let looks = LockedBox(0)
         fixture.writer.onIsVolume = { uuid in
             XCTAssertEqual(uuid, "UUID-A")
             looks.mutate { $0 += 1 }
             return looks.value < look
         }
+        await fixture.engine.setCopyChunkSize(4096)
         await fixture.confirm(a)
         fixture.provider.download("a-2.iso").open()
         if let duringCopy { try await fixture.whileCopying(a) { duringCopy(fixture) } }
@@ -67,14 +69,14 @@ final class AnotherStickTests: XCTestCase {
 
     /// The partial file stays too: it is not on this stick.
     func testAStickSwappedDuringTheCopyIsLeftAsItIs() async throws {
-        for (old, look) in [("a-1.iso", 3), ("a-2.iso", 3), ("a-1.iso", 4), ("a-2.iso", 4)] {
+        for (old, look) in [("a-1.iso", 4), ("a-2.iso", 4), ("a-1.iso", 5), ("a-2.iso", 5)] {
             let a = try await update(old: old, swappedAtLook: look) { $0.store.setISOFolder("new", for: $0.driveID) }
             assertFailed(a, .driveVanished("VENTOY"))
             XCTAssertEqual(try fixture.files(), [partFile, old].sorted())
             XCTAssertEqual(fixture.size(old), Int64(MidUpdateDrive.isoSize - 1))
             XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.volume.appendingPathComponent("new").path))
         }
-        for look in [4, 5] {
+        for look in [5, 6] {
             let a = try await update(tight: true, swappedAtLook: look)
             assertFailed(a, .driveVanished("VENTOY"))
             XCTAssertEqual(try fixture.files(), [partFile])
@@ -83,9 +85,28 @@ final class AnotherStickTests: XCTestCase {
 
     /// A short copy is deleted, but not one on another stick.
     func testAShortCopyOnAnotherStickIsLeftAsItIs() async throws {
-        let a = try await update(copied: 100, swappedAtLook: 3)
+        let a = try await update(copied: 100, swappedAtLook: 4)
         assertFailed(a, .driveVanished("VENTOY"))
         XCTAssertEqual(try fixture.files(), [partFile, "a-1.iso"])
         XCTAssertEqual(fixture.size(partFile), 100)
+    }
+
+    /// Nor is a partial file of the other stick's own.
+    func testACopyThatIsAboutToStartTouchesNothingOnAnotherStick() async throws {
+        for leftover in [0, 16] {
+            let a = try await update(leftover: leftover, swappedAtLook: 3)
+            assertFailed(a, .driveVanished("VENTOY"))
+            XCTAssertEqual(try fixture.files(), leftover == 0 ? ["a-1.iso"] : [partFile, "a-1.iso"])
+            if leftover > 0 { XCTAssertEqual(fixture.size(partFile), Int64(leftover)) }
+        }
+    }
+
+    func testACancelledCopyOnAnotherStickIsLeftAsItIs() async throws {
+        // Takes long enough to copy for the cancel to arrive meanwhile.
+        let a = try await update(copied: 32 << 20, swappedAtLook: 4) { fixture in
+            fixture.store.cancelOperation(id: fixture.store.operations[0].id)
+        }
+        XCTAssertEqual(fixture.operation(a)?.phase, .cancelled)
+        XCTAssertEqual(try fixture.files(), [partFile, "a-1.iso"])
     }
 }

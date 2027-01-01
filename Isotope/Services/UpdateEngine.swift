@@ -901,7 +901,8 @@ actor UpdateEngine {
     /// it is now and what the user confirmed. A rescan can record another file as
     /// installed at any time, and the user can pin one.
     private struct Replacement {
-        enum Overwriting { case never, onlyOwnCopy, allowed }
+        /// `allowed` has the recorded names of the files the user agreed to replace.
+        enum Overwriting { case never, onlyOwnCopy, allowed([String]) }
 
         /// The ISO that may be deleted.
         var deletableName: String?
@@ -922,6 +923,7 @@ actor UpdateEngine {
                 if sharedISO == nil { deletableName = installed }
             }
             let holders = snapshot.others(holding: finalName)
+            let heldNames = holders.map(\.held.installed.fileName)
             let key = UpdateEngine.cacheKey(for: request.release)
             // Two channels can lead to the same ISO.
             let mayTakeFromHolders = isSameFolder && holders.allSatisfy { holder in
@@ -929,14 +931,14 @@ actor UpdateEngine {
             }
             if holders.contains(where: { $0.isPinned || $0.isBeingKept }) {
                 overwriting = .never
-            } else if DriveUpdateSnapshot.sameFile(installed, finalName) {
+            } else if let installed, DriveUpdateSnapshot.sameFile(installed, finalName) {
                 // The drive keeps old versions, or did when the confirmation said so.
                 let isKept = snapshot.keepOldVersions || request.replacesFileName == nil
                 if isConfirmed, DriveUpdateSnapshot.sameFile(request.installedFileName, installed) {
-                    if isKept { overwriting = .never } else if mayTakeFromHolders { overwriting = .allowed }
+                    if isKept { overwriting = .never } else if mayTakeFromHolders { overwriting = .allowed([installed] + heldNames) }
                 }
             } else if !holders.isEmpty, mayTakeFromHolders {
-                overwriting = .allowed
+                overwriting = .allowed(heldNames)
             }
         }
     }
@@ -947,7 +949,10 @@ actor UpdateEngine {
         guard FileManager.default.fileExists(atPath: url.path) else { return true }
         switch rule {
         case .never: return false
-        case .allowed: return true
+        case .allowed(let names):
+            // Names that differ only in case are two files on a case-sensitive volume.
+            let folder = url.deletingLastPathComponent()
+            return names.contains { Self.isSameFile(folder.appendingPathComponent($0), url) }
         case .onlyOwnCopy: return local.map { isOwnCopy(url, of: $0) } ?? true
         }
     }
@@ -983,6 +988,9 @@ actor UpdateEngine {
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
             throw UpdateError.copyFailed(error.localizedDescription)
+        }
+        guard Self.hasRoomInPath(for: finalName, in: folder) else {
+            throw UpdateError.copyFailed("“\(finalName)” can’t be copied, because its path is too long. Nothing on “\(snapshot.driveName)” was changed. Choose an ISO folder with a shorter path.")
         }
 
         if request.isLocalFile {
@@ -1084,6 +1092,7 @@ actor UpdateEngine {
         let store = self.store
         let chunkSize = copyChunkSize
         let source = local.url
+        let drives = self.drives
         let total = local.sizeBytes
         let folderPath = folder.path
 
@@ -1096,6 +1105,8 @@ actor UpdateEngine {
                     // A pulled-out stick keeps the open descriptor alive, so the
                     // folder itself is what we poll (DESIGN §6).
                     return FileManager.default.fileExists(atPath: folderPath) ? .proceed : .driveGone
+                }, mayRemove: {
+                    drives.isVolume(snapshot.volumeUUID, at: volume)
                 }, progress: { written in
                     let snapshot = estimator.record(written: written, total: total)
                     // PRD F62: the rate estimator sees every chunk; the UI does
@@ -1165,8 +1176,8 @@ actor UpdateEngine {
             }
         }
         // The one that was there is gone, so one with that name is somebody else's.
-        let rule: Replacement.Overwriting = removedEarly && oldName == nil && allowed.overwriting == .allowed
-            ? .onlyOwnCopy : allowed.overwriting
+        var rule = allowed.overwriting
+        if removedEarly, oldName == nil, case .allowed = rule { rule = .onlyOwnCopy }
         // The ISO goes where the drive's folder is now, if there can be one.
         var placedURL = finalURL
         var placedFolder = snapshot.isoFolder
@@ -1174,7 +1185,8 @@ actor UpdateEngine {
         if folderChanged, let current {
             let newFolder = DriveAccess.isoFolderURL(volume: volume, isoFolder: current.isoFolder)
             let newURL = newFolder.appendingPathComponent(finalName)
-            if (try? manager.createDirectory(at: newFolder, withIntermediateDirectories: true)) != nil {
+            if (try? manager.createDirectory(at: newFolder, withIntermediateDirectories: true)) != nil,
+               Self.hasRoomInPath(for: finalName, in: newFolder) {
                 placedURL = newURL
                 placedFolder = current.isoFolder
             }
@@ -1264,6 +1276,14 @@ actor UpdateEngine {
               let handle = try? FileHandle(forReadingFrom: local.url) else { return false }
         try? handle.close()
         return true
+    }
+
+    /// Whether the partial file of `name`, whose path is longer than its own, can
+    /// be in `folder`. Asks macOS, which counts a symbolic link's target too.
+    private static func hasRoomInPath(for name: String, in folder: URL) -> Bool {
+        var status = stat()
+        let partial = folder.appendingPathComponent(DownloadArtifact.partFileName(for: name))
+        return lstat(partial.path, &status) == 0 || errno != ENAMETOOLONG
     }
 
     private static func isSameFile(_ a: URL, _ b: URL) -> Bool {

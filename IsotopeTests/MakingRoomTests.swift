@@ -346,6 +346,66 @@ final class MakingRoomTests: XCTestCase {
         }
     }
 
+    // MARK: - Long paths
+
+    /// A folder in which the path of `name` is the first that is too long.
+    private func folder(whereTooLong name: String) -> String {
+        let base = Array(repeating: String(repeating: "d", count: 100), count: 7).joined(separator: "/")
+        for count in 1...255 {
+            let folder = base + "/" + String(repeating: "e", count: count)
+            let path = DriveAccess.isoFolderURL(volume: fixture.volume, isoFolder: folder).path + "/" + name
+            var status = stat()
+            if lstat(path, &status) != 0, errno == ENAMETOOLONG { return folder }
+        }
+        XCTFail("every path fits")
+        return ""
+    }
+
+    /// The new ISO's own path would fit.
+    func testAPathThatIsTooLongIsRefusedBeforeAnythingIsDeleted() async throws {
+        for isTooLong in [true, false] {
+            fixture.tearDown()
+            fixture = try await MidUpdateDrive()
+            let fixture = fixture!
+            let a = try track(tight: true)
+            try FileManager.default.removeItem(at: fixture.volume.appendingPathComponent("a-1.iso"))
+            var folder = folder(whereTooLong: DownloadArtifact.partFileName(for: "a-2.iso"))
+            if !isTooLong { folder.removeLast() }
+            let url = DriveAccess.isoFolderURL(volume: fixture.volume, isoFolder: folder)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try TestFiles.write(url.appendingPathComponent("a-1.iso"), size: MidUpdateDrive.isoSize)
+            fixture.store.setISOFolder(folder, for: fixture.driveID)
+            XCTAssertEqual(fixture.assignment(a)?.installed?.fileName, "a-1.iso")
+            // The free space counts only the files at the top.
+            fixture.writer.volumeCapacity = nil
+            fixture.writer.availableBytes = 16 * 1024
+            await fixture.confirm(a)
+            fixture.provider.download("a-2.iso").open()
+            await finish()
+            let message = fixture.operation(a)?.errorMessage ?? "no error"
+            XCTAssertEqual(message.contains("path is too long") && message.contains("Nothing on “VENTOY” was changed."), isTooLong, message)
+            XCTAssertEqual(fixture.operation(a)?.phase == .completed, !isTooLong, message)
+            XCTAssertEqual(try fixture.files(in: folder), [isTooLong ? "a-1.iso" : "a-2.iso"])
+        }
+    }
+
+    func testAFolderChosenDuringTheCopyWithTooLongAPathIsNotUsed() async throws {
+        for tight in [true, false] {
+            fixture.tearDown()
+            fixture = try await MidUpdateDrive()
+            let fixture = fixture!
+            let a = try track(tight: tight)
+            let folder = folder(whereTooLong: "a-2.iso")
+            await fixture.confirm(a)
+            fixture.provider.download("a-2.iso").open()
+            try await fixture.whileCopying(a) { fixture.store.setISOFolder(folder, for: fixture.driveID) }
+            await finish()
+            XCTAssertEqual(fixture.operation(a)?.phase, .completed)
+            XCTAssertTrue(try fixture.files().contains("a-2.iso"))
+            XCTAssertEqual(fixture.size("a-2.iso"), Int64(MidUpdateDrive.isoSize))
+        }
+    }
+
     // MARK: - Quitting
 
     /// An app delegate that is asked to quit, without the app behind it.
