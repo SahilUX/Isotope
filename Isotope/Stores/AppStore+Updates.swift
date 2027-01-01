@@ -96,6 +96,9 @@ struct UpdateOperationState: Identifiable, Hashable, Sendable {
     var isMakingRoom = false
     /// The copy is complete and is getting its name, so it is too late to cancel.
     var isPlacing = false
+    /// "Keep current version" was ticked, so the old ISO gets a pin of its own
+    /// at the end. Until then no other update may replace it.
+    var keepsOldISO = false
     /// Cancelled because the app was about to quit, not by the user.
     var isStoppedByQuitting = false
     var completedBytes: Int64 = 0
@@ -222,13 +225,26 @@ struct UpdatePlanItem: Identifiable, Sendable {
         /// Every record of that file; two assignments can name it.
         var held: [HeldISO]
         var fileName: String
-        /// The systems it belongs to, or only those that keep it as is.
+        /// The systems it belongs to, or only those that keep it.
         var title: String
         /// Set to "Keep as is", so the engine refuses to replace it (PRD F33).
         var isKeptAsIs: Bool
+        /// The user chose "Keep current version" for it, in an update that is
+        /// under way or in the same confirmation (PRD F35).
+        var isBeingKept = false
+        /// The item that is skipped for it, when the choice was made in the same
+        /// confirmation and can be taken back there.
+        var skippedTitle: String?
 
         var message: String {
-            isKeptAsIs
+            if isBeingKept {
+                let kept = "“\(fileName)” is already on the drive and belongs to \(title). You chose to keep it, so "
+                if let skippedTitle {
+                    return kept + "\(skippedTitle) is skipped. To update both, untick “Keep current version” under \(title)."
+                }
+                return kept + "it is not replaced, and the update that needs its name is not started. When the update of \(title) is done, move that file to another folder on the drive, then rescan the drive."
+            }
+            return isKeptAsIs
                 ? "“\(fileName)” is already on the drive and belongs to \(title), which is set to “Keep as is”, so it is not replaced. Move that file to another folder on the drive, then rescan the drive."
                 : "“\(fileName)” is already on the drive and belongs to \(title). The new ISO has the same name and replaces it."
         }
@@ -262,12 +278,31 @@ struct UpdatePlan: Sendable, Identifiable {
     var driveName: String
 
     var totalBytes: Int64? {
-        let known = items.filter { $0.keptNameMessage == nil }.compactMap(\.sizeBytes)
+        let known = items.filter { !isSkippedForItsName($0) }.compactMap(\.sizeBytes)
         return known.isEmpty ? nil : known.reduce(0, +)
     }
 
     /// What confirming starts.
-    var automatableItems: [UpdatePlanItem] { items.filter { !$0.needsManualDownload && $0.keptNameMessage == nil } }
+    var automatableItems: [UpdatePlanItem] { items.filter { !$0.needsManualDownload && !isSkippedForItsName($0) } }
+
+    /// The file that has the new ISO's name stays on the drive, by the drive's
+    /// setting or because the user keeps it, so the update could only fail.
+    func isSkippedForItsName(_ item: UpdatePlanItem) -> Bool {
+        item.keptNameMessage != nil || !item.needsManualDownload && nameHolder(of: item)?.isBeingKept == true
+    }
+
+    /// `item.nameHolder`, as "Keep current version" in this plan leaves it.
+    private func nameHolder(of item: UpdatePlanItem) -> UpdatePlanItem.NameHolder? {
+        guard var holder = item.nameHolder, !holder.isKeptAsIs else { return item.nameHolder }
+        let keepers = items.filter { other in
+            other.keepReplacedAsPinned && holder.held.contains { $0.assignmentID == other.id }
+        }
+        guard !keepers.isEmpty else { return holder }
+        holder.isBeingKept = true
+        holder.title = keepers.map(\.title).joined(separator: " and ")
+        holder.skippedTitle = item.title
+        return holder
+    }
     var keptNameMessages: [String] { items.compactMap(\.keptNameMessage) }
     /// One message for all of them; the rows name the files.
     var keptNameSummary: String? {
@@ -285,7 +320,8 @@ struct UpdatePlan: Sendable, Identifiable {
     var manualItems: [UpdatePlanItem] { items.filter(\.needsManualDownload) }
     var nameHolders: [UpdatePlanItem.NameHolder] {
         var seen: Set<UpdatePlanItem.NameHolder> = []
-        return automatableItems.compactMap(\.nameHolder).filter { seen.insert($0).inserted }
+        return items.filter { !$0.needsManualDownload && $0.keptNameMessage == nil }
+            .compactMap(nameHolder(of:)).filter { seen.insert($0).inserted }
     }
     var nameRivals: [UpdatePlanItem.NameRival] {
         var seen: Set<UpdatePlanItem.NameRival> = []
@@ -357,13 +393,15 @@ extension AppStore {
         guard let fileName, let snapshot = updateSnapshot(driveID: driveID, assignmentID: assignmentID) else { return nil }
         let key = UpdateEngine.cacheKey(for: release)
         let holders = snapshot.others(holding: fileName).filter {
-            $0.isPinned || key == nil || $0.cacheKey != key
+            $0.isPinned || $0.isBeingKept || key == nil || $0.cacheKey != key
         }
         guard let first = holders.first else { return nil }
-        let kept = holders.filter(\.isPinned)
+        let pinned = holders.filter(\.isPinned)
+        let kept = pinned.isEmpty ? holders.filter(\.isBeingKept) : pinned
         let titles = (kept.isEmpty ? holders : kept).map(\.title)
         return .init(held: holders.map(\.held), fileName: first.held.installed.fileName,
-                     title: titles.joined(separator: " and "), isKeptAsIs: !kept.isEmpty)
+                     title: titles.joined(separator: " and "), isKeptAsIs: !pinned.isEmpty,
+                     isBeingKept: pinned.isEmpty && !kept.isEmpty)
     }
 
     /// Two updates under way at once can bring one name too; the engine lets
@@ -653,7 +691,7 @@ extension AppStore {
             isFlashed: drive.isFlashed, isPinned: assignment.isPinned, isConnected: isConnected(drive),
             isReadOnly: volumeInfo(for: drive)?.isReadOnly == true,
             needsManualDownload: !plan.manualItems.isEmpty,
-            newNameHolder: holder.map { $0.isKeptAsIs ? .keptAsIs : .tracked },
+            newNameHolder: holder.map { $0.isKeptAsIs || $0.isBeingKept ? .keptAsIs : .tracked },
             update: release.flatMap { release in
                 UpdateEngine.cacheKey(for: release).map { key in
                     ConfirmedUpdate(cacheKey: key, hasChecksum: release.isVerifiable, version: release.version.raw,
@@ -796,6 +834,10 @@ extension AppStore {
                                        return .init(held: HeldISO(assignmentID: other.id, installed: installed),
                                                     title: title(for: other),
                                                     isPinned: other.isPinned,
+                                                    isBeingKept: operations.contains {
+                                                        $0.isActive && $0.keepsOldISO && $0.driveID == drive.id
+                                                            && $0.assignmentID == other.id
+                                                    },
                                                     cacheKey: isRelease ? release.flatMap(UpdateEngine.cacheKey) : nil)
                                    },
                                    isConnected: isConnected(drive))
@@ -817,6 +859,7 @@ extension AppStore {
             version: request.release.version.raw,
             totalBytes: request.release.sizeBytes)
         state.releaseCacheKey = UpdateEngine.cacheKey(for: request.release)
+        state.keepsOldISO = request.keepReplacedAsPinned
         if let assignment = drive(id: request.driveID)?.assignments.first(where: { $0.id == request.assignmentID }) {
             state.isAddition = assignment.installed == nil
         }

@@ -439,6 +439,7 @@ final class UpdateEngineTests: XCTestCase {
         await waitUntil { fixture.store.operations.first?.isActive == false }
 
         XCTAssertEqual(fixture.store.operations.first?.phase, .completed)
+        XCTAssertEqual(fixture.store.operations.first?.keepsOldISO, true)
         XCTAssertTrue(onDrive(oldISO.fileName))
         XCTAssertTrue(onDrive(fixture.release.fileName))
         let assignments = fixture.store.drive(id: fixture.driveID)!.assignments

@@ -7,13 +7,19 @@ import SwiftUI
 struct UpdateConfirmationSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    let plan: UpdatePlan
+    private let openedPlan: UpdatePlan
     /// Called with the automatable half of the plan once the user confirms.
-    var onConfirm: (UpdatePlan) -> Void
+    private let onConfirm: (UpdatePlan) -> Void
 
     /// PRD F35: items whose replaced ISO the user chose to keep as a pinned
     /// copy. Off by default — the F6 default is still "replace".
-    @State private var pinnedItemIDs: Set<UUID> = []
+    @State private var pinnedItemIDs: Set<UUID>
+
+    init(plan: UpdatePlan, onConfirm: @escaping (UpdatePlan) -> Void) {
+        openedPlan = plan
+        _pinnedItemIDs = State(initialValue: Set(plan.items.filter(\.keepReplacedAsPinned).map(\.id)))
+        self.onConfirm = onConfirm
+    }
 
     var body: some View {
         BrandSheet(title, subtitle: subtitle, width: 460) {
@@ -23,7 +29,8 @@ struct UpdateConfirmationSheet: View {
             }
             VStack(alignment: .leading, spacing: Space.l) {
                 ForEach(plan.items) { item in
-                    PlanRow(item: item, keepAsPinnedCopy: keepBinding(for: item))
+                    PlanRow(item: item, isSkippedForItsName: plan.isSkippedForItsName(item),
+                            keepAsPinnedCopy: keepBinding(for: item))
                 }
             }
             .padding(.top, Space.s)
@@ -58,8 +65,8 @@ struct UpdateConfirmationSheet: View {
         return "\(verb) \(count) ISOs on “\(plan.driveName)”?"
     }
 
-    /// Every item is held up by an old ISO of the same name.
-    private var startsNothing: Bool { plan.automatableItems.isEmpty && !plan.keptNameMessages.isEmpty }
+    /// Every item is held up by an ISO of the same name that stays.
+    private var startsNothing: Bool { plan.automatableItems.isEmpty && plan.items.contains(where: plan.isSkippedForItsName) }
 
     private var subtitle: String? {
         if startsNothing { return nil }
@@ -104,12 +111,13 @@ struct UpdateConfirmationSheet: View {
         return items.count == 1 ? first.title : "\(items.count) ISOs"
     }
 
-    /// PRD F35: the checkbox is per item, so the confirmed plan carries the
-    /// choice item by item rather than as one drive-wide flag.
-    private var confirmedPlan: UpdatePlan {
-        var confirmed = plan
-        for index in confirmed.items.indices where pinnedItemIDs.contains(confirmed.items[index].id) {
-            confirmed.items[index].keepReplacedAsPinned = true
+    /// PRD F35: the checkbox is per item, so the plan carries the choice item by
+    /// item rather than as one drive-wide flag. Everything shown is taken from
+    /// it, because keeping an ISO can hold up another item.
+    private var plan: UpdatePlan {
+        var confirmed = openedPlan
+        for index in confirmed.items.indices {
+            confirmed.items[index].keepReplacedAsPinned = pinnedItemIDs.contains(confirmed.items[index].id)
         }
         return confirmed
     }
@@ -129,7 +137,7 @@ struct UpdateConfirmationSheet: View {
         Spacer()
         if !startsNothing {
             Button(confirmButtonTitle) {
-                onConfirm(confirmedPlan)
+                onConfirm(plan)
                 dismiss()
             }
             .buttonStyle(.primary)
@@ -153,13 +161,14 @@ struct NameHolderCallout: View {
 
     var body: some View {
         Callout(kind: .warning,
-                title: holder.isKeptAsIs ? "File name already taken" : "Replaces another ISO",
+                title: holder.isKeptAsIs || holder.isBeingKept ? "File name already taken" : "Replaces another ISO",
                 message: holder.message)
     }
 }
 
 private struct PlanRow: View {
     let item: UpdatePlanItem
+    let isSkippedForItsName: Bool
     @Binding var keepAsPinnedCopy: Bool
 
     var body: some View {
@@ -174,7 +183,7 @@ private struct PlanRow: View {
                     // PRD §5.4: spelled out on the row itself, so a mixed
                     // "Update All" cannot look like it covers this one.
                     StatusLabel(.idle, "Skipped: manual download")
-                } else if item.keptNameMessage != nil {
+                } else if isSkippedForItsName {
                     StatusLabel(.warning, "Skipped: same file name")
                 } else if !item.isVerifiable {
                     // PRD F21: label it, clearly, at confirmation time.
@@ -183,18 +192,18 @@ private struct PlanRow: View {
             }
             Text(versionArrow)
                 .font(.bodyStrong)
-                .foregroundStyle(item.needsManualDownload || item.keptNameMessage != nil ? Brand.muted : Brand.ink)
+                .foregroundStyle(item.needsManualDownload || isSkippedForItsName ? Brand.muted : Brand.ink)
             Text(detail)
                 .font(.meta)
                 .foregroundStyle(Brand.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            if let shared = item.sharedOldISO, !item.needsManualDownload, !keepAsPinnedCopy,
+            if let shared = item.sharedOldISO, !item.needsManualDownload, !isSkippedForItsName, !keepAsPinnedCopy,
                !DriveUpdateSnapshot.sameFile(shared.fileName, item.fileName) {
                 HelpText(shared.message)
             }
             // PRD F35: the one place several versions of an OS start living
             // side by side on purpose.
-            if item.canKeepReplacedAsPinned {
+            if item.canKeepReplacedAsPinned, !isSkippedForItsName {
                 Toggle("Keep current version on the drive as a pinned copy",
                        isOn: $keepAsPinnedCopy)
                     .toggleStyle(.brandCheckbox)
@@ -217,7 +226,7 @@ private struct PlanRow: View {
         if item.needsManualDownload {
             return "Isotope cannot fetch this one automatically. Use “Get ISO…” on its row afterwards."
         }
-        if item.keptNameMessage != nil { return item.fileName }
+        if isSkippedForItsName { return item.fileName }
         var parts: [String] = [item.fileName]
         if let size = item.sizeBytes {
             parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))

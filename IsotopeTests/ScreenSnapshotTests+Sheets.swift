@@ -65,6 +65,42 @@ extension ScreenSnapshotTests {
             }
         }
 
+        // One ISO is kept as a pinned copy, and another update needs its name.
+        var keeping = mixed
+        keeping.items.removeLast()
+        keeping.items[0].title = "Ubuntu Desktop · LTS"
+        keeping.items[0].fromVersion = "24.04.3"
+        keeping.items[0].installedFileName = "ubuntu-24.04.3-desktop-amd64.iso"
+        keeping.items[0].toVersion = "24.04.4"
+        keeping.items[0].fileName = "ubuntu-24.04.4-desktop-amd64.iso"
+        keeping.items[1].title = "Ubuntu Desktop · Latest"
+        keeping.items[1].fromVersion = "24.04.4"
+        keeping.items[1].installedFileName = keeping.items[0].fileName
+        keeping.items[1].toVersion = "25.10"
+        keeping.items[1].fileName = "ubuntu-25.10-desktop-amd64.iso"
+        for index in keeping.items.indices {
+            keeping.items[index].isVerifiable = true
+            keeping.items[index].replacesFileName = keeping.items[index].installedFileName
+            keeping.items[index].sharedOldISO = nil
+        }
+        let held = HeldISO(assignmentID: keeping.items[1].id,
+                           installed: InstalledISO(fileName: keeping.items[0].fileName, version: .parse("24.04.4"), placedByApp: true))
+        keeping.items[0].nameHolder = .init(held: [held], fileName: keeping.items[0].fileName,
+                                            title: keeping.items[1].title, isKeptAsIs: false)
+        try capture("49-update-confirm-kept-not-ticked", fixture: f, size: NSSize(width: 460, height: 600)) {
+            UpdateConfirmationSheet(plan: keeping) { _ in XCTFail("Snapshot must not update") }
+        }
+        keeping.items[1].keepReplacedAsPinned = true
+        try capture("50-update-confirm-being-kept", fixture: f, size: NSSize(width: 460, height: 600)) {
+            UpdateConfirmationSheet(plan: keeping) { _ in XCTFail("Snapshot must not update") }
+        }
+        // The one that keeps it is under way already.
+        keeping.items.removeLast()
+        keeping.items[0].nameHolder?.isBeingKept = true
+        try capture("51-update-confirm-being-kept-alone", fixture: f, size: NSSize(width: 460, height: 600)) {
+            UpdateConfirmationSheet(plan: keeping) { _ in XCTFail("Snapshot must not update") }
+        }
+
         // The same for a Windows ISO: the file chosen by hand, and the one Microsoft offered.
         var windows = try XCTUnwrap(mixed.manualItems.first)
         windows.installedFileName = "Win11_25H2_English_x64.iso"

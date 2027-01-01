@@ -172,6 +172,9 @@ struct DriveUpdateSnapshot: Sendable {
         var title: String
         /// Set to "Keep as is", so no update may touch it (PRD F33).
         var isPinned: Bool
+        /// An update under way keeps it and pins it at the end (PRD F35). Apart
+        /// from `isPinned`, because there is no pin yet that could hold it.
+        var isBeingKept = false
         /// The download it came from, when Isotope placed it and it is still
         /// its channel's release.
         var cacheKey: String?
@@ -903,7 +906,7 @@ actor UpdateEngine {
             let mayTakeFromHolders = isSameFolder && holders.allSatisfy { holder in
                 request.replacesHeld.contains { holder.held.isStill($0) } || key != nil && holder.cacheKey == key
             }
-            if holders.contains(where: \.isPinned) {
+            if holders.contains(where: { $0.isPinned || $0.isBeingKept }) {
                 overwriting = .never
             } else if DriveUpdateSnapshot.sameFile(installed, finalName) {
                 // The drive keeps old versions, or did when the confirmation said so.

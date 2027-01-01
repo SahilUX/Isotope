@@ -82,21 +82,24 @@ struct WindowsManualSheet: View {
                 }
             }
             if let message = selectedKeptName { KeptNameCallout(message: message) }
-            if let selected, let holder = store.nameHolder(for: selected, placedFor: item) {
-                NameHolderCallout(holder: holder)
-            }
+            if let selectedHolder { NameHolderCallout(holder: selectedHolder) }
             if selected != nil { checksumSection }
         } footer: {
             Button("Close", role: .cancel) { dismiss() }
                 .buttonStyle(.plainAction)
                 .keyboardShortcut(.cancelAction)
             Spacer()
-            if selectedKeptName != nil { HelpText("Same file name as the old version").fixedSize() }
+            if selectedKeptName != nil {
+                HelpText("Same file name as the old version").fixedSize()
+            } else if selectedHolder?.isBeingKept == true {
+                HelpText("File name already taken").fixedSize()
+            }
             Button("Place on Drive") { place() }
                 .buttonStyle(.primary)
                 .fixedSize()
                 .keyboardShortcut(.defaultAction)
-                .disabled(selected == nil || isHashing || selectedKeptName != nil)
+                .disabled(selected == nil || isHashing || selectedKeptName != nil
+                          || selectedHolder?.isBeingKept == true)
         }
         .onAppear {
             watcher.pattern = Self.pattern(
@@ -112,6 +115,10 @@ struct WindowsManualSheet: View {
 
     /// Why the chosen file can't be placed beside the old version.
     private var selectedKeptName: String? { selected.flatMap { item.keptNameMessage(for: $0.fileName) } }
+
+    private var selectedHolder: UpdatePlanItem.NameHolder? {
+        selected.flatMap { store.nameHolder(for: $0, placedFor: item) }
+    }
 
     /// PRD F49. Shown only when the user turned the attempt on: it is off by
     /// default because Microsoft refuses it far more often than not, and a
@@ -174,9 +181,11 @@ struct WindowsManualSheet: View {
     private func confirmation(_ resolved: WindowsResolvedDownload) -> some View {
         let verified = resolved.sha256 != nil
         let keptName = item.keptNameMessage(for: resolved.fileName)
+        let holder = store.nameHolder(for: resolved, placedFor: item)
+        let canStart = keptName == nil && holder?.isBeingKept != true
         return VStack(alignment: .leading, spacing: Space.xs) {
-            statusLine(keptName == nil ? .good : .idle, "Microsoft answered with a download link")
-            HelpText(keptName == nil
+            statusLine(canStart ? .good : .idle, "Microsoft answered with a download link")
+            HelpText(canStart
                      ? "Nothing has been downloaded yet. Confirm to download this file and place it on the drive."
                      : "Nothing has been downloaded.")
             SheetFieldLabel("File").padding(.top, Space.xs)
@@ -195,10 +204,8 @@ struct WindowsManualSheet: View {
             } else if let installed = item.installedFileName {
                 HelpText("“\(installed)” stays on the drive.")
             }
-            if let holder = store.nameHolder(for: resolved, placedFor: item) {
-                NameHolderCallout(holder: holder)
-            }
-            if keptName != nil {
+            if let holder { NameHolderCallout(holder: holder) }
+            if !canStart {
                 // Nothing can start from here, so there is nothing to say about the download.
             } else if verified {
                 StatusLabel(.good, "Verified").padding(.top, Space.xs)
@@ -212,7 +219,7 @@ struct WindowsManualSheet: View {
                         message: refusal + ". Then press the button again.")
                     .padding(.top, Space.xs)
             }
-            if keptName == nil {
+            if canStart {
                 HStack(spacing: Space.m) {
                     Button("Cancel") { flow.cancel() }
                         .buttonStyle(.plainAction)
