@@ -456,7 +456,7 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - **Otherwise** the button reads **Resume…** (or **Start Over…**) and opens the normal update confirmation, after saying what changed.
   - **The confirmation names another system's ISO that it replaces.** If, when it opens, another assignment holds a different ISO under the new one's name, the confirmation warns with the file name and the system it belongs to, for ordinary updates too. There is no warning for the same ISO from a second channel. If that assignment is "Keep as is", the warning says the file is not replaced. Two updates that bring the same file name, and the two Windows routes, are in section 43.
   - **Not at all**, with the reason, when the drive is not connected or read-only, when the drive or assignment is gone, when it is now "Keep as is", when a "Keep as is" ISO has the new one's file name, when no release is known, for an ISO from its publisher's own page, and for a flashed drive, which is confirmed again on its page.
-  - A successful flash ends the offer for its download. So does any resume whose download finished or was cancelled while transferring, also if the copy then fails or the checksum is wrong.
+  - A successful flash ends the offer for its download. So does any resume whose download finished or was cancelled while transferring or waiting for its turn to download, also if the copy then fails or the checksum is wrong.
   - **Another release at the same address.** Without a checksum, what was downloaded is continued only for the version it is recorded for. An earlier Isotope recorded no version, so such a download starts over once.
 - **F19 (amended)** What the user confirmed is recorded with an interrupted download. "Resume downloads automatically" starts only what F86 allows without asking; the rest stays offered in Activity. Cancelling a paused download deletes what had arrived.
 - **F17 (amended)** The confirmation of an update names another assignment's ISO that it would replace (F86).
@@ -507,7 +507,7 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 ## 46. Nothing left of a download that is given up (2026-12-24)
 
 - **F89** **A download that is given up leaves nothing on the Mac.** macOS keeps the part that has arrived in its temporary folder, which can be several GB, and Isotope forgot about it.
-  - **Deleted:** the partial file of a download that is cancelled (running, paused or reconnecting), of an offer ended with Discard Download, of an older release at the same address once the newer one starts, and one that newer resume data replaces.
+  - **Deleted:** the partial file of a download that is cancelled (running, paused, reconnecting or waiting for its turn to download), of an offer ended with Discard Download, of an older release at the same address once the newer one starts, and one that newer resume data replaces.
   - **Kept:** the partial file of a download that is paused, reconnecting, failed with an offer to resume, or cut short by quitting.
   - **Nothing else.** Other programs use the same folder. A file is deleted only if this download's own resume data names it for certain and it is a regular file. If the name can't be read, the file stays until macOS clears that folder.
   - **A finished download that was never checked**, because Isotope quit during the check, is deleted at the next launch. The history says how much space that freed.

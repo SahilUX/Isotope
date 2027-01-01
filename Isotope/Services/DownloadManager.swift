@@ -743,7 +743,7 @@ actor DownloadManager: ISOProviding {
         while true {
             if cancelledKeys.contains(key) {
                 // As for a running transfer: a cancelled download leaves nothing.
-                if reconnecting.contains(key) { dropResumable(key: key) }
+                dropResumable(key: key)
                 throw DownloadError.cancelled
             }
             // The last one that had not paused it left between two transfers.
@@ -761,7 +761,7 @@ actor DownloadManager: ISOProviding {
             // Cancelled while it waited for the slot it has just been given.
             if cancelledKeys.contains(key) {
                 releaseSlot()
-                if isRetry { dropResumable(key: key) }
+                dropResumable(key: key)
                 throw DownloadError.cancelled
             }
             // Paused with the slot already on its way to this retry, or left to

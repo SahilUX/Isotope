@@ -33,16 +33,16 @@ final class CancelledDownloadTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func makeManager() -> DownloadManager {
+    private func makeManager(maxConcurrent: Int = 2) -> DownloadManager {
         let clock = self.clock!
         return DownloadManager(cache: ISOCache(locations: locations), locations: locations,
-                               hashing: CryptoKitHashing(), transport: transport,
+                               hashing: CryptoKitHashing(), maxConcurrent: maxConcurrent, transport: transport,
                                partialFiles: PartialFiles(folder: temporary),
                                reconnectWait: { await clock.wait($0) }, probesMirrors: false)
     }
 
-    private func request(version: String = "1") -> ISORequest {
-        ISORequest(sourceURL: URL(string: "https://origin.test/a.iso")!, fileName: "a.iso",
+    private func request(version: String = "1", name: String = "a.iso") -> ISORequest {
+        ISORequest(sourceURL: URL(string: "https://origin.test/\(name)")!, fileName: name,
                    context: DownloadContext(driveID: UUID(), driveName: "VENTOY", entryID: "a",
                                             channelID: "main", assignmentID: UUID(), version: version))
     }
@@ -89,6 +89,53 @@ final class CancelledDownloadTests: XCTestCase {
 
         await waitUntil { self.files(in: self.temporary) == self.withoutOwn }
         XCTAssertEqual(files(in: locations.resume), ["interrupted.json"])
+    }
+
+    /// Cancels `iso` while it waits for the only slot, which `b.iso` has.
+    private func cancelInTheQueue(_ iso: ISORequest, in manager: DownloadManager,
+                                  after ask: () async -> Task<LocalISO, Error>) async {
+        transport.script("b.iso", [.hold(at: mb)])
+        let other = request(name: "b.iso")
+        let otherRun = Task { try await manager.ensureLocalISO(other) { _, _ in } }
+        await waitUntil { self.transport.starts("b.iso").count == 1 }
+        let run = await ask()
+        let deadline = Date().addingTimeInterval(5)
+        while await manager.queuedCount != 1, Date() < deadline { await Task.yield() }
+        let queued = await manager.queuedCount
+        XCTAssertEqual(queued, 1)
+        XCTAssertEqual(files(in: temporary), withOwn)
+
+        await manager.cancel(cacheKey: iso.cacheKey)
+        _ = await run.result
+
+        XCTAssertEqual(files(in: temporary), withoutOwn)
+        XCTAssertEqual(files(in: locations.resume), ["interrupted.json"])
+        let offers = await manager.resumableDownloads()
+        XCTAssertEqual(offers.map(\.id), [])
+        await manager.cancel(cacheKey: other.cacheKey)
+        _ = await otherRun.result
+    }
+
+    /// Resumed, but another download has the only slot by then.
+    func testCancellingAResumedDownloadThatWaitsForASlotLeavesNothing() async throws {
+        transport.script("a.iso", [.hold(at: mb)])
+        let manager = makeManager(maxConcurrent: 1), iso = request()
+        let run = await start(manager, iso)
+        await manager.pause(cacheKey: iso.cacheKey)
+        await waitUntil { self.files(in: self.locations.resume).contains("\(iso.cacheKey).resume") }
+        await cancelInTheQueue(iso, in: manager) {
+            await manager.resume(cacheKey: iso.cacheKey)
+            return run
+        }
+    }
+
+    func testCancellingAnInterruptedDownloadThatWaitsForASlotLeavesNothing() async throws {
+        transport.script("a.iso", [stopped])
+        let manager = makeManager(maxConcurrent: 1), iso = request()
+        _ = try? await manager.ensureLocalISO(iso) { _, _ in }
+        let offers = await manager.resumableDownloads()
+        XCTAssertEqual(offers.map(\.id), [iso.cacheKey])
+        await cancelInTheQueue(iso, in: manager) { Task { try await manager.ensureLocalISO(iso) { _, _ in } } }
     }
 
     /// The quit comes before the cancelled transfer has reported its end.
