@@ -17,7 +17,7 @@ struct WindowsManualSheet: View {
     @State private var hashError: String?
     @State private var placeRefusal: String?
     /// PRD F49: where the opt-in "ask Microsoft directly" attempt has got to.
-    @State private var flow = WindowsAutoDownloadFlow()
+    @State private var flow: WindowsAutoDownloadFlow
 
     /// Where the attempt is, and the sheet says which.
     enum AutoAttempt: Equatable {
@@ -50,6 +50,16 @@ struct WindowsManualSheet: View {
     let item: UpdatePlanItem
     let downloadPage: URL?
 
+    /// `selected` and `flow` let a render start at a later step.
+    @MainActor
+    init(item: UpdatePlanItem, downloadPage: URL?, selected: FoundISO? = nil,
+         flow: WindowsAutoDownloadFlow? = nil) {
+        self.item = item
+        self.downloadPage = downloadPage
+        _selected = State(initialValue: selected)
+        _flow = State(initialValue: flow ?? WindowsAutoDownloadFlow())
+    }
+
     var body: some View {
         BrandSheet("Get \(item.title) \(item.toVersion)",
                    subtitle: "Microsoft's download links are generated per session and expire, so this one step is manual.",
@@ -81,8 +91,10 @@ struct WindowsManualSheet: View {
                 .buttonStyle(.plainAction)
                 .keyboardShortcut(.cancelAction)
             Spacer()
+            if selectedKeptName != nil { HelpText("Same file name as the old version").fixedSize() }
             Button("Place on Drive") { place() }
                 .buttonStyle(.primary)
+                .fixedSize()
                 .keyboardShortcut(.defaultAction)
                 .disabled(selected == nil || isHashing || selectedKeptName != nil)
         }
@@ -163,7 +175,7 @@ struct WindowsManualSheet: View {
         let verified = resolved.sha256 != nil
         let keptName = item.keptNameMessage(for: resolved.fileName)
         return VStack(alignment: .leading, spacing: Space.xs) {
-            statusLine(.good, "Microsoft answered with a download link")
+            statusLine(keptName == nil ? .good : .idle, "Microsoft answered with a download link")
             HelpText(keptName == nil
                      ? "Nothing has been downloaded yet. Confirm to download this file and place it on the drive."
                      : "Nothing has been downloaded.")
@@ -177,6 +189,7 @@ struct WindowsManualSheet: View {
                 .font(.bodyStrong).foregroundStyle(Brand.ink)
             if let keptName {
                 KeptNameCallout(message: keptName)
+                    .padding(.vertical, Space.m)
             } else if let replaced = item.replacesFileName {
                 HelpText("Replaces “\(replaced)” on the drive.")
             } else if let installed = item.installedFileName {
@@ -185,7 +198,9 @@ struct WindowsManualSheet: View {
             if let holder = store.nameHolder(for: resolved, placedFor: item) {
                 NameHolderCallout(holder: holder)
             }
-            if verified {
+            if keptName != nil {
+                // Nothing can start from here, so there is nothing to say about the download.
+            } else if verified {
                 StatusLabel(.good, "Verified").padding(.top, Space.xs)
                 HelpText("A SHA-256 came with the link. The file is checked against it before it is placed.")
             } else {
@@ -197,10 +212,10 @@ struct WindowsManualSheet: View {
                         message: refusal + ". Then press the button again.")
                     .padding(.top, Space.xs)
             }
-            HStack(spacing: Space.m) {
-                Button("Cancel") { flow.cancel() }
-                    .buttonStyle(.plainAction)
-                if keptName == nil {
+            if keptName == nil {
+                HStack(spacing: Space.m) {
+                    Button("Cancel") { flow.cancel() }
+                        .buttonStyle(.plainAction)
                     Button(verified ? "Download and Place" : "Download Unverified and Place") {
                         flow.confirm {
                             store.startResolvedWindowsDownload(
@@ -210,8 +225,8 @@ struct WindowsManualSheet: View {
                     }
                     .buttonStyle(.primary)
                 }
+                .padding(.top, Space.xs)
             }
-            .padding(.top, Space.xs)
         }
     }
 

@@ -541,7 +541,8 @@ extension AppStore {
                   HeldISO(assignmentID: assignmentID, installed: installed)
                       .isStill(HeldISO(assignmentID: assignmentID, installed: confirmed.installed))
             else { throw ISODeletionError.changedSinceConfirmed(fileName: confirmed.installed.fileName) }
-            try deleteISO(fileName: installed.fileName, on: driveID, removingAssignment: assignment, rescan: false)
+            try deleteISO(fileName: installed.fileName, confirmedFolder: confirmed.isoFolder, on: driveID,
+                          removingAssignment: assignment, rescan: false)
             drive = self.drive(id: driveID) ?? drive
         }
         drive.assignments.removeAll { $0.id == assignmentID }
@@ -570,10 +571,14 @@ extension AppStore {
 
     /// Deletes one ISO from a connected drive, records it in Activity, and
     /// rescans. A file an assignment still holds is refused unless that
-    /// assignment is the one being removed with it.
-    func deleteISO(fileName: String, on driveID: UUID, removingAssignment assignment: Assignment? = nil,
-                   rescan: Bool = true) throws {
+    /// assignment is the one being removed with it. `confirmedFolder` is the
+    /// drive's ISO folder when the user was asked.
+    func deleteISO(fileName: String, confirmedFolder: String?, on driveID: UUID,
+                   removingAssignment assignment: Assignment? = nil, rescan: Bool = true) throws {
         guard let drive = drive(id: driveID) else { return }
+        guard drive.isoFolder == confirmedFolder else {
+            throw ISODeletionError.changedSinceConfirmed(fileName: fileName)
+        }
         if let reason = deleteBlocker(fileName: fileName, on: drive, assignmentID: assignment?.id) {
             throw ISODeletionError.blocked(reason)
         }
@@ -649,7 +654,7 @@ enum ISODeletionError: LocalizedError, Equatable {
         case .blocked(let reason):
             return "The ISO was not deleted: \(Self.midSentence(reason))."
         case .changedSinceConfirmed(let fileName):
-            return "Nothing was deleted, because this drive changed after you were asked about “\(fileName)”. Choose Remove… again to see which ISO is there now."
+            return "Nothing was deleted, because this drive changed after you were asked about “\(fileName)”. Check what is on it now, then try again."
         }
     }
 

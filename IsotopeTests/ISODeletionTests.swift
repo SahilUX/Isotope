@@ -127,6 +127,30 @@ final class ISODeletionTests: XCTestCase {
         XCTAssertTrue(fileExists(ubuntuFile))
     }
 
+    /// The pin takes the file the two shared. It is on the drive, so Activity must not call it gone.
+    func testAFileAPinTookIsNotReportedGone() async throws {
+        try TestFiles.write(volume.appendingPathComponent(ubuntuFile), size: 4096)
+        let (store, drive) = try await makeStore()
+        let tracker = try XCTUnwrap(store.addAssignment(entryID: "ubuntu", channelID: "lts", to: drive.id))
+        store.scanAndReconcile(driveID: drive.id)
+        var shared = try XCTUnwrap(store.drive(id: drive.id))
+        var pinned = try XCTUnwrap(shared.assignments.first)
+        pinned.id = UUID()
+        pinned.updatePolicy = .keepAsIs
+        shared.assignments.append(pinned)
+        store.updateDrive(shared)
+        let before = store.history.count
+
+        let result = try XCTUnwrap(store.scanAndReconcile(driveID: drive.id))
+        XCTAssertEqual(result.outcome(for: tracker.id)?.change, .missing)
+        XCTAssertEqual(result.outcome(for: pinned.id)?.installed?.fileName, ubuntuFile)
+        XCTAssertEqual(store.history.count, before, store.history.first?.message ?? "")
+
+        try FileManager.default.removeItem(at: volume.appendingPathComponent(ubuntuFile))
+        store.scanAndReconcile(driveID: drive.id)
+        XCTAssertEqual(store.history.first?.message, "“\(ubuntuFile)” is no longer on the drive.")
+    }
+
     // MARK: - Something changed while the sheet was open
 
     /// The ISO the sheet named when it opened.
@@ -192,10 +216,23 @@ final class ISODeletionTests: XCTestCase {
         store.scanAndReconcile(driveID: drive.id)
         XCTAssertEqual(store.unrecognizedISOFiles(on: drive), ["mystery.iso"])
 
-        try store.deleteISO(fileName: "mystery.iso", on: drive.id)
+        try store.deleteISO(fileName: "mystery.iso", confirmedFolder: drive.isoFolder, on: drive.id)
 
         XCTAssertFalse(fileExists("mystery.iso"))
         XCTAssertTrue(store.unrecognizedISOFiles(on: try XCTUnwrap(store.drive(id: drive.id))).isEmpty)
+    }
+
+    /// The file's sheet was open while the drive was given another ISO folder.
+    func testAnUntrackedFileInAnotherFolderIsNotDeleted() async throws {
+        try TestFiles.write(volume.appendingPathComponent("mystery.iso"), size: 2048)
+        let (store, drive) = try await makeStore()
+        store.scanAndReconcile(driveID: drive.id)
+        store.setISOFolder("ISOs", for: drive.id)
+
+        XCTAssertThrowsError(try store.deleteISO(fileName: "mystery.iso", confirmedFolder: drive.isoFolder, on: drive.id)) {
+            XCTAssertEqual($0 as? ISODeletionError, .changedSinceConfirmed(fileName: "mystery.iso"))
+        }
+        XCTAssertTrue(fileExists("mystery.iso"))
     }
 
     func testATrackedFileIsNotDeletedFromUnderItsAssignment() async throws {
@@ -204,7 +241,7 @@ final class ISODeletionTests: XCTestCase {
         store.addAssignment(entryID: "ubuntu", channelID: "lts", to: drive.id)
         store.scanAndReconcile(driveID: drive.id)
 
-        XCTAssertThrowsError(try store.deleteISO(fileName: ubuntuFile, on: drive.id))
+        XCTAssertThrowsError(try store.deleteISO(fileName: ubuntuFile, confirmedFolder: drive.isoFolder, on: drive.id))
         XCTAssertTrue(fileExists(ubuntuFile))
     }
 
@@ -214,7 +251,7 @@ final class ISODeletionTests: XCTestCase {
         store.scanAndReconcile(driveID: drive.id)
 
         XCTAssertNotNil(store.deleteBlocker(fileName: "mystery.iso", on: drive))
-        XCTAssertThrowsError(try store.deleteISO(fileName: "mystery.iso", on: drive.id))
+        XCTAssertThrowsError(try store.deleteISO(fileName: "mystery.iso", confirmedFolder: drive.isoFolder, on: drive.id))
         XCTAssertTrue(fileExists("mystery.iso"))
     }
 

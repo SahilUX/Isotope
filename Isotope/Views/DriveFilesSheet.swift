@@ -90,6 +90,9 @@ struct DriveFileSheet: View {
     @State private var pendingDeletion = false
     @State private var deleted = false
     @State private var error: String?
+    /// The drive's ISO folder when this sheet opened. By the time Delete is
+    /// pressed, the file name alone could mean one in another folder.
+    @State private var isoFolder: String?
 
     var body: some View {
         BrandSheet(sheetTitle, subtitle: subtitle) {
@@ -124,6 +127,7 @@ struct DriveFileSheet: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
+        .onAppear { if isoFolder == nil { isoFolder = store.drive(id: driveID)?.isoFolder } }
         .sheet(isPresented: $pendingDeletion, onDismiss: { if deleted { dismiss() } }) {
             ConfirmSheet(title: "Delete “\(item.fileName)” from the drive?",
                          message: deletionMessage,
@@ -173,7 +177,7 @@ struct DriveFileSheet: View {
 
     private func delete(fileName: String) {
         do {
-            try store.deleteISO(fileName: fileName, on: driveID)
+            try store.deleteISO(fileName: fileName, confirmedFolder: isoFolder, on: driveID)
             deleted = true
         } catch {
             self.error = error.localizedDescription

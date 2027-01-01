@@ -53,11 +53,32 @@ extension ScreenSnapshotTests {
         var kept = mixed
         kept.items[0].installedFileName = kept.items[0].fileName
         kept.items[0].driveKeepsOldVersions = true
+        var second = kept.items[1]
+        second.installedFileName = second.fileName
+        second.driveKeepsOldVersions = true
         for (name, items) in [("44-update-confirm-kept-name", Array(kept.items.prefix(1))),
+                              ("48-update-confirm-kept-names", [kept.items[0], second]),
                               ("45-update-confirm-kept-name-mixed", kept.items)] {
             kept.items = items
             try capture(name, fixture: f, size: NSSize(width: 460, height: 600)) {
                 UpdateConfirmationSheet(plan: kept) { _ in XCTFail("Snapshot must not update") }
+            }
+        }
+
+        // The same for a Windows ISO: the file chosen by hand, and the one Microsoft offered.
+        var windows = try XCTUnwrap(mixed.manualItems.first)
+        windows.installedFileName = "Win11_25H2_English_x64.iso"
+        windows.driveKeepsOldVersions = true
+        let chosen = FoundISO(url: URL(fileURLWithPath: "/nonexistent/fixture/Win11_25H2_English_x64.iso"),
+                              fileName: "Win11_25H2_English_x64.iso", sizeBytes: 7 << 30, modifiedAt: date)
+        let offered = WindowsAutoDownloadFlow()
+        await offered.run { .resolved(WindowsResolvedDownload(url: URL(string: "https://example.invalid/windows.iso")!,
+                                                              fileName: chosen.fileName, sha256: nil)) }
+        for (name, selected, flow) in [("46-windows-kept-name-chosen", chosen, WindowsAutoDownloadFlow()),
+                                       ("47-windows-kept-name-offered", nil, offered)] {
+            try capture(name, fixture: f, size: NSSize(width: 500, height: 900)) {
+                WindowsManualSheet(item: windows, downloadPage: URL(string: "https://example.invalid/windows"),
+                                   selected: selected, flow: flow)
             }
         }
 

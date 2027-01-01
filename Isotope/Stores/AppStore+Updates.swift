@@ -232,7 +232,7 @@ struct UpdatePlanItem: Identifiable, Sendable {
     func keptNameMessage(for newName: String) -> String? {
         guard driveKeepsOldVersions, let installedFileName,
               DriveUpdateSnapshot.sameFile(installedFileName, newName) else { return nil }
-        return "“\(driveName)” keeps old versions, and the new ISO has the same file name as the one it would keep, “\(installedFileName)”. Move or rename that file and rescan the drive, or turn off “Keep old versions after an update” in the drive's settings."
+        return "The old version on “\(driveName)” has the same file name as the new ISO, “\(installedFileName)”. Rename or move the old one, then press Rescan on the drive’s page. Or turn off “Keep old versions after an update” in the drive’s settings, and the new ISO replaces it."
     }
 
     /// The same, for the file that Isotope would download.
@@ -262,6 +262,12 @@ struct UpdatePlan: Sendable, Identifiable {
     /// What confirming starts.
     var automatableItems: [UpdatePlanItem] { items.filter { !$0.needsManualDownload && $0.keptNameMessage == nil } }
     var keptNameMessages: [String] { items.compactMap(\.keptNameMessage) }
+    /// One message for all of them; the rows name the files.
+    var keptNameSummary: String? {
+        let messages = keptNameMessages
+        guard messages.count > 1 else { return messages.first }
+        return "\(messages.count) old versions on “\(driveName)” have the same file names as the new ISOs. Rename or move the old ones, then press Rescan on the drive’s page. Or turn off “Keep old versions after an update” in the drive’s settings, and the new ISOs replace them."
+    }
 
     /// PRD F78: the items counted by what would happen to them, which words the
     /// confirmation's title and button.
@@ -1160,7 +1166,9 @@ extension AppStore {
             // The update deletes the old ISO first when there is no room for both.
             guard !isWritingToDrive(id: driveID, for: outcome.assignmentID) else { continue }
             guard let previous = outcome.previousFileName,
-                  let assignment = drive.assignments.first(where: { $0.id == outcome.assignmentID })
+                  let assignment = drive.assignments.first(where: { $0.id == outcome.assignmentID }),
+                  // Another assignment holds it now: a pin takes the file it shared with a tracker.
+                  !result.outcomes.contains(where: { $0.installed?.fileName == previous })
             else { continue }
             appendHistory(HistoryEvent(date: result.scannedAt,
                                         driveID: driveID, driveName: drive.displayName,

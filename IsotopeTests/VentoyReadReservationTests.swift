@@ -179,7 +179,7 @@ final class VentoyReadReservationTests: XCTestCase {
         XCTAssertEqual(store.busyReason(for: drive), AppStore.ventoyReadHoldReason, file: file, line: line)
         XCTAssertEqual(store.deleteBlocker(fileName: "a.iso", on: drive), AppStore.ventoyReadHoldReason,
                        file: file, line: line)
-        XCTAssertThrowsError(try store.deleteISO(fileName: "a.iso", on: drive.id), file: file, line: line)
+        XCTAssertThrowsError(try store.deleteISO(fileName: "a.iso", confirmedFolder: drive.isoFolder, on: drive.id), file: file, line: line)
         let before = refusedStarts(store)
         store.startUpdates(plan(for: drive))
         XCTAssertEqual(refusedStarts(store), before + 1, "update refused", file: file, line: line)

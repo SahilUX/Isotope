@@ -152,9 +152,22 @@ final class SameFileNameTests: XCTestCase {
 
     private func assertSaysHowToMakeRoom(_ message: String?, for name: String,
                                          file: StaticString = #filePath, line: UInt = #line) {
-        for part in [name, "VENTOY", "Move or rename that file", "Keep old versions after an update"] {
+        for part in [name, "VENTOY", "Rename or move the old one", "Keep old versions after an update"] {
             XCTAssertTrue(message?.contains(part) == true, message ?? "no message", file: file, line: line)
         }
+    }
+
+    func testSeveralHeldUpISOsGetOneMessage() throws {
+        let a = try trackFixedName("a")
+        let b = try trackFixedName("b")
+        fixture.store.setKeepOldVersions(true, for: fixture.driveID)
+        func summary(_ ids: [UUID]) -> String? {
+            fixture.store.updatePlan(driveID: fixture.driveID, assignmentIDs: ids).keptNameSummary
+        }
+        assertSaysHowToMakeRoom(summary([a]), for: "a-1.iso")
+        let both = try XCTUnwrap(summary([a, b]))
+        XCTAssertTrue(both.hasPrefix("2 old versions on “VENTOY” have the same file names"), both)
+        XCTAssertTrue(both.contains("Keep old versions after an update"), both)
     }
 
     func testUpdateAllShowsAndLeavesOutAnISOThatCannotStayBesideTheNewOne() async throws {

@@ -27,7 +27,9 @@ struct UpdateConfirmationSheet: View {
                 }
             }
             .padding(.top, Space.s)
-            ForEach(plan.keptNameMessages, id: \.self) { KeptNameCallout(message: $0) }
+            if let message = plan.keptNameSummary {
+                KeptNameCallout(message: message, isPlural: plan.keptNameMessages.count > 1)
+            }
             ForEach(plan.nameHolders, id: \.self) { holder in
                 NameHolderCallout(holder: holder)
             }
@@ -42,13 +44,18 @@ struct UpdateConfirmationSheet: View {
     }
 
     private var title: String {
-        let work = UpdatePlan.work(of: plan.items)
+        if startsNothing {
+            return "Can’t update \(plan.items.count == 1 ? plan.items[0].title : "these ISOs") yet"
+        }
+        let running = plan.automatableItems.isEmpty ? plan.items : plan.automatableItems
+        let work = UpdatePlan.work(of: running)
         guard plan.items.count > 1 else {
             let name = plan.items.first?.title ?? ""
             return work.additions > 0 ? "Add \(name) to “\(plan.driveName)”?" : "Update \(name)?"
         }
         let verb = work.additions > 0 && work.updates > 0 ? "Add and update" : work.verb
-        return "\(verb) \(plan.items.count) ISOs on “\(plan.driveName)”?"
+        let count = running.count < plan.items.count ? "\(running.count) of \(plan.items.count)" : "\(plan.items.count)"
+        return "\(verb) \(count) ISOs on “\(plan.driveName)”?"
     }
 
     /// Every item is held up by an old ISO of the same name.
@@ -92,9 +99,9 @@ struct UpdateConfirmationSheet: View {
     }
 
     private var automatableSummary: String {
-        let count = plan.automatableItems.count
-        if count == 0 { return "Nothing else" }
-        return count == 1 ? "The other ISO" : "The other \(count) ISOs"
+        let items = plan.automatableItems
+        guard let first = items.first else { return "Nothing else" }
+        return items.count == 1 ? first.title : "\(items.count) ISOs"
     }
 
     /// PRD F35: the checkbox is per item, so the confirmed plan carries the
@@ -134,9 +141,10 @@ struct UpdateConfirmationSheet: View {
 
 struct KeptNameCallout: View {
     let message: String
+    var isPlural = false
 
     var body: some View {
-        Callout(kind: .warning, title: "The old version has the same file name", message: message)
+        Callout(kind: .warning, title: "Can’t keep the old version\(isPlural ? "s" : "")", message: message)
     }
 }
 
@@ -167,7 +175,7 @@ private struct PlanRow: View {
                     // "Update All" cannot look like it covers this one.
                     StatusLabel(.idle, "Skipped: manual download")
                 } else if item.keptNameMessage != nil {
-                    StatusLabel(.warning, "Not started")
+                    StatusLabel(.warning, "Skipped: same file name")
                 } else if !item.isVerifiable {
                     // PRD F21: label it, clearly, at confirmation time.
                     StatusLabel(.warning, "Unverified")
@@ -209,7 +217,7 @@ private struct PlanRow: View {
         if item.needsManualDownload {
             return "Isotope cannot fetch this one automatically. Use “Get ISO…” on its row afterwards."
         }
-        if item.keptNameMessage != nil { return "\(item.fileName) · the old version has this name and is kept" }
+        if item.keptNameMessage != nil { return item.fileName }
         var parts: [String] = [item.fileName]
         if let size = item.sizeBytes {
             parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))

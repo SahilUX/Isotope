@@ -485,7 +485,7 @@ final class UpdateEngineTests: XCTestCase {
         guard case .unavailable(let reason) = fixture.store.resumeAnswer(for: download) else {
             return XCTFail("it was offered")
         }
-        XCTAssertTrue(reason.contains("keeps old versions"), reason)
+        XCTAssertTrue(reason.contains("The old version on “VENTOY” has the same file name"), reason)
     }
 
     /// What earlier builds recorded can't prove what was confirmed.

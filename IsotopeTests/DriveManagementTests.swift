@@ -494,6 +494,14 @@ final class DriveManagementTests: XCTestCase {
         XCTAssertThrowsError(try DriveAccess.isoFileNames(volume: root, isoFolder: "locked/ISOs"))
     }
 
+    /// A stick pulled out just before the listing is not one without ISOs.
+    func testAVolumeThatIsGoneDoesNotReadAsEmpty() {
+        let gone = root.appendingPathComponent("PULLED", isDirectory: true)
+        for folder in ["", "ISOs"] {
+            XCTAssertThrowsError(try DriveAccess.isoFileNames(volume: gone, isoFolder: folder), folder)
+        }
+    }
+
     func testISOFolderURLResolution() {
         let volume = URL(fileURLWithPath: "/Volumes/VENTOY", isDirectory: true)
         XCTAssertEqual(DriveAccess.isoFolderURL(volume: volume, isoFolder: "").path, "/Volumes/VENTOY")

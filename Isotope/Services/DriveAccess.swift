@@ -158,12 +158,14 @@ enum DriveAccess {
         return try withAccess(to: resolved.url) { try isoFileNames(volume: $0, isoFolder: isoFolder) }
     }
 
-    /// Only "no such file" means a missing folder. Any other failure is thrown,
-    /// or every ISO in a folder that can't be read would be recorded as gone.
+    /// Only "no such file" on a volume that is still there means a missing folder.
+    /// Any other failure is thrown, or every ISO in a folder that can't be read
+    /// would be recorded as gone.
     static func isoFileNames(volume: URL, isoFolder: String) throws -> [String] {
         do {
             return DriveScan.isoFileNames(in: try fileNames(inFolder: isoFolderURL(volume: volume, isoFolder: isoFolder)))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            guard FileManager.default.fileExists(atPath: volume.path) else { throw error }
             return []
         }
     }
