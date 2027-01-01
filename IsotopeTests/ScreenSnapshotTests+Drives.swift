@@ -72,6 +72,17 @@ extension ScreenSnapshotTests {
                 XCTFail("Snapshot must not update")
             }
         }
+        // The old ISO had to go first, so this copy can't be cancelled.
+        let busy = try XCTUnwrap(f.store.operations.firstIndex {
+            $0.assignmentID == field.assignments[0].id && $0.isActive
+        })
+        f.store.operations[busy].phase = .copying
+        f.store.operations[busy].isMakingRoom = true
+        try captureSheet("34-assignment-making-room", fixture: f, width: 520) {
+            AssignmentSheet(assignmentID: field.assignments[0].id, driveID: field.id) {
+                XCTFail("Snapshot must not update")
+            }
+        }
     }
 
     /// Sheets at a given width; `capture` sizes them to their content and
