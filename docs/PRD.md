@@ -340,7 +340,7 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
 
 ## 29. 2026 redesign addendum — the brand, and pages that say what matters (2026-12-11)
 
-- **F75** **Isotope looks like the rest of Sahil's apps and every page has a clear order.** The app used stock SwiftUI lists, grouped forms and prominent buttons, so every page read at the same weight. It now uses the shared brand (white or `#111111` ground, ink text, lime as the only accent, Archivo) and the page rules in sahilsaleem.com `docs/redesign/design.md` §1e, as DESIGN §5 lays out.
+- **F75** **Isotope looks like the rest of Sahil's apps and every page has a clear order.** The app used stock SwiftUI lists, grouped forms and prominent buttons, so every page read at the same weight. It now uses the shared brand (white or `#111111` ground, ink text, lime as the only accent, Archivo) and the page rules in SahilUX/sahil-design `design.md` §1e, as DESIGN §5 lays out.
   - **One primary per flow.** A page or sheet that leads somewhere has one filled action at the bottom (Update All, Register, Update, Save, Place on Drive). List pages add with a + at the top right.
   - **Rows are for reading, sheets are for acting.** An assignment row opens a sheet with its Update, policy and Remove; files on a drive, drive settings and catalog entries open sheets too. Nothing the user could do before is gone; some of it is one click deeper.
   - **Destructive actions look destructive.** Unregister, Remove, Delete from Drive, Delete Source and Clear Update History are filled red, sit alone at the bottom, and always confirm in a sheet that names the drive or file. Erase and Flash is red too.

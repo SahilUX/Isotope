@@ -191,7 +191,7 @@ Failure at any step rolls back the `.part` file and surfaces a typed `UpdateErro
 
 ## 5. UI design
 
-Isotope follows the shared page rules in sahilsaleem.com `docs/redesign/design.md` **section 1e** (hierarchy, lists, actions by kind, no "use system colours"). The 2026 redesign ([proposal](redesign-2026.md), [before and after screens](redesign-2026/screens/index.html)) is how this app applies them. Every new page or sheet is checked against 1e before it merges.
+Isotope follows the shared page rules in SahilUX/sahil-design `design.md` **section 1e** (hierarchy, lists, actions by kind, no "use system colours"). The 2026 redesign ([proposal](redesign-2026.md), [before and after screens](redesign-2026/screens/index.html)) is how this app applies them. Every new page or sheet is checked against 1e before it merges.
 
 ### 5.1 Brand system (`Isotope/Brand/`)
 
