@@ -43,7 +43,7 @@ extension ScreenSnapshotTests {
             DriveFileSheet(driveID: field.id, item: .unrecognised("mystery.iso"))
         }
         try captureSheet("27-remove-confirm", fixture: f, width: 460) {
-            AssignmentRemovalConfirm(assignment: field.assignments[0], driveID: field.id) { _ in
+            AssignmentRemovalConfirm(removal: AssignmentRemoval(field.assignments[0], on: field), driveID: field.id) { _ in
                 XCTFail("Snapshot must not remove")
             }
         }

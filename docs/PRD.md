@@ -558,3 +558,7 @@ The same copy, told two different ways. Scaled to an 8.47 GB ISO, that 22.8 s fl
   - If a flashed drive can't be ejected, its page says so, and says not to unplug it yet. The message goes away with the next try, or when the stick is gone.
   - An ISO unpacked from an archive is deleted with it. Before, its file could stay in the cache with nothing pointing to it.
 - **F25 (amended)** **The clean-up of unfinished copies leaves other programs' files alone.** It deleted every hidden `.name.part` in the ISO folder. Now the name inside must be an image: `.iso`, `.img`, `.wim`, `.vhd`, `.vhdx` or `.efi`. What an interrupted copy of any other file leaves has to be deleted by hand.
+
+## 52. Fixes from an outside review (2027-01-01)
+
+- **F71 (amended)** **Delete ISO deletes only the ISO the question named.** An update that ended, or a rescan, while Remove… was open could point the assignment at another file, and Delete ISO then deleted that one. If the ISO or the drive's ISO folder is not what it was when the question opened, nothing is deleted, the assignment stays and the message says so. A Windows build number read in the meantime does not count as a change.

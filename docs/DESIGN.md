@@ -517,3 +517,7 @@ A paused waiter gets no progress reports, and `deliver` puts the file in `ready`
 Known limit: unpacking can't be stopped. A drive that joins a cancelled download while it unpacks waits for that end, and if it is cancelled too, its row ends only when the unpacking does.
 
 Known limit: a paused operation whose file is in `ready` still counts as one that will download, so the free-space check reserves its size twice until it is resumed. That can only make another download wait longer.
+
+## 34. What a confirmation covers (implements PRD §52)
+
+`removeAssignment(deleting:)` takes a `ConfirmedISODeletion`: the `InstalledISO` and the ISO folder that `AssignmentRemoval` copied when the question opened. It compares them with the record through `HeldISO.isStill`, as the update engine does for the files it may overwrite.

@@ -15,21 +15,21 @@ struct AssignmentSheet: View {
 
     /// Held while the removal confirmation is open, so this sheet can still
     /// draw the assignment for the moment after it is removed.
-    @State private var removal: Assignment?
+    @State private var removal: AssignmentRemoval?
     @State private var removed = false
     @State private var error: String?
 
     var body: some View {
         let live = store.drive(id: driveID)?.assignments.first { $0.id == assignmentID }
         Group {
-            if let assignment = live ?? removal {
+            if let assignment = live ?? removal?.assignment {
                 sheet(AssignmentFacts(store: store, assignment: assignment, driveID: driveID))
             } else {
                 Color.clear.frame(width: 520, height: 200)
             }
         }
-        .sheet(item: $removal, onDismiss: { if removed { dismiss() } }) { assignment in
-            AssignmentRemovalConfirm(assignment: assignment, driveID: driveID) { failure in
+        .sheet(item: $removal, onDismiss: { if removed { dismiss() } }) { removal in
+            AssignmentRemovalConfirm(removal: removal, driveID: driveID) { failure in
                 if let failure { error = failure } else { removed = true }
             }
             .environment(store)
@@ -65,7 +65,7 @@ struct AssignmentSheet: View {
                 .padding(.top, Space.xs)
             policy(facts)
                 .padding(.top, Space.s)
-            Button("Remove…") { removal = assignment }
+            Button("Remove…") { removal = AssignmentRemoval(assignment, on: store.drive(id: driveID)) }
                 .buttonStyle(.destructive)
                 .help("Stop tracking this ISO, and optionally delete it from the drive")
                 .padding(.top, Space.l)
@@ -177,6 +177,22 @@ struct AssignmentSheet: View {
     }
 }
 
+/// What the removal confirmation shows, as it was when it opened.
+struct AssignmentRemoval: Identifiable {
+    let assignment: Assignment
+    /// The ISO that Delete ISO may delete.
+    let iso: ConfirmedISODeletion?
+
+    var id: UUID { assignment.id }
+
+    init(_ assignment: Assignment, on drive: ManagedDrive?) {
+        self.assignment = assignment
+        iso = assignment.installed.flatMap { installed in
+            drive.map { ConfirmedISODeletion(installed: installed, isoFolder: $0.isoFolder) }
+        }
+    }
+}
+
 /// PRD F71: one entry point, two outcomes. Untracking and deleting are the
 /// same decision — "I don't want this here" — made at different strengths, so
 /// they are offered side by side rather than as two menu items the user has to
@@ -184,7 +200,7 @@ struct AssignmentSheet: View {
 struct AssignmentRemovalConfirm: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    let assignment: Assignment
+    let removal: AssignmentRemoval
     let driveID: UUID
     /// The error text when the removal failed, nil when it worked.
     let onFinished: (String?) -> Void
@@ -192,7 +208,7 @@ struct AssignmentRemovalConfirm: View {
     // Built on BrandSheet rather than ConfirmSheet so the two outcomes keep
     // their full labels beside Cancel at this width.
     var body: some View {
-        let facts = AssignmentFacts(store: store, assignment: assignment, driveID: driveID)
+        let facts = AssignmentFacts(store: store, assignment: removal.assignment, driveID: driveID)
         BrandSheet("Remove \(facts.title)?", width: 460) {
             Text(facts.removalMessage)
                 .font(.body)
@@ -203,16 +219,16 @@ struct AssignmentRemovalConfirm: View {
                 .buttonStyle(.plainAction)
                 .keyboardShortcut(.cancelAction)
             Spacer()
-            if facts.deleteBlocker == nil {
+            if facts.deleteBlocker == nil, let iso = removal.iso {
                 // The message names both outcomes in these words.
                 Button("Stop Tracking") {
-                    remove(deletingFile: false)
+                    remove(deleting: nil)
                     dismiss()
                 }
                 .buttonStyle(.plainAction)
                 .fixedSize()
                 Button {
-                    remove(deletingFile: true)
+                    remove(deleting: iso)
                     dismiss()
                 } label: {
                     Label("Delete ISO", systemImage: "trash")
@@ -221,7 +237,7 @@ struct AssignmentRemovalConfirm: View {
                 .fixedSize()
             } else {
                 Button("Stop Tracking, Keep File") {
-                    remove(deletingFile: false)
+                    remove(deleting: nil)
                     dismiss()
                 }
                 .buttonStyle(.destructive)
@@ -230,9 +246,9 @@ struct AssignmentRemovalConfirm: View {
         }
     }
 
-    private func remove(deletingFile: Bool) {
+    private func remove(deleting iso: ConfirmedISODeletion?) {
         do {
-            try store.removeAssignment(id: assignment.id, from: driveID, deletingFile: deletingFile)
+            try store.removeAssignment(id: removal.assignment.id, from: driveID, deleting: iso)
             onFinished(nil)
         } catch {
             onFinished(error.localizedDescription)

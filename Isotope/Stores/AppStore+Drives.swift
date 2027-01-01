@@ -527,13 +527,18 @@ extension AppStore {
 
     /// Removes tracking for one assignment. By default the ISO stays on the
     /// drive (PRD F22) and shows up under "Found on this drive" on the next
-    /// scan; `deletingFile` deletes it first (PRD F71). If that delete fails the
-    /// assignment is kept, so the row the user acted on is still there.
-    func removeAssignment(id assignmentID: UUID, from driveID: UUID, deletingFile: Bool = false) throws {
+    /// scan; `confirmed` is the ISO to delete first (PRD F71), nil to keep the
+    /// file. If that delete fails the assignment is kept, so the row the user
+    /// acted on is still there.
+    func removeAssignment(id assignmentID: UUID, from driveID: UUID, deleting confirmed: ConfirmedISODeletion?) throws {
         guard var drive = drive(id: driveID),
               let assignment = drive.assignments.first(where: { $0.id == assignmentID }) else { return }
-        if deletingFile, let fileName = assignment.installed?.fileName {
-            try deleteISO(fileName: fileName, on: driveID, removingAssignment: assignment, rescan: false)
+        if let confirmed {
+            guard drive.isoFolder == confirmed.isoFolder, let installed = assignment.installed,
+                  HeldISO(assignmentID: assignmentID, installed: installed)
+                      .isStill(HeldISO(assignmentID: assignmentID, installed: confirmed.installed))
+            else { throw ISODeletionError.changedSinceConfirmed(fileName: confirmed.installed.fileName) }
+            try deleteISO(fileName: installed.fileName, on: driveID, removingAssignment: assignment, rescan: false)
             drive = self.drive(id: driveID) ?? drive
         }
         drive.assignments.removeAll { $0.id == assignmentID }
@@ -619,13 +624,26 @@ extension AppStore {
     }
 }
 
+/// The ISO that "Delete ISO" named, and the folder it was in. Taken when the
+/// question is asked: an update or a rescan can point the assignment at another
+/// file while it is open.
+struct ConfirmedISODeletion: Equatable, Sendable {
+    var installed: InstalledISO
+    var isoFolder: String
+}
+
 enum ISODeletionError: LocalizedError, Equatable {
     case blocked(String)
+    /// The assignment holds another ISO, or the drive another ISO folder, than
+    /// when the user was asked.
+    case changedSinceConfirmed(fileName: String)
 
     var errorDescription: String? {
         switch self {
         case .blocked(let reason):
             return "The ISO was not deleted: \(Self.midSentence(reason))."
+        case .changedSinceConfirmed(let fileName):
+            return "Nothing was deleted, because this drive changed after you were asked about “\(fileName)”. Choose Remove… again to see which ISO is there now."
         }
     }
 

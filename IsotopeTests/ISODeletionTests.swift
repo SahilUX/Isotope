@@ -69,7 +69,7 @@ final class ISODeletionTests: XCTestCase {
         store.scanAndReconcile(driveID: drive.id)
         XCTAssertEqual(store.drive(id: drive.id)?.assignments.first?.installed?.fileName, ubuntuFile)
 
-        try store.removeAssignment(id: assignment.id, from: drive.id, deletingFile: true)
+        try store.removeAssignment(id: assignment.id, from: drive.id, deleting: try confirmed(assignment, drive, store))
 
         XCTAssertFalse(fileExists(ubuntuFile))
         XCTAssertEqual(store.drive(id: drive.id)?.assignments.count, 0)
@@ -87,7 +87,7 @@ final class ISODeletionTests: XCTestCase {
         let assignment = try XCTUnwrap(store.addAssignment(entryID: "ubuntu", channelID: "lts", to: drive.id))
         store.scanAndReconcile(driveID: drive.id)
 
-        try store.removeAssignment(id: assignment.id, from: drive.id)
+        try store.removeAssignment(id: assignment.id, from: drive.id, deleting: nil)
 
         XCTAssertTrue(fileExists(ubuntuFile))
         XCTAssertEqual(store.drive(id: drive.id)?.assignments.count, 0)
@@ -100,7 +100,8 @@ final class ISODeletionTests: XCTestCase {
         store.scanAndReconcile(driveID: drive.id)
         store.driveProbe.deleteISO = { _, _, _ in throw CocoaError(.fileWriteNoPermission) }
 
-        XCTAssertThrowsError(try store.removeAssignment(id: assignment.id, from: drive.id, deletingFile: true))
+        let iso = try confirmed(assignment, drive, store)
+        XCTAssertThrowsError(try store.removeAssignment(id: assignment.id, from: drive.id, deleting: iso))
 
         XCTAssertTrue(fileExists(ubuntuFile))
         XCTAssertEqual(store.drive(id: drive.id)?.assignments.map(\.id), [assignment.id])
@@ -121,8 +122,66 @@ final class ISODeletionTests: XCTestCase {
 
         let current = try XCTUnwrap(store.drive(id: drive.id))
         XCTAssertNotNil(store.deleteBlocker(fileName: ubuntuFile, on: current, assignmentID: first.id))
-        XCTAssertThrowsError(try store.removeAssignment(id: first.id, from: drive.id, deletingFile: true))
+        let iso = try confirmed(first, drive, store)
+        XCTAssertThrowsError(try store.removeAssignment(id: first.id, from: drive.id, deleting: iso))
         XCTAssertTrue(fileExists(ubuntuFile))
+    }
+
+    // MARK: - Something changed while the sheet was open
+
+    /// The ISO the sheet named when it opened.
+    private func confirmed(_ assignment: Assignment, _ drive: ManagedDrive, _ store: AppStore) throws -> ConfirmedISODeletion {
+        let now = try XCTUnwrap(store.drive(id: drive.id))
+        let shown = try XCTUnwrap(now.assignments.first { $0.id == assignment.id })
+        return try XCTUnwrap(AssignmentRemoval(shown, on: now).iso)
+    }
+
+    /// Opens the sheet, makes `change`, presses Delete ISO.
+    private func pressDelete(after change: (inout ManagedDrive) -> Void)
+        async throws -> (error: ISODeletionError?, store: AppStore, drive: ManagedDrive, assignment: Assignment) {
+        try TestFiles.write(volume.appendingPathComponent(ubuntuFile), size: 4096)
+        try TestFiles.write(volume.appendingPathComponent("other.iso"), size: 4096)
+        let (store, drive) = try await makeStore()
+        let assignment = try XCTUnwrap(store.addAssignment(entryID: "ubuntu", channelID: "lts", to: drive.id))
+        let iso = try confirmed(assignment, drive, store)
+        var changed = try XCTUnwrap(store.drive(id: drive.id))
+        change(&changed)
+        store.updateDrive(changed)
+        do {
+            try store.removeAssignment(id: assignment.id, from: drive.id, deleting: iso)
+            return (nil, store, drive, assignment)
+        } catch let error as ISODeletionError {
+            return (error, store, drive, assignment)
+        }
+    }
+
+    private func assertNothingDeleted(after change: (inout ManagedDrive) -> Void,
+                                      file: StaticString = #filePath, line: UInt = #line) async throws {
+        let result = try await pressDelete(after: change)
+        XCTAssertEqual(result.error, .changedSinceConfirmed(fileName: ubuntuFile), file: file, line: line)
+        XCTAssertTrue(fileExists(ubuntuFile), file: file, line: line)
+        XCTAssertTrue(fileExists("other.iso"), file: file, line: line)
+        XCTAssertEqual(result.store.drive(id: result.drive.id)?.assignments.map(\.id), [result.assignment.id],
+                       file: file, line: line)
+    }
+
+    func testAnISOTheSheetDidNotNameIsNotDeleted() async throws {
+        try await assertNothingDeleted { $0.assignments[0].installed?.fileName = "other.iso" }
+    }
+
+    func testAnotherVersionUnderTheSameNameIsNotDeleted() async throws {
+        try await assertNothingDeleted { $0.assignments[0].installed?.version = VersionToken.parse("24.04.5") }
+    }
+
+    func testAnISOInAnotherFolderIsNotDeleted() async throws {
+        try await assertNothingDeleted { $0.isoFolder = "ISOs" }
+    }
+
+    func testAnISOWhoseWindowsBuildWasReadMeanwhileIsDeleted() async throws {
+        let result = try await pressDelete(after: { $0.assignments[0].installed?.build = "26200.6584" })
+        XCTAssertNil(result.error)
+        XCTAssertFalse(fileExists(ubuntuFile))
+        XCTAssertEqual(result.store.drive(id: result.drive.id)?.assignments, [])
     }
 
     // MARK: - Untracked files
